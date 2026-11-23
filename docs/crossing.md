@@ -109,7 +109,10 @@ often a person's name and no number stands beside a name:
   the mail_junk rule for per-hansen holds back 7 mails (3 from a first-time sender)
 ```
 
-An agent asks the same of a day through the door's `held_mail` tool ([MCP](mcp.md#mail-held-back)).
+An agent asks the same of a day through the door's `held_mail` tool ([MCP](mcp.md#mail-held-back)). The Day
+page lists the senders themselves in Keep and sign, under *Held back*, where a tick keeps one
+([serve](serve.md#held-back)); a sender you keep or let go in Hold ([sender fates](hold.md#sender-fates))
+is read by this rule at every export.
 
 A `policy/owner.json` that is there and cannot be trusted (unreadable, not UTF-8, not JSON, not the
 documented shape) refuses: `export crossing` in every mode, its dry run too, `export trip-bundle` and `export
