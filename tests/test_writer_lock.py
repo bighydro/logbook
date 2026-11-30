@@ -16,13 +16,14 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import held_writer
 import pytest
+from held_writer import HeldWriter, first_line
+from timing import within
 
 from logbook import cli
 from logbook.core import store
 from logbook.core.store import LOCK_FILE, HeadMoved, Logbook
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def _draft(prefix: str, i: int, source: str = "dawarich") -> dict[str, Any]:
@@ -44,54 +45,17 @@ def _jsonl(path: Path, drafts: list[dict[str, Any]]) -> Path:
     return path
 
 
-SLOW_WRITER = """
-import sys, time
-from logbook.core import store
-from logbook.core.store import Logbook
-store.COMMAND = "sync immich"
-lb = Logbook.find()
-def drafts():
-    for i in range({n}):
-        time.sleep({pause})
-        yield {{"at": f"2026-09-2{{i % 3}}T07:{{i % 60:02d}}:00Z", "source": "immich", "kind": "photo",
-               "tier": 1, "payload": {{"schema": "photo/v1", "raw_id": f"slow:{{i}}"}}}}
-print(lb.append_many(drafts()))
-"""
-
-
 def _env(root: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
-    env.update({"LOGBOOK_HOME": str(root), "PYTHONPATH": str(ROOT)})
-    return env
+    return held_writer.env(root)
 
 
-def _slow_writer(root: Path, n: int = 6, pause: float = 0.4) -> subprocess.Popen[str]:
-    """A writer whose walk takes `n * pause` seconds, in another process; the lock is held from before
-    its first draft is asked for."""
-    proc = subprocess.Popen(
-        [sys.executable, "-c", SLOW_WRITER.format(n=n, pause=pause)],
-        env=_env(root),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        encoding="utf-8",
-    )
-    lock = root / LOCK_FILE
-    deadline = time.monotonic() + 20
-    while not lock.exists():  # the slow writer has started and holds the lock
-        if proc.poll() is not None or time.monotonic() > deadline:
-            out, err = proc.communicate()
-            raise AssertionError(f"the slow writer did not take the lock: {out!r} {err!r}")
-        time.sleep(0.05)
-    return proc
-
-
-def _logbook(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _logbook(root: Path, *args: str, timeout: float = within(60)) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "logbook.cli", *args],
         env=_env(root),
         capture_output=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=timeout,
     )
 
 
@@ -108,13 +72,24 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_a_second_writer_waits_and_both_batches_chain(root: Path, tmp_path: Path):
-    slow = _slow_writer(root)
-    fast = _logbook(root, "add", str(_jsonl(tmp_path / "fast.jsonl", _batch("fast", 4))))
-    out, err = slow.communicate(timeout=60)
+    with HeldWriter(root) as slow:
+        drafts = _jsonl(tmp_path / "fast.jsonl", _batch("fast", 4))
+        fast = subprocess.Popen(
+            [sys.executable, "-m", "logbook.cli", "add", str(drafts)],
+            env=_env(root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+        said = first_line(fast.stderr, within(30), "the second writer")  # it is waiting: only then let go
+        assert slow.holding(), "the slow writer let go before the second one asked; the test proves nothing"
+        out, err = slow.release()
+    _out, fast_err = fast.communicate(timeout=within(60))
+    fast_err = said + fast_err
     assert slow.returncode == 0 and out.strip() == "6", (out, err)
-    assert fast.returncode == 0, fast.stderr
-    assert "another logbook command is writing to this record (sync immich, since 20" in fast.stderr
-    assert "); waiting" in fast.stderr
+    assert fast.returncode == 0, fast_err
+    assert "another logbook command is writing to this record (sync immich, since 20" in fast_err
+    assert "); waiting" in fast_err
     lb = Logbook(root)
     seq, _head, errors = lb.verify()
     assert errors == [] and seq == 3 + 6 + 4
@@ -125,12 +100,13 @@ def test_a_second_writer_waits_and_both_batches_chain(root: Path, tmp_path: Path
 
 
 def test_no_wait_refuses_with_exit_2(root: Path, tmp_path: Path):
-    slow = _slow_writer(root)
-    fast = _logbook(root, "--no-wait", "add", str(_jsonl(tmp_path / "fast.jsonl", _batch("fast", 4))))
+    with HeldWriter(root) as slow:
+        fast = _logbook(root, "--no-wait", "add", str(_jsonl(tmp_path / "fast.jsonl", _batch("fast", 4))))
+        assert slow.holding(), "the slow writer let go before the second one asked; the test proves nothing"
+        out, _err = slow.release()
     assert fast.returncode == 2
     assert "another logbook command is writing to this record (sync immich, since 20" in fast.stderr
     assert "not waiting" in fast.stderr and "waiting\n" not in fast.stdout
-    out, _err = slow.communicate(timeout=60)
     assert slow.returncode == 0 and out.strip() == "6"
     lb = Logbook(root)
     seq, _head, errors = lb.verify()
@@ -164,18 +140,22 @@ def _dead_pid() -> int:
 
 
 def test_a_reader_is_never_blocked(root: Path):
-    slow = _slow_writer(root, n=8, pause=0.5)
-    started = time.monotonic()
-    verify = _logbook(root, "verify")
-    day = _logbook(root, "day", "2026-09-10", "--json")
-    took = time.monotonic() - started
-    assert slow.poll() is None, "the slow writer finished before the readers did; the test proves nothing"
+    """The writer holds the lock until both readers have answered, and lets it go only then: a reader
+    that waited for it would wait for ever, and fails at its timeout (a healthy reader answers in
+    about a second). Neither says it waits, and the writer was holding throughout."""
+    with HeldWriter(root, n=8) as slow:
+        started = time.monotonic()
+        verify = _logbook(root, "verify", timeout=within(4))  # a reader that waited would never answer
+        day = _logbook(root, "day", "2026-09-10", "--json", timeout=within(4))
+        took = time.monotonic() - started
+        assert slow.holding(), "the writer let go before the readers answered; the test proves nothing"
+        assert (root / LOCK_FILE).exists(), "the readers answered while the lock was held"
+        out, err = slow.release()
     assert verify.returncode == 0 and "valid" in verify.stdout, verify.stderr
     assert day.returncode == 0, day.stderr
     assert "waiting" not in verify.stderr + day.stderr
-    assert took < 4
-    slow.communicate(timeout=60)
-    assert slow.returncode == 0
+    assert took < within(4)
+    assert slow.returncode == 0 and out.strip() == "8", (out, err)
 
 
 # -- the guard: the head re-check ----------------------------------------------------------------------
@@ -259,7 +239,7 @@ def test_a_lock_folder_removed_between_mkdir_and_open_is_made_again(root: Path, 
 def test_a_vanished_folder_is_never_taken_as_acquired(root: Path, monkeypatch):
     lb = Logbook(root)
     lock = lb._lock_path()
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     holder = {"pid": other.pid, "command": "sync immich", "since": "2026-09-10T06:00:00Z"}
 
     def other_takes_it() -> None:

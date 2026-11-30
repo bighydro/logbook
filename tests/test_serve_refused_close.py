@@ -21,6 +21,7 @@ import pytest
 import test_library_walk as walk
 from persona import persona_record
 from test_serve_hosts import LOOPBACK, SETTING, Served
+from timing import within
 
 from logbook.contrib import phone, serve
 
@@ -31,6 +32,10 @@ VIA = ("Via", "1.1 proxy.example.org")  # a proxy that names this machine as the
 def served(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Served]:
+    # how long the Library waits for a refused request's body: a busy machine's client may send it
+    # later than a quiet one's, and a body that came after the wait would end in a reset for that
+    # reason alone, not because the body was never read
+    monkeypatch.setattr(serve, "DRAIN_S", within(serve.DRAIN_S))
     lb = persona_record(tmp_path, monkeypatch)
     lb.set_meta(**{phone.KEY: SETTING})
     s = Served(lb, built=request.param)
@@ -47,7 +52,7 @@ def _here(served: Served) -> list[tuple[str, str]]:
 def _acts(served: Served) -> list[tuple[str, bytes]]:
     """The Day's Star and Sign forms as a page posts them: bodies the Library would act on, were the
     request not refused."""
-    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
     try:
         connection.request("GET", f"/day/{walk.WEDNESDAY}", headers={"Host": f"{LOOPBACK}:{served.port}"})
         reply = connection.getresponse()
@@ -106,7 +111,7 @@ def test_a_refused_post_s_connection_closes_and_is_never_reset(served: Served) -
     head = str(served.site.lb.meta["head"])
     for path, body in _acts(served):
         served.reads.clear()
-        with socket.create_connection((LOOPBACK, served.port), timeout=30) as sock:
+        with socket.create_connection((LOOPBACK, served.port), timeout=within(30)) as sock:
             sock.sendall(_head(path, [*_here(served), VIA], len(body)))
             status, text = _reply(sock)
             sock.sendall(body)
@@ -127,7 +132,7 @@ def test_the_same_refused_post_fifty_times_is_answered_every_time(served: Served
     served.reads.clear()
     for n in range(50):
         path, body = acts[n % len(acts)]
-        connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+        connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
         try:
             connection.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
             for name, value in [*_here(served), VIA]:
@@ -156,7 +161,7 @@ def test_a_refused_post_over_the_drain_cap_is_answered_or_closed_never_hung(
     size = 16 * serve.DRAIN_BYTES + max(serve.FORM_BYTES, serve.DRAIN_BYTES)
     headers = [*_here(served), VIA] if proxied else _here(served)
     started = time.monotonic()
-    with socket.create_connection((LOOPBACK, served.port), timeout=10) as sock:
+    with socket.create_connection((LOOPBACK, served.port), timeout=within(10)) as sock:
         sock.sendall(_head("/star", headers, size))
 
         def send() -> None:
@@ -171,8 +176,8 @@ def test_a_refused_post_over_the_drain_cap_is_answered_or_closed_never_hung(
             outcome = "reset"
         except AssertionError:
             outcome = "closed"
-        sender.join(timeout=10)
-    assert time.monotonic() - started < 10 + 1, "hung"
+        sender.join(timeout=within(10))
+    assert time.monotonic() - started < within(10) + 1, "hung"
     assert not sender.is_alive(), "the client's send hung"
     if isinstance(outcome, tuple):
         assert outcome[0] == (403 if proxied else 413), outcome
@@ -187,7 +192,7 @@ def test_a_content_length_of_digits_that_are_not_ascii_is_answered(served: Serve
     """`"²".isdigit()` is true and `int("²")` raises: a Content-Length of such a digit (latin-1, as
     headers are read) is no length, and the request is answered, never a traceback and a dropped
     connection."""
-    with socket.create_connection((LOOPBACK, served.port), timeout=30) as sock:
+    with socket.create_connection((LOOPBACK, served.port), timeout=within(30)) as sock:
         head = f"{method} /star HTTP/1.1\r\nHost: {LOOPBACK}:{served.port}\r\nContent-Length: \u00b2\r\n"
         sock.sendall(f"{head}Connection: close\r\n\r\n".encode("latin-1"))
         status, _ = _reply(sock)

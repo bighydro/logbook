@@ -21,6 +21,7 @@ from typing import Any
 import phone_width
 import pytest
 from persona import KARI, persona_record, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import serve
@@ -34,7 +35,7 @@ JUNE = datetime(2026, 6, 21, 12, 0, tzinfo=UTC)
 INES = "+447700900123"  # a fictional number: no such person
 LONG = "We moored by the north pontoon. " * 14  # 448 characters: cut on the page at 280
 BUSY_PAGE_BYTES = 8_000_000  # the busy day's page stays under this (it measures about a third of it)
-BUSY_SECONDS = 20.0  # a generous ceiling for slow CI; the PR records what it measured
+BUSY_SECONDS = within(20.0)  # a generous ceiling for slow CI; the PR records what it measured
 
 
 class BusyDay(UserWarning):

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from google_fake import USER, Fake, private_key, write_key
 from imap_server import FakeImap, Folder, Message, internaldate
+from timing import within
 
 from logbook import cli
 from logbook.contrib.adapters import gmail, mail, mail_imap, service_account
@@ -213,7 +214,7 @@ def _imap_sync(
     monkeypatch.setenv("LOGBOOK_IMAP_USER", INES)
     monkeypatch.setenv("LOGBOOK_IMAP_PASSWORD", server.password)
     monkeypatch.setattr(
-        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=10)
+        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=within(10))
     )
     try:
         cli.main(["sync", "mail"])

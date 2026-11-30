@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 from persona import persona_record
+from timing import within
 
 from logbook.core import index as index_module
 from logbook.core import sealing, store
@@ -61,7 +62,7 @@ def _lock(lb: Logbook, pid: int, command: str = "logbook sync") -> Path:
 @contextlib.contextmanager
 def _live_writer(lb: Logbook) -> Iterator[None]:
     """Another live process holding the record's writer lock, as a `sync` would."""
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(120)})"])
     path = _lock(lb, child.pid)
     try:
         yield

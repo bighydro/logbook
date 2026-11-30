@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from persona import persona_drafts
+from timing import within
 
 from logbook.contrib import entity_review, library_build, people_review, places_review, serve
 from logbook.core import kept, sealing
@@ -227,7 +228,7 @@ def test_built_pages_another_process_is_building_are_left_to_it(
     lb = _record(tmp_path, monkeypatch, sealed=True, plain=True)
     library_build.build(lb, serve.Site(lb, now=lambda: NOW))
     lb.set_meta(**{kept.PLAIN: False})
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(120)})"])
     lock = library_build.folder_of(lb) / library_build.LOCK
     try:
         lock.write_text(f'{{"pid": {child.pid}}}', encoding="utf-8")
@@ -313,7 +314,7 @@ def test_a_running_rebuild_says_the_record_is_sealed_not_that_it_failed(
     try:
         lb.set_meta(**{kept.PLAIN: False})
         rebuilder.kick()
-        assert heard.wait(60)
+        assert heard.wait(within(60))
     finally:
         rebuilder.stop()
     assert said and "failed" not in said[0] and "sealed record" in said[0]

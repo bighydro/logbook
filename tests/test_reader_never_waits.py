@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from persona import persona_record
+from timing import within
 
 from logbook.contrib import serve
 from logbook.core import index as index_module
@@ -38,7 +39,7 @@ def lb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Logbook:
 @contextlib.contextmanager
 def other_writer(lb: Logbook) -> Iterator[int]:
     """Another live process holding the record's writer lock, as a `sync` would, from here on."""
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(120)})"])
     path = lb._lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(

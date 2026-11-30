@@ -14,11 +14,12 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from held_writer import HeldWriter
+from timing import within
 
 from logbook import cli
 from logbook.core import sealing
@@ -442,20 +443,6 @@ lb.append(at="2026-09-11T08:00:00Z", source="manual", kind="note", tier=1,
           payload={"schema": "note/v1", "text": "synthetic note from the other process"})
 """
 
-SLOW_WRITER = """
-import time
-from logbook.core import store
-from logbook.core.store import Logbook
-store.COMMAND = "sync immich"
-lb = Logbook.find()
-def drafts():
-    for i in range(4):
-        time.sleep(0.4)
-        yield {"at": f"2026-09-2{i}T07:00:00Z", "source": "immich", "kind": "photo", "tier": 1,
-               "payload": {"schema": "photo/v1", "raw_id": f"slow:{i}"}}
-print(lb.append_many(drafts()))
-"""
-
 
 def _env(root: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
@@ -469,7 +456,7 @@ def _logbook(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         env=_env(root),
         capture_output=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=within(60),
     )
 
 
@@ -486,7 +473,7 @@ def test_a_process_that_exits_before_logbook_json_is_recovered_by_repair_tail_in
         env=_env(root),
         capture_output=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=within(60),
     )
     assert dying.returncode == 0, dying.stderr
     assert (root / LOCK_FILE).exists()  # the lock of a process that is gone
@@ -514,23 +501,12 @@ def test_a_process_that_exits_before_logbook_json_is_recovered_by_repair_tail_in
 def test_repair_tail_holds_the_writer_lock(root: Path) -> None:
     lb = Logbook.init(root, "Europe/Oslo")
     lb.append(**_note(0))
-    slow = subprocess.Popen(
-        [sys.executable, "-c", SLOW_WRITER],
-        env=_env(root),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        encoding="utf-8",
-    )
-    try:
-        deadline = time.monotonic() + 20
-        while not (root / LOCK_FILE).exists():
-            assert slow.poll() is None and time.monotonic() < deadline, slow.communicate()
-            time.sleep(0.05)
+    with HeldWriter(root, n=4) as slow:
         refused = _logbook(root, "--no-wait", "repair", "tail")
-        assert refused.returncode == 2
-        assert "another logbook command is writing to this record (sync immich" in refused.stderr
-    finally:
-        out, err = slow.communicate(timeout=60)
+        assert slow.holding(), "the slow writer let go before repair tail asked; the test proves nothing"
+        out, err = slow.release()
+    assert refused.returncode == 2
+    assert "another logbook command is writing to this record (sync immich" in refused.stderr
     assert slow.returncode == 0 and out.strip() == "4", err
     assert lb.verify()[2] == [] and lb.meta["seq"] == 5
 

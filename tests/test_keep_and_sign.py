@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from ideas_record import notion
 from persona import HOME, photo, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import entities, mcp_server, plan
@@ -497,7 +498,7 @@ def test_a_busy_record_answers_the_one_way_and_writes_nothing(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(store, "WAIT", True)  # `--no-wait` sets it; put back after the test
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     lock = lb._lock_path()
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)

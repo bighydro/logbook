@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 import pytest
 import test_library_walk as walk
 import test_serve_browser_origin as origins
+from timing import within
 
 from logbook import cli
 from logbook.contrib import doctor, phone, serve
@@ -350,12 +351,12 @@ def served(years: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 def _post(port: int, path: str, body: bytes, headers: list[tuple[str, str]]) -> tuple[int, str]:
     """A POST with the headers as given, a name twice when it is listed twice."""
-    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
     try:
         connection.putrequest("POST", path, skip_host=True)
         for name, value in [
@@ -376,7 +377,7 @@ def test_a_star_from_the_phone_over_the_socket(served: tuple[serve.Site, int]) -
     a row's Star posted with the phone's Origin, Host and login is a 303 and the line written; the
     same with another login, with the login twice or from a frame is a 403 and nothing more is written."""
     site, port = served
-    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
     try:
         connection.request("GET", f"/day/{walk.DAY}", headers={"Host": HOST, phone.LOGIN_HEADER: LOGIN})
         reply = connection.getresponse()
@@ -619,7 +620,7 @@ def test_curl_through_tailscale_over_the_socket_is_refused(
     thread.start()
     try:
         port = server.server_address[1]
-        connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
         try:
             connection.request("GET", f"/day/{walk.DAY}")
             reply = connection.getresponse()
@@ -651,4 +652,4 @@ def test_curl_through_tailscale_over_the_socket_is_refused(
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))

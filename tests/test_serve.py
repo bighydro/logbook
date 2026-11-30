@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from persona import note, persona_record, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import doors, serve, world
@@ -303,7 +304,7 @@ def test_the_index_is_brought_to_a_moved_head_once_whatever_asks_at_once(
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=60)
+        thread.join(timeout=within(60))
     assert statuses == [200] * len(pages)
     assert len(rebuilds) == 1
     assert "a synthetic note about the mooring" in site.respond("/day/2026-06-21", "").body.decode("utf-8")
@@ -396,17 +397,17 @@ def test_the_server_answers_over_loopback(tmp_path: Path, monkeypatch: pytest.Mo
     thread.start()
     try:
         port = server.server_address[1]
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/day/2026-06-10", timeout=10) as reply:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/day/2026-06-10", timeout=within(10)) as reply:
             assert reply.status == 200
             assert reply.headers["Content-Type"].startswith("text/html")
             assert "Office" in reply.read().decode("utf-8")
         with pytest.raises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/nowhere", timeout=10)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/nowhere", timeout=within(10))
         assert e.value.code == 404
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 def test_a_reload_over_the_socket_is_a_304_and_today_a_redirect(
@@ -417,7 +418,7 @@ def test_a_reload_over_the_socket_is_a_304_and_today_a_redirect(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=within(10))
         connection.request("GET", "/day/2026-06-10")
         reply = connection.getresponse()
         assert reply.status == 200 and reply.read()
@@ -439,4 +440,4 @@ def test_a_reload_over_the_socket_is_a_304_and_today_a_redirect(
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))

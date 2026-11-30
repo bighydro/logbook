@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import seconds_said_as_zero
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from logbook import cli
@@ -617,7 +618,7 @@ def test_sync_prints_a_progress_line_per_page_to_stderr(lb, server, capsys, dry_
     _sync("immich", *(["--dry-run"] if dry_run else []))()
     out, err = capsys.readouterr()
     assert out.splitlines()[0] == "immich: 6 assets on the server, 0 already in the record"
-    assert [line for line in err.splitlines() if "assets in" in line] == [
+    assert [line for line in seconds_said_as_zero(err) if "assets in" in line] == [
         "  3 of 6 assets in 0s",
         "  6 of 6 assets in 0s",
     ]

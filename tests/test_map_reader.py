@@ -15,6 +15,7 @@ import oslo_map
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from timing import within
 
 from logbook.contrib.map import MapError, mvt, pmtiles
 
@@ -251,7 +252,9 @@ def test_a_file_cut_anywhere_is_one_map_error(coast: bytes, tmp_path: Path) -> N
             _read_all(path)
 
 
-@settings(max_examples=150, deadline=2000, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(
+    max_examples=150, deadline=within(2000), suppress_health_check=[HealthCheck.function_scoped_fixture]
+)
 @given(flips=st.lists(st.tuples(st.integers(min_value=0), st.integers(1, 255)), min_size=1, max_size=8))
 def test_a_flipped_byte_reads_or_is_one_map_error(
     coast: bytes, tmp_path: Path, flips: list[tuple[int, int]]
@@ -265,14 +268,14 @@ def test_a_flipped_byte_reads_or_is_one_map_error(
         _read_all(path)
 
 
-@settings(max_examples=200, deadline=2000)
+@settings(max_examples=200, deadline=within(2000))
 @given(data=st.binary(max_size=300))
 def test_any_bytes_are_a_tile_or_one_map_error(data: bytes) -> None:
     with contextlib.suppress(MapError):
         mvt.decode(data)
 
 
-@settings(max_examples=100, deadline=2000)
+@settings(max_examples=100, deadline=within(2000))
 @given(data=st.binary(max_size=200))
 def test_any_bytes_are_a_directory_or_one_map_error(data: bytes) -> None:
     with contextlib.suppress(MapError):
@@ -342,4 +345,6 @@ def test_a_directory_counting_more_entries_than_four_bytes_each_is_refused_at_on
         pmtiles.parse_directory(oslo_map.varint(15_000_000) + b"\x01" * 15_000_000)
     with pytest.raises(MapError, match="counts"):
         pmtiles.parse_directory(oslo_map.varint(10) + b"\x01" * 30)
+    # not scaled: the refusal takes about 20 ms, and a walk of the fifteen million entries before it
+    # a second or more on a quiet machine, so a bound of four could let that walk through
     assert time.monotonic() - started < 1

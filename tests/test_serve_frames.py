@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 import pytest
 import test_library_walk as walk
 import test_serve_browser_origin as origins
+from timing import within
 
 from logbook.contrib import phone, serve
 from logbook.core.store import Logbook
@@ -121,7 +122,7 @@ def test_over_the_socket_a_framed_star_is_refused_and_the_page_s_own_writes(
     try:
         port = server.server_address[1]
         here = f"http://{walk.LOOPBACK}:{port}"
-        connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
         try:
             connection.request("GET", f"/day/{walk.DAY}")
             reply = connection.getresponse()
@@ -154,11 +155,11 @@ def test_over_the_socket_a_framed_star_is_refused_and_the_page_s_own_writes(
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 def _post(port: int, path: str, body: bytes, headers: list[tuple[str, str]]) -> tuple[int, str]:
-    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
     try:
         connection.putrequest("POST", path, skip_host=True)
         for name, value in [

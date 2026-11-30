@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from ideas_record import task, transcript
 from test_transcript_synthesize import ENV, _answer, _cli, _fake, _policy, _transcript
+from timing import within
 
 from logbook import cli
 from logbook.contrib import entities, entity_review, serve, synthesis
@@ -405,7 +406,7 @@ def test_a_library_act_on_a_call_candidate_while_another_command_writes_is_a_409
     report = entity_review.read(lb, entities.IDEA)
     (candidate,) = [p for p in report.proposals if p.call is not None]
     site = _site(lb)
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     lock = lb._lock_path()
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)

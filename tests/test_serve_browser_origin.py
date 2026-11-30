@@ -22,6 +22,7 @@ from urllib.parse import urlencode, urlsplit
 import pytest
 import test_library_walk as walk
 from library_record import BERGEN_WINTER
+from timing import within
 
 from logbook.contrib import serve
 from logbook.core import store
@@ -418,7 +419,7 @@ def served(years: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 def test_a_star_posted_over_the_socket_with_the_origin_the_page_s_header_gives(
@@ -429,7 +430,7 @@ def test_a_star_posted_over_the_socket_with_the_origin_the_page_s_header_gives(
     form with the Origin the old header gave (`null`) is a 403 and nothing more is written."""
     site, port = served
     at = f"http://{walk.LOOPBACK}:{port}"
-    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=10)
+    connection = http.client.HTTPConnection(walk.LOOPBACK, port, timeout=within(10))
     try:
         connection.request("GET", f"/day/{walk.DAY}")
         reply = connection.getresponse()

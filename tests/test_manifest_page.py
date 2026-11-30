@@ -38,6 +38,7 @@ from orgs_record import (
     wire,
 )
 from persona import utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import entity_review, orgs, serve
@@ -491,7 +492,7 @@ def test_two_acts_in_one_command_rest_on_one_head_the_page_s_two_posts_on_two(
 def test_an_act_while_another_command_writes_is_a_409_and_writes_nothing(lb: Logbook) -> None:
     """The owner's word of 14 October 2026: a Library act never waits for another writer; it says so
     in one sentence, a 409, and writes nothing."""
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     lock = lb._lock_path()
     site = _site(lb)
     report = entity_review.read(lb, "org")

@@ -49,6 +49,7 @@ from test_keep_and_sign import (
     PHOTO_TEXT,
     ROPE,
 )
+from timing import within
 
 from logbook import cli
 from logbook.commands import day as day_command
@@ -593,7 +594,7 @@ def test_keep_and_sign_round_trips_over_the_socket(closing: Logbook) -> None:
     try:
         port = server.server_address[1]
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": f"http://{LOOPBACK}:{port}"}
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=30)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(30))
 
         def page() -> str:
             connection.request("GET", f"/day/{DAY}")
@@ -601,7 +602,7 @@ def test_keep_and_sign_round_trips_over_the_socket(closing: Logbook) -> None:
             return reply.read().decode("utf-8")
 
         first = page()
-        server.site.settle(timeout=30)  # the tasks, read beside the page
+        server.site.settle(timeout=within(30))  # the tasks, read beside the page
         sign = _form(page() if f'name="task-{ROPE}"' not in first else first, "sign")
         assert f'name="task-{ROPE}"' in sign
         fields = [
@@ -620,7 +621,7 @@ def test_keep_and_sign_round_trips_over_the_socket(closing: Logbook) -> None:
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
     kinds = [(x["kind"], _labels(x)) for x in _after(closing, seq)]
     assert kinds == [
         ("note", ["learned"]),
@@ -642,13 +643,13 @@ def test_a_plan_read_before_the_close_never_stands_in_for_the_tasks(closing: Log
     never offered again."""
     site = _site(closing, read_later=True)
     _page(site)
-    site.settle(timeout=30)
+    site.settle(timeout=within(30))
     fields = {**_signing(site), f"task-{ROPE}": "done", "act": "sign"}
     assert f'name="task-{ROPE}"' in _form(_page(site), "sign")
     assert _post(site, fields).status == 303
     sign = _form(_page(site), "sign")
     assert f'name="task-{ROPE}"' not in sign and "being read" in sign
-    site.settle(timeout=30)
+    site.settle(timeout=within(30))
     sign = _form(_page(site), "sign")
     assert f'name="task-{ROPE}"' not in sign and "done today" in sign and f'name="task-{BILGE}"' in sign
 

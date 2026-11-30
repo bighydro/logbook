@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.contrib import receipts
@@ -464,7 +465,7 @@ def test_a_long_body_is_read_in_linear_time() -> None:
     receipts.choose("Your order", "1" + " 123" * 16000)
     receipts.choose("Your order", "EUR 1'" * 10000)
     receipts.choose("Your order", ("Total CHF 12.90 " * 4000)[:65536])
-    assert time.monotonic() - started < 2.0
+    assert time.monotonic() - started < within(2.0)  # about a tenth of a second; a quadratic read is minutes
 
 
 def test_an_order_address_is_known_in_its_common_spellings() -> None:

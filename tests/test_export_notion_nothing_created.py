@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from test_export_notion import NOW, _entry, build
+from timing import within
 
 import logbook
 from logbook import cli
@@ -95,7 +96,12 @@ def test_the_command_reaches_no_http_client_and_not_the_notion_adapter() -> None
     )
     env = dict(os.environ, PYTHONPATH=str(Path(logbook.__file__).resolve().parent.parent))
     done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, encoding="utf-8", env=env, check=True, timeout=120
+        [sys.executable, "-c", code],
+        capture_output=True,
+        encoding="utf-8",
+        env=env,
+        check=True,
+        timeout=within(120),
     )
     loaded, clients = (json.loads(line) for line in done.stdout.strip().splitlines()[-2:])
     assert "logbook.contrib.adapters.notion" not in loaded

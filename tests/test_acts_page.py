@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 import pytest
 from persona import persona_record, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import serve
@@ -269,7 +270,7 @@ def test_the_star_round_trips_over_the_socket(lb: Logbook) -> None:
     try:
         port = server.server_address[1]
         lunch = _at(lb.root, "event", LUNCH)
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(10))
         body = urlencode({"act": "star", "line": lunch["id"], "day": WEDNESDAY})
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": f"http://{LOOPBACK}:{port}"}
         connection.request("POST", serve.STAR_PATH, body=body, headers=headers)
@@ -283,7 +284,7 @@ def test_the_star_round_trips_over_the_socket(lb: Logbook) -> None:
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 # -- what a static page and the Days page show --------------------------------------------------------------

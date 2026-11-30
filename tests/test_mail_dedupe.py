@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import within
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google_fake import USER, Fake, private_key, write_key
@@ -275,7 +276,7 @@ def _serving(fake: FakeImap, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeIm
     monkeypatch.setenv("LOGBOOK_IMAP_USER", fake.user)
     monkeypatch.setenv("LOGBOOK_IMAP_PASSWORD", fake.password)
     monkeypatch.setattr(
-        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=10)
+        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=within(10))
     )
     try:
         yield fake

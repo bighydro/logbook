@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import within
 
 from logbook.core import kept
 
@@ -22,7 +23,7 @@ def test_two_threads_saving_at_once_each_move_their_own_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = tmp_path / "promises-whole.json"
-    both_written = threading.Barrier(2, timeout=10)
+    both_written = threading.Barrier(2, timeout=within(10))
     moved: dict[str, bytes] = {}
     real_replace = os.replace
 
@@ -38,7 +39,7 @@ def test_two_threads_saving_at_once_each_move_their_own_bytes(
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=30)
+        thread.join(timeout=within(30))
     assert {name: json.loads(found) for name, found in moved.items()} == data
     assert json.loads(at.read_bytes()) in data.values()
     assert [p.name for p in tmp_path.iterdir()] == [at.name], "no temporary file left behind"

@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from persona import DAYS, persona_record
+from timing import within
 
 from logbook.contrib import serve
 from logbook.core import index as index_module
@@ -156,6 +157,9 @@ def test_another_writer_holding_the_lock_means_nothing_is_built_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lb = _without_added(tmp_path, monkeypatch)
+    # a waiting writer's poll made as long as a busy machine needs, so "less than one poll" is told
+    # apart from one poll by the poll itself, not by how fast this machine is
+    monkeypatch.setattr(store, "LOCK_POLL_S", within(store.LOCK_POLL_S))
     site = serve.Site(lb, now=lambda: NOW)
     holder = _python(lb.root, HOLDER, stdin=subprocess.PIPE)
     try:
@@ -168,7 +172,7 @@ def test_another_writer_holding_the_lock_means_nothing_is_built_at_once(
         assert site.respond(f"/day/{DAY}").status == 200  # the page is served all the same
         assert not set(index_module.ADDED) & _names(lb)
     finally:
-        holder.communicate(timeout=30)  # its stdin closed: it lets the lock go
+        holder.communicate(timeout=within(30))  # its stdin closed: it lets the lock go
     assert holder.returncode == 0
     assert site.respond(f"/day/{DAY}").status == 200  # the same head: tried once, not again
     assert not set(index_module.ADDED) & _names(lb)
@@ -238,7 +242,7 @@ def test_a_writer_that_arrives_while_they_are_built_waits_on_the_lock_and_append
 
     def slow() -> int:  # the build of millions of rows, as long as the test holds it
         building.set()
-        assert release.wait(30)
+        assert release.wait(within(30))
         return 1
 
     connect = sqlite3.connect
@@ -266,22 +270,22 @@ def test_a_writer_that_arrives_while_they_are_built_waits_on_the_lock_and_append
     builder.start()
     late: subprocess.Popen[str] | None = None
     try:
-        assert building.wait(30)
+        assert building.wait(within(30))
         assert (lb.root / LOCK_FILE).exists()  # the Library holds the writer lock while it builds
         late = _python(lb.root, LATE_WRITER)
         said: list[str] = []
         reader = threading.Thread(target=lambda: said.append(late.stderr.readline() if late.stderr else ""))
         reader.start()
-        reader.join(30)
+        reader.join(within(30))
         assert said and "another logbook command is writing to this record (logbook serve, since" in said[0]
         assert said[0].rstrip().endswith("; waiting"), said
         assert int(lb.meta["seq"]) == seq  # waiting on the lock: nothing written yet
     finally:
         release.set()
-        builder.join(30)
+        builder.join(within(30))
     assert not failed, failed
     assert late is not None
-    out, err = late.communicate(timeout=60)
+    out, err = late.communicate(timeout=within(60))
     assert late.returncode == 0, err
     assert int(out.strip()) == seq + 1
     assert "database is locked" not in err

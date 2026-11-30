@@ -14,6 +14,7 @@ from typing import Any
 
 import oslo_map
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.commands import maps
@@ -387,7 +388,7 @@ def test_a_hostile_tile_draws_fast_and_under_the_budget(tmp_path: Path) -> None:
     track = svg.track_of([{"kind": "stay", "lat": (north + south) / 2, "lon": (west + east) / 2}])
     started = time.monotonic()
     drawn = svg.render(path, svg.Box(west, south, east, north), 390, track)
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < within(20)
     assert len(drawn.svg.encode("utf-8")) < svg.BUDGET
     root = _parse(drawn.svg)
     assert "© OpenStreetMap contributors" in "".join(root.itertext())

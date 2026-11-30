@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from test_ics import AGM, BRIEFING, CALENDAR, DENTIST, SURVEY, TRAINING
+from timing import seconds_said_as_zero, within
 
 from logbook import cli
 from logbook.contrib import adapters
@@ -93,7 +94,7 @@ NO_NAME = "\r\n".join(
 # a read on a connection the server holds open, the readiness probe, the serve thread's join).
 # Loopback answers in milliseconds, so this is never waited for on a healthy run; it is only how much
 # patience a machine busy with the rest of the suite gets before a wait becomes a failure, not a hang.
-TIMEOUT_S = 60.0
+TIMEOUT_S = within(15.0)
 
 
 class _Feeds(ThreadingHTTPServer):
@@ -458,7 +459,7 @@ def test_sync_appends_every_event_reports_per_calendar_and_stores_the_newest_cha
     assert "  Sailing club: 6 new of 6 seen" in lines
     assert "  Work: 2 new of 2 seen" in lines
     assert "  skipped 1 to-do items, 1 without a uid" in lines
-    assert "  8 events in 0s" in captured.err.splitlines()
+    assert "  8 events in 0s" in seconds_said_as_zero(captured.err)
     _no_secret(captured.out, captured.err)
     seq, _head, errors = lb.verify()
     assert errors == [] and seq == 8
