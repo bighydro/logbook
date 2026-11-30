@@ -20,6 +20,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from jsonschema import Draft202012Validator
 from persona import FJORD, HOME, ZURICH, persona_record
+from timing import within
 
 from logbook import cli
 from logbook.commands import sync as sync_commands
@@ -145,7 +146,7 @@ def test_clusters_take_the_night_and_every_stay_of_three_hours_rounded_and_dedup
 
 
 @given(st.floats(min_value=-90, max_value=90), st.floats(min_value=-180, max_value=180))
-@settings(max_examples=200)
+@settings(max_examples=200, deadline=within(200))  # Hypothesis' own deadline, 200 ms, with the margin
 def test_the_request_url_never_carries_more_than_one_decimal_of_latitude_or_longitude(
     lat: float, lon: float
 ) -> None:

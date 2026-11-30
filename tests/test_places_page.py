@@ -20,6 +20,7 @@ from urllib.parse import quote, urlencode
 import pytest
 from persona import dwell, persona_record, photo, travel, utc
 from places_record import BOATHOUSE, CABIN, DAYS, WORKSHOP, record
+from timing import within
 
 from logbook import cli
 from logbook.contrib import places_review, serve
@@ -389,7 +390,7 @@ def test_the_form_round_trips_over_the_socket(lb: Logbook) -> None:
     try:
         port = server.server_address[1]
         report = places_review.read(lb)
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(10))
         body = urlencode({"id": report.proposals[0].id, "name": "Hytta", "page": "1", "act": "name"})
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "http://example.org"}
         connection.request("POST", REVIEW, body=body, headers=headers)
@@ -416,7 +417,7 @@ def test_the_form_round_trips_over_the_socket(lb: Logbook) -> None:
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 # -- the Day page ------------------------------------------------------------------------------------------

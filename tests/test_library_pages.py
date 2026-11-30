@@ -27,6 +27,7 @@ import pytest
 from four_years import ASTRID, BJORN, FRODE, HANS, INGRID, KRISTIN, OBSERVED
 from library_record import ASTRID_ELSEWHERE, BERGEN_WINTER, PROMISE, dream, library_record
 from persona import transcript, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import door_people, people_review, serve
@@ -490,7 +491,7 @@ def test_a_post_from_off_this_machine_is_refused(lb: Logbook) -> None:
 
 
 def test_an_act_while_another_command_writes_is_refused_and_writes_nothing(lb: Logbook) -> None:
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     lock = lb._lock_path()
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -512,7 +513,7 @@ def test_the_name_form_round_trips_over_the_socket(lb: Logbook) -> None:
     thread.start()
     try:
         port = server.server_address[1]
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=30)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(30))
         body = urlencode({"id": BERGEN_WINTER, "name": "The Bergen winter"})
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "http://example.org"}
         connection.request("POST", serve.NAME_PATH, body=body, headers=headers)
@@ -529,7 +530,7 @@ def test_the_name_form_round_trips_over_the_socket(lb: Logbook) -> None:
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
 
 
 # -- phone first ---------------------------------------------------------------------------------------------

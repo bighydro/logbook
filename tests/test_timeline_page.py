@@ -14,7 +14,6 @@ import json
 import re
 import shutil
 import threading
-import time
 from collections import deque
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -23,6 +22,7 @@ from typing import Any
 import phone_width
 import pytest
 from library_header import without_shell
+from timing import wait_until, within
 
 from logbook import cli
 from logbook.contrib import serve, timeline_page
@@ -402,7 +402,7 @@ def test_all_years_is_built_once_after_a_move_and_says_so_meanwhile(
     def slow(*args: Any, **kwargs: Any) -> dict[str, Any]:
         if args[1] == "life":
             built.append(args[1])
-            assert gate.wait(60), "the test never let the build finish"
+            assert gate.wait(within(60)), "the test never let the build finish"
         return real(*args, **kwargs)
 
     monkeypatch.setattr(moments, "read", slow)
@@ -415,12 +415,14 @@ def test_all_years_is_built_once_after_a_move_and_says_so_meanwhile(
         return _text(response.body.decode("utf-8"))
 
     def when_built() -> str:
-        for _ in range(600):
-            said = life()
-            if timeline_page.BUILDING not in said:
-                return said
-            time.sleep(0.05)
-        raise AssertionError("all years was never built")
+        said: list[str] = []
+
+        def built() -> bool:
+            said.append(life())
+            return timeline_page.BUILDING not in said[-1]
+
+        wait_until(built, within(30), "all years was never built")
+        return said[-1]
 
     first = life()
     assert timeline_page.BUILDING in first and "Cabin" not in first

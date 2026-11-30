@@ -31,6 +31,7 @@ from four_years import ASTRID
 from library_record import BERGEN_WINTER, library_record
 from orgs_record import TODAY, evidence_record, settle
 from persona import persona_record
+from timing import within
 
 from logbook.contrib import (
     door_gear,
@@ -397,7 +398,7 @@ def _kind(act: Act) -> str:
 @pytest.fixture
 def holder() -> Iterator[dict[str, object]]:
     """Another command's writer lock as the store writes it, held by a process that is alive."""
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     try:
         yield {"pid": other.pid, "command": "logbook sync", "since": "2025-10-01T06:00:00Z"}
     finally:

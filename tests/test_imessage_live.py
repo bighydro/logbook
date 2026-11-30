@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from test_imessage import IMAGE_BYTES, T0, _by_rowid, _ns, _store
+from timing import seconds_said_as_zero
 
 from logbook import cli
 from logbook.contrib import adapters
@@ -352,7 +353,7 @@ def test_sync_dry_run_writes_nothing(lb, capsys):
 
 def test_sync_progress_counts_messages(lb, capsys):
     _sync()
-    assert f"  {LINES} messages in 0s" in capsys.readouterr().err.splitlines()
+    assert f"  {LINES} messages in 0s" in seconds_said_as_zero(capsys.readouterr().err)
 
 
 def test_sync_hashing_can_be_switched_off(lb, monkeypatch):

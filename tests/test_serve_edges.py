@@ -19,6 +19,7 @@ from typing import NamedTuple
 import pytest
 from persona import persona_record
 from test_serve_hosts import FORWARDED, HOST, LOGIN, LOOPBACK, PAGES, SETTING, WEDNESDAY, Served, _post
+from timing import within
 
 from logbook.contrib import phone
 
@@ -122,7 +123,7 @@ class Connection:
     headers as given and no Host but the ones listed."""
 
     def __init__(self, served: Served) -> None:
-        self.sock = socket.create_connection((LOOPBACK, served.port), timeout=30)
+        self.sock = socket.create_connection((LOOPBACK, served.port), timeout=within(30))
         self.buffer = b""
 
     def send(self, method: str, path: str, headers: list[tuple[str, str]], body: bytes = b"") -> Reply:

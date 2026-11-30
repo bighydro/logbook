@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from persona import persona_record
+from timing import within
 
 from logbook.contrib import library_build, serve
 from logbook.core import cancel
@@ -99,7 +100,7 @@ def port(lb: Logbook, slow: Slow) -> Iterator[int]:
     yield from _start(serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=1.0))
 
 
-def _get(port: int, path: str, timeout: float = 30) -> tuple[int, bytes, float]:
+def _get(port: int, path: str, timeout: float = within(30)) -> tuple[int, bytes, float]:
     conn = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
     began = time.monotonic()
     conn.request("GET", path)
@@ -121,7 +122,7 @@ def _asking(port: int, path: str) -> threading.Thread:
     return thread
 
 
-def _until(condition: Any, seconds: float = 10) -> bool:
+def _until(condition: Any, seconds: float = within(10)) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if condition():
@@ -149,33 +150,56 @@ def test_a_page_over_the_limit_is_stopped_and_says_so(port: int, slow: Slow) -> 
     page = body.decode("utf-8")
     assert status == 503 and "Still reading" in page and "1 s" in page
     assert "spinner" not in page and "<script" not in page
-    assert took < 5, "answered at the limit, not when the reading ends"
+    # the reading never ends of itself, so an answer is a limit's; well under the default limit
+    # (`LIMIT_S`, 15 s), never scaled past it, so the one that stopped it was this server's own second
+    assert took < serve.LIMIT_S / 2, "answered at the limit, not when the reading ends"
     assert _until(lambda: slow.stopped == 1), "the reading was stopped, not left running"
 
 
-def test_other_pages_answer_while_one_is_read(port: int, slow: Slow) -> None:
-    _asking(port, SLOW)
-    assert _until(lambda: slow.now == 1)
-    status, _body, took = _get(port, "/day/2026-06-17")
-    assert status == 200 and took < 5
+def test_other_pages_answer_while_one_is_read(lb: Logbook, slow: Slow) -> None:
+    """The slow page is still being read when the Day answers: its limit is longer than the test, and
+    its browser leaves only once the Day is in, so the reading the Day was answered beside is never
+    one the limit already stopped, however slow the machine."""
+    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=within(60))
+    for port in _start(server):
+        with socket.create_connection((LOOPBACK, port), timeout=within(5)) as reading:
+            reading.sendall(f"GET {SLOW} HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\n\r\n".encode())
+            assert _until(lambda: slow.now == 1)
+            status, _body, took = _get(port, "/day/2026-06-17")
+            assert status == 200 and took < within(5)
+            assert slow.now == 1 and slow.stopped == 0, "answered while the slow page was still read"
+        assert _until(lambda: slow.stopped == 1), "the slow page's browser left: its reading stopped"
 
 
 def test_a_whole_menu_at_once_reads_at_most_renders_pages_at_once(port: int, slow: Slow) -> None:
     asked = [_asking(port, SLOW) for _ in range(8)]
     for t in asked:
-        t.join(30)
+        t.join(within(30))
     assert slow.most <= serve.RENDERS, slow.most
     assert slow.started <= 8 and _until(lambda: slow.now == 0)
 
 
 def test_a_browser_that_leaves_stops_its_reading_and_logs_no_traceback(
-    port: int, slow: Slow, stderr: io.StringIO
+    lb: Logbook, slow: Slow, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with socket.create_connection((LOOPBACK, port), timeout=5) as conn:
-        conn.sendall(f"GET {SLOW} HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\n\r\n".encode())
-        assert _until(lambda: slow.now == 1)
-    assert _until(lambda: slow.stopped == 1, 5), "stopped when the browser left, before the limit"
-    time.sleep(0.3)
+    """The limit is longer than the test, so the reading is stopped by the browser's leaving and
+    nothing else; the log is read once the connection's handler has finished, not after a pause."""
+    handled = threading.Semaphore(0)
+    real = serve.Server.process_request_thread
+
+    def process_request_thread(self: serve.Server, *args: Any) -> None:
+        try:
+            real(self, *args)
+        finally:
+            handled.release()
+
+    monkeypatch.setattr(serve.Server, "process_request_thread", process_request_thread)
+    for port in _start(serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=within(60))):
+        with socket.create_connection((LOOPBACK, port), timeout=within(5)) as conn:
+            conn.sendall(f"GET {SLOW} HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\n\r\n".encode())
+            assert _until(lambda: slow.now == 1)
+        assert _until(lambda: slow.stopped == 1), "stopped when the browser left, before the limit"
+        assert handled.acquire(timeout=within(5)), "the connection's handler finished"
     logged = stderr.getvalue()
     assert "Traceback" not in logged and "BrokenPipe" not in logged and "ConnectionReset" not in logged
 
@@ -204,13 +228,13 @@ def test_a_broken_pipe_is_the_browser_leaving_never_an_error() -> None:
 def test_a_page_the_build_holds_answers_at_once_while_the_pool_is_full(lb: Logbook, slow: Slow) -> None:
     library = library_build.Library(lb, now=lambda: JUNE)
     library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library, only=["/people"])
-    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE, library=library), limit_s=20.0)
+    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE, library=library), limit_s=within(20))
     for port in _start(server):
         for _ in range(serve.RENDERS + 1):
             _asking(port, SLOW)
         assert _until(lambda: slow.now == serve.RENDERS)
         status, body, took = _get(port, "/people")
-        assert status == 200 and b"built 12:00" in body and took < 2
+        assert status == 200 and b"built 12:00" in body and took < within(2)  # a tenth of the limit
 
 
 def test_over_the_limit_with_a_build_the_page_is_built_in_the_background(lb: Logbook, slow: Slow) -> None:
@@ -236,7 +260,7 @@ def test_over_the_limit_with_a_build_the_page_is_built_in_the_background(lb: Log
 def test_an_idle_connection_is_closed(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(serve.Handler, "timeout", 0.5)
     for port in _start(serve.Server(0, serve.Site(lb, now=lambda: JUNE))):
-        with socket.create_connection((LOOPBACK, port), timeout=5) as conn:
+        with socket.create_connection((LOOPBACK, port), timeout=within(5)) as conn:
             began = time.monotonic()
             assert conn.recv(1) == b"", "closed by the server, not left waiting"
-            assert time.monotonic() - began < 4
+            assert time.monotonic() - began < within(4)

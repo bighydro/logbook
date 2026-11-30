@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 from persona import TZ
 from speakers_record import CALL, DINNER, KARI_ID
+from timing import wait_until, within
 from voiceprints_record import DIGEST, DIM, FakeEmbedder, as_bytes, as_text, seal, stored, voiced_record
 
 from logbook.core import sealing, store, voiceprints
@@ -565,16 +566,51 @@ def test_a_disk_error_of_the_write_is_one_sentence_naming_the_file(
     assert path.read_bytes() == before and _siblings(voiced.root) == [FILE]
 
 
+class Contended:
+    """`voiceprints._WRITING` as it is, a re-entrant lock, that also says when a thread had to wait
+    for it (`waited`): a test waits for that moment instead of pausing and hoping it came."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.waited = threading.Event()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if self._lock.acquire(blocking=False):
+            return True
+        if blocking:
+            self.waited.set()
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+
+def _contended(monkeypatch: pytest.MonkeyPatch) -> Contended:
+    found = Contended()
+    monkeypatch.setattr(voiceprints, "_WRITING", found)
+    return found
+
+
 def test_two_writes_of_one_process_at_once_leave_one_whole_file(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     voiceprints.write(lb, _registry(1))
-    meeting = threading.Barrier(2, timeout=1.0)  # both writes inside the temporary file at the same moment
+    writing = _contended(monkeypatch)
+    at_fsync: set[str] = set()
     real_fsync = os.fsync
 
     def fsync(fd: int) -> None:
-        with contextlib.suppress(threading.BrokenBarrierError):  # a serialised write waits here alone
-            meeting.wait()
+        # both writes inside the temporary file at the same moment, unless the other is waiting for
+        # this one to be done (`_WRITING`), however long the other thread takes to get here
+        at_fsync.add(threading.current_thread().name)
+        with contextlib.suppress(AssertionError):  # a write serialised some other way goes on alone
+            wait_until(lambda: len(at_fsync) == 2 or writing.waited.is_set(), within(10), "the other write")
         real_fsync(fd)
 
     monkeypatch.setattr(os, "fsync", fsync)
@@ -897,6 +933,7 @@ def test_a_write_of_another_thread_sealed_before_a_key_change_does_not_land_afte
     seals and renames under `_WRITING`, which the key change holds throughout."""
     lb, secrets = _keyed(tmp_path, monkeypatch)
     removed = lb.recipients[2]
+    writing = _contended(monkeypatch)
     sealed_old = threading.Event()
     changed = threading.Event()
     real = sealing.seal_bytes
@@ -906,7 +943,8 @@ def test_a_write_of_another_thread_sealed_before_a_key_change_does_not_land_afte
         out = real(data, recipients)
         if threading.current_thread() is other:
             sealed_old.set()
-            changed.wait(1.0)  # the key change waits for this write now, so the wait ends by itself
+            # held here until the key change waits for this write (or, were it not to, is done)
+            wait_until(lambda: writing.waited.is_set() or changed.is_set(), within(10), "the key change")
         return out
 
     def go() -> None:
@@ -918,12 +956,12 @@ def test_a_write_of_another_thread_sealed_before_a_key_change_does_not_land_afte
     monkeypatch.setattr(sealing, "seal_bytes", seal_bytes)
     other = threading.Thread(target=go)
     other.start()
-    assert sealed_old.wait(5.0)
+    assert sealed_old.wait(within(5.0))
     try:
         _key("remove-recipient", "--recipient", removed)
     finally:
         changed.set()
-        other.join(10.0)
+        other.join(within(10.0))
     assert not other.is_alive() and errors == []
     assert removed not in Logbook(lb.root).recipients
     assert [_opens(lb.root / FILE, secret) for secret in secrets] == [True, True, False]
@@ -937,6 +975,7 @@ def test_a_write_of_another_thread_between_the_registry_and_the_record_waits_for
     identity's among them: it waits until the change is done, then seals to the new list."""
     lb, secrets = _keyed(tmp_path, monkeypatch)
     removed = lb.recipients[2]
+    writing = _contended(monkeypatch)
     at_write = threading.Event()
     errors: list[BaseException] = []
     real_write = voiceprints.write
@@ -957,14 +996,15 @@ def test_a_write_of_another_thread_between_the_registry_and_the_record_waits_for
 
     def reseal(self: Logbook, recipients: list[str], progress: Any = None) -> dict[str, Any]:
         other.start()
-        assert at_write.wait(5.0)
-        other.join(0.5)  # a write that need not wait for the change is done by now
+        assert at_write.wait(within(5.0))
+        # a write that need not wait for the change is done; one that must is waiting for it
+        wait_until(lambda: writing.waited.is_set() or not other.is_alive(), within(10), "the other write")
         return real_reseal(self, recipients, progress)
 
     monkeypatch.setattr(voiceprints, "write", write)
     monkeypatch.setattr(Logbook, "reseal", reseal)
     _key("remove-recipient", "--recipient", removed)
-    other.join(10.0)
+    other.join(within(10.0))
     assert not other.is_alive() and errors == []
     assert removed not in Logbook(lb.root).recipients
     assert [_opens(lb.root / FILE, secret) for secret in secrets] == [True, True, False]

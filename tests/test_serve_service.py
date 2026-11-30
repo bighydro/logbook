@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.contrib import schedule, serve, service
@@ -429,5 +430,5 @@ def test_answering_asks_the_port_and_knows_a_logbook_server(
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
     assert not service.answering(port), "closed now"

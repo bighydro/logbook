@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from timing import within
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from imap_server import FakeImap, Folder, Message, internaldate
@@ -113,7 +114,7 @@ def _serve(fake: FakeImap, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeImap
     monkeypatch.setenv("LOGBOOK_IMAP_USER", fake.user)
     monkeypatch.setenv("LOGBOOK_IMAP_PASSWORD", fake.password)
     monkeypatch.setattr(
-        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=10)
+        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=within(10))
     )
     try:
         yield fake

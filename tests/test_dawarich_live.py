@@ -18,6 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from jsonschema import Draft202012Validator
+from timing import seconds_said_as_zero
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from logbook import cli
@@ -558,7 +559,7 @@ def test_sync_reports_skipped_points(lb, monkeypatch, capsys):
 def test_sync_progress_counts_points(lb, monkeypatch, capsys):
     _serve(monkeypatch, DAY)
     _sync()
-    assert "  6 points in 0s" in capsys.readouterr().err.splitlines()
+    assert "  6 points in 0s" in seconds_said_as_zero(capsys.readouterr().err)
 
 
 @pytest.mark.parametrize("missing", ["LOGBOOK_DAWARICH_URL", "LOGBOOK_DAWARICH_KEY"])

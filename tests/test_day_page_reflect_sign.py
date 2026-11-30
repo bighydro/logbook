@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.commands import day as day_command
@@ -616,7 +617,7 @@ def test_reflect_and_sign_round_trip_over_the_socket(lb: Logbook) -> None:
     try:
         port = server.server_address[1]
         origin = f"http://{LOOPBACK}:{port}"
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(10))
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": origin}
         body = urlencode({"text": REFLECTION, "act": "reflect"})
         connection.request("POST", f"/day/{DAY}/reflect", body=body, headers=headers)
@@ -636,7 +637,7 @@ def test_reflect_and_sign_round_trip_over_the_socket(lb: Logbook) -> None:
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
     ids = _ids(lb)
     p = _by_seq(lb)[8]["payload"]
     assert p["dispositions"] == {ids[2]: "kept"} and ids[7] in p["confirmed"]
@@ -661,7 +662,7 @@ def test_a_recording_goes_up_as_a_form_over_the_socket(
             + audio
             + f"\r\n--{boundary}--\r\n".encode()
         )
-        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=10)
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(10))
         headers = {
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "Origin": f"http://{LOOPBACK}:{port}",
@@ -673,6 +674,6 @@ def test_a_recording_goes_up_as_a_form_over_the_socket(
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=within(5))
     assert engine.loaded[-1].suffix == ".webm" and engine.sizes[-1] == len(audio)
     assert _by_seq(lb)[6]["payload"]["text"] == REFLECTION

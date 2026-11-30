@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.core.store import Logbook
@@ -51,7 +52,8 @@ SENDER = "ines.nordmann@example.org"
 SENDER_NAME = "Ines Nordmann"
 OWNER = "kari.nordmann@example.org"
 DRIVE_NAME = "Kari Nordmann - tax return 2025"
-DEADLINE = 30  # seconds a census on a folder with a FIFO may take before the test calls it blocked
+# seconds a census on a folder with a FIFO may take before the test calls it blocked (`signal.alarm`: whole)
+DEADLINE = int(within(30))
 
 
 class Touched(AssertionError):

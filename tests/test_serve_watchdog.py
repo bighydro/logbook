@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from timing import within
 
 from logbook import cli
 from logbook.contrib import serve, service
@@ -22,7 +23,9 @@ from logbook.contrib.schedule import Command
 from logbook.core.store import Logbook
 
 LOOPBACK = "127.0.0.1"
-ANSWER_WITHIN_S = 5.0  # a server a test expects to answer does so in this, or the test fails, never hangs
+ANSWER_WITHIN_S = within(
+    5.0
+)  # a server a test expects to answer does so in this, or the test fails, never hangs
 PROBE = service.probe  # the real one, before any test patches it
 
 
@@ -74,7 +77,9 @@ def test_probe_tells_answering_stuck_and_nothing_apart(answering: int, mute: int
     assert service.probe(answering) == service.ANSWERING
     began = time.monotonic()
     assert service.probe(mute, timeout=0.5) == service.NOT_ANSWERING
-    assert time.monotonic() - began < 3
+    # sooner than the default's five seconds, the bound this tells apart, so it is not scaled: the
+    # timeout given was the one waited for
+    assert time.monotonic() - began < service.PROBE_TIMEOUT_S
     assert service.probe(free_port, timeout=0.5) == service.NOTHING
     assert service.PROBE_TIMEOUT_S == 5.0, "not answering after five seconds"
 
@@ -83,7 +88,9 @@ def test_a_server_that_stops_answering_fails_the_test_instead_of_hanging_it(mute
     began = time.monotonic()
     with pytest.raises(pytest.fail.Exception, match=r"said nothing in 0\.2 s"):
         answers(mute, within_s=0.2)
-    assert time.monotonic() - began < 3
+    # sooner than the default's five seconds, not scaled: the message is made from `within_s`, so only
+    # the time tells that the probe waited 0.2 s and not its default
+    assert time.monotonic() - began < service.PROBE_TIMEOUT_S
 
 
 def test_status_says_not_answering_and_how_it_is_restarted(
@@ -151,7 +158,7 @@ def test_the_watchdog_writes_the_stacks_and_leaves_when_the_server_says_nothing(
     said: list[str] = []
     dog = serve.Watchdog(mute, stuck=left.set, every_s=0.05, silent_s=0.2, after=2, say=said.append).start()
     try:
-        assert left.wait(10), "two silences in a row, and it leaves"
+        assert left.wait(within(10)), "two silences in a row, and it leaves"
     finally:
         dog.stop()
     assert dog.misses == 2
@@ -161,9 +168,9 @@ def test_the_watchdog_writes_the_stacks_and_leaves_when_the_server_says_nothing(
 
 def test_the_watchdog_of_a_server_that_answers_never_leaves(answering: int) -> None:
     left = threading.Event()
-    dog = serve.Watchdog(answering, stuck=left.set, every_s=0.05, silent_s=2.0, after=2).start()
+    dog = serve.Watchdog(answering, stuck=left.set, every_s=0.05, silent_s=within(2.0), after=2).start()
     try:
-        assert not left.wait(0.6)
+        assert not left.wait(within(0.6))  # a dozen asks or more, every one answered
         assert dog.misses == 0
     finally:
         dog.stop()

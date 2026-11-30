@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from test_serve_hosts import FORWARDED, HOST, LOGIN, LOOPBACK, WEDNESDAY, Served
+from timing import within
 
 from logbook.contrib import door_gear, door_life, doors, phone, serve
 
@@ -136,7 +137,7 @@ def _phone() -> list[tuple[str, str]]:
 
 
 def _post(served: Served, path: str) -> http.client.HTTPResponse:
-    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
     try:
         connection.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
         for name, value in [
@@ -332,7 +333,7 @@ def test_a_post_to_an_old_address_is_never_redirected(served: Served, path: str)
 
 @pytest.mark.parametrize("old", INVALID)
 def test_a_value_the_new_home_would_refuse_is_a_404_and_no_redirect(served: Served, old: str) -> None:
-    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
     try:
         connection.putrequest("GET", old, skip_host=True, skip_accept_encoding=True)
         connection.putheader("Host", f"{LOOPBACK}:{served.port}")

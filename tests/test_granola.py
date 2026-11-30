@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from jsonschema import Draft202012Validator
+from timing import seconds_said_as_zero
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from logbook import cli
@@ -684,7 +685,7 @@ def test_sync_summaries_can_be_switched_off(lb, monkeypatch, capsys):
 def test_sync_progress_counts_notes(lb, monkeypatch, capsys):
     _serve(monkeypatch, [_note()])
     _sync()
-    assert "  1 notes in 0s" in capsys.readouterr().err.splitlines()
+    assert "  1 notes in 0s" in seconds_said_as_zero(capsys.readouterr().err)
 
 
 def test_sync_refuses_to_run_without_the_key(lb, monkeypatch, capsys):

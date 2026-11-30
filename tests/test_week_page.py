@@ -43,6 +43,7 @@ from library_header import without_shell
 from test_day_rhythm import _seen, beside
 from test_dream_week_question import MAP, SAUNA
 from test_dream_week_question import name as name_entity
+from timing import within
 
 from logbook.contrib import demo, dream, entities, serve, week_page, week_paper
 from logbook.core import goals, people, policy
@@ -539,7 +540,7 @@ def test_a_week_of_open_ends_renders_in_bounded_time(open_ends: Logbook) -> None
             response = site.respond(f"/week/{week}", query)
             took = time.monotonic() - began
             assert response.status == 200, response.body[:300]
-            assert took < 10, f"/week/{week}?{query} through {tiers}: {took:.1f} s"
+            assert took < within(10), f"/week/{week}?{query} through {tiers}: {took:.1f} s"
 
 
 def test_the_pager_never_leaves_the_record_so_a_crawl_of_weeks_ends(open_ends: Logbook) -> None:

@@ -40,6 +40,7 @@ from orgs_record import (
     wire,
 )
 from persona import utc
+from timing import within
 
 from logbook import cli
 from logbook.commands import export as export_command
@@ -1022,7 +1023,7 @@ def test_the_portfolio_form_while_another_command_writes_is_a_409_and_writes_not
     form = {"org": org, "status": "add", "portfolio": FUND, "portfolio_was": ""}
     page = _get(site, f"/org/{org}")
     assert 'name="portfolio"' in page and 'name="portfolio_was"' in page and serve.MANIFEST_STATUS in page
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({within(60)})"])
     lock = lb._lock_path()
     seq = _seq(lb)
     try:

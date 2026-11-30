@@ -11,13 +11,13 @@ import os
 import shutil
 import sys
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from persona import persona_record
+from timing import wait_until, within
 
 from logbook import cli
 from logbook.contrib import library_build, serve
@@ -214,11 +214,13 @@ def test_the_rebuilder_builds_once_for_many_acts(lb: Logbook) -> None:
     try:
         for _ in range(5):
             rebuilder.kick()
-        deadline = time.monotonic() + 120
-        while rebuilder.builds == 0 and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert rebuilder.builds >= 1 and "/" in library.pages()
-        time.sleep(0.2)
+        _wait_for(rebuilder, 1)
+        assert "/" in library.pages()
+        # every ask taken (none is left to begin), then the thread ended: the count is final
+        wait_until(lambda: rebuilder.wanted() == 0, within(120), "the asks taken")
+        rebuilder.stop()
+        rebuilder._thread.join(within(120))
+        assert not rebuilder._thread.is_alive()
         assert rebuilder.builds <= 2, "five asks while one build ran: at most one more"
     finally:
         rebuilder.stop()
@@ -239,7 +241,7 @@ def test_the_server_answers_from_the_build_over_http(lb: Logbook) -> None:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        conn = http.client.HTTPConnection(LOOPBACK, server.server_address[1], timeout=10)
+        conn = http.client.HTTPConnection(LOOPBACK, server.server_address[1], timeout=within(10))
         conn.request("GET", "/people")
         answer = conn.getresponse()
         body = answer.read()
@@ -459,10 +461,7 @@ def test_serve_live_takes_a_limit_when_given(lb: Logbook, monkeypatch: pytest.Mo
 
 
 def _wait_for(rebuilder: library_build.Rebuilder, builds: int) -> None:
-    deadline = time.monotonic() + 120
-    while rebuilder.builds < builds and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert rebuilder.builds >= builds, "the rebuild did not finish"
+    wait_until(lambda: rebuilder.builds >= builds, within(120), "the rebuild did not finish")
 
 
 def test_the_rebuilder_renders_each_page_anew_on_a_site_of_its_own(lb: Logbook) -> None:
@@ -641,10 +640,10 @@ def test_a_rebuild_that_failed_is_tried_again_for_the_same_head(
     rebuilder = library_build.Rebuilder(lb, _served(lb, library), library, say).start()
     try:
         rebuilder.stale(head)
-        assert heard.wait(60) and "failed" in said[0]
+        assert heard.wait(within(60)) and "failed" in said[0]
         heard.clear()
         rebuilder.stale(head)
-        assert heard.wait(60) and len(said) == 2, "the same head, tried again"
+        assert heard.wait(within(60)) and len(said) == 2, "the same head, tried again"
     finally:
         rebuilder.stop()
 

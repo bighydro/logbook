@@ -10,16 +10,17 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import re
 import subprocess
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import held_writer
 import pytest
+from held_writer import HeldWriter, first_line
+from timing import within
 
 from logbook import cli
 from logbook.core import chapter, goals, store
@@ -356,44 +357,9 @@ def test_a_head_that_moved_under_the_writer_is_head_moved_and_nothing_is_written
 
 # -- the lock -----------------------------------------------------------------------------------------------
 
-SLOW_WRITER = """
-import sys, time
-from logbook.core import store
-from logbook.core.store import Logbook
-store.COMMAND = "sync immich"
-lb = Logbook.find()
-def drafts():
-    for i in range({n}):
-        time.sleep({pause})
-        yield {{"at": f"2026-09-2{{i % 3}}T07:{{i % 60:02d}}:00Z", "source": "immich", "kind": "photo",
-               "tier": 1, "payload": {{"schema": "photo/v1", "raw_id": f"slow:{{i}}"}}}}
-print(lb.append_many(drafts()))
-"""
-
 
 def _env(root: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
-    env.update({"LOGBOOK_HOME": str(root), "PYTHONPATH": str(ROOT)})
-    return env
-
-
-def _slow_writer(root: Path, n: int = 6, pause: float = 0.4) -> subprocess.Popen[str]:
-    """Another process that holds the writer lock for `n * pause` seconds."""
-    proc = subprocess.Popen(
-        [sys.executable, "-c", SLOW_WRITER.format(n=n, pause=pause)],
-        env=_env(root),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        encoding="utf-8",
-    )
-    lock = root / LOCK_FILE
-    deadline = time.monotonic() + 20
-    while not lock.exists():
-        if proc.poll() is not None or time.monotonic() > deadline:
-            out, err = proc.communicate()
-            raise AssertionError(f"the slow writer did not take the lock: {out!r} {err!r}")
-        time.sleep(0.05)
-    return proc
+    return held_writer.env(root)
 
 
 def _logbook(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -402,18 +368,37 @@ def _logbook(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         env=_env(root),
         capture_output=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=within(60),
     )
 
 
 def test_a_goal_waits_for_the_writer_before_it_and_chains_after_its_batch(lb: Logbook, tmp_path: Path):
-    slow = _slow_writer(lb.root)
-    added = _logbook(lb.root, "goal", "add", "Learn to splice a rope.", "--horizon", "quarter")
-    out, err = slow.communicate(timeout=60)
+    with HeldWriter(lb.root) as slow:
+        adding = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "logbook.cli",
+                "goal",
+                "add",
+                "Learn to splice a rope.",
+                "--horizon",
+                "quarter",
+            ],
+            env=_env(lb.root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+        said = first_line(adding.stderr, within(30), "the goal's writer")  # it is waiting: only then let go
+        assert slow.holding(), "the slow writer let go before the goal asked; the test proves nothing"
+        out, err = slow.release()
+    _out, added_err = adding.communicate(timeout=within(60))
+    added_err = said + added_err
     assert slow.returncode == 0 and out.strip() == "6", (out, err)
-    assert added.returncode == 0, added.stderr
-    assert "another logbook command is writing to this record (sync immich" in added.stderr
-    assert "waiting" in added.stderr
+    assert adding.returncode == 0, added_err
+    assert "another logbook command is writing to this record (sync immich" in added_err
+    assert "waiting" in added_err
     kinds = [line["kind"] for line in lb.lines()]
     assert kinds == ["photo"] * 6 + ["goal"]  # the slow writer's batch whole, then the goal
     assert lb.verify()[2] == []
@@ -440,12 +425,13 @@ def test_no_wait_refuses_every_writer_with_exit_2_and_nothing_written(
     path = tmp_path / "goals.txt"
     path.write_text("Rebuild the engine. | quarter\n", encoding="utf-8")
     seq = lb.meta["seq"]
-    slow = _slow_writer(lb.root)
-    refused = _logbook(lb.root, "--no-wait", *[str(path) if arg == "GOALS" else arg for arg in args])
+    with HeldWriter(lb.root) as slow:
+        refused = _logbook(lb.root, "--no-wait", *[str(path) if arg == "GOALS" else arg for arg in args])
+        assert slow.holding(), "the slow writer let go before the command asked; the test proves nothing"
+        slow.release()
     assert refused.returncode == 2, refused.stdout + refused.stderr
     assert "another logbook command is writing to this record (sync immich" in refused.stderr
     assert "not waiting" in refused.stderr
-    slow.communicate(timeout=60)
     assert slow.returncode == 0
     assert after(lb, seq) == ["photo"] * 6
 

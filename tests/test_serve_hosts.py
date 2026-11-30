@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from persona import persona_record
+from timing import within
 
 from logbook.contrib import doors, library_build, phone, serve
 from logbook.core.store import Logbook
@@ -63,12 +64,12 @@ class Served:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-        self.thread.join(timeout=5)
+        self.thread.join(timeout=within(5))
 
     def get(self, path: str, headers: list[tuple[str, str]], method: str = "GET") -> http.client.HTTPResponse:
         """A request with the headers as given, a name twice when it is listed twice, and no Host but
         the ones listed."""
-        connection = http.client.HTTPConnection(LOOPBACK, self.port, timeout=30)
+        connection = http.client.HTTPConnection(LOOPBACK, self.port, timeout=within(30))
         try:
             connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             for name, value in headers:
@@ -187,7 +188,7 @@ def test_without_the_setting_every_proxied_request_is_refused(served: Served) ->
 
 
 def test_the_refusal_names_nothing_of_the_record(served: Served) -> None:
-    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
     try:
         connection.putrequest("GET", f"/day/{WEDNESDAY}", skip_host=True)
         connection.putheader("Host", f"rebind.example:{served.port}")
@@ -204,7 +205,7 @@ def test_the_refusal_names_nothing_of_the_record(served: Served) -> None:
 
 def _post(served: Served, path: str, headers: list[tuple[str, str]]) -> tuple[int, str]:
     body = b"act=star&line=x&day=2026-06-17"
-    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=30)
+    connection = http.client.HTTPConnection(LOOPBACK, served.port, timeout=within(30))
     try:
         connection.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
         for name, value in [

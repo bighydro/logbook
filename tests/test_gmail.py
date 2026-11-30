@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from google_fake import DRIVE_SCOPE, GMAIL_SCOPE, USER, Fake, private_key, write_key
 from imap_server import FakeImap, Folder, Message, internaldate
+from timing import within
 
 from logbook import cli
 from logbook.contrib import adapters, doctor
@@ -517,7 +518,7 @@ def imap(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeImap]:
     monkeypatch.setenv("LOGBOOK_IMAP_USER", USER)
     monkeypatch.setenv("LOGBOOK_IMAP_PASSWORD", server.password)
     monkeypatch.setattr(
-        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=10)
+        mail_imap, "open_connection", lambda config: imaplib.IMAP4("127.0.0.1", port, timeout=within(10))
     )
     try:
         yield server
