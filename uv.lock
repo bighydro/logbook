@@ -3154,19 +3154,20 @@ wheels = [
 
 [[package]]
 name = "pillow-heif"
-version = "1.8.1"
+version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pillow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/44/c1/82145984920ca055675af2c2795bd30da6f7461215c41f3c1eacb3d66353/pillow_heif-1.8.1.tar.gz", hash = "sha256:521ebffb8a181d56c3904e5a61f20903edee0d9d3275967b8fb345f866215c06", size = 17395786, upload-time = "2026-10-11T13:18:19.2Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/b8/bef426073bdb089d30e053bcc6b2800d2be756ff2cf93eea34fa68bc92f0/pillow_heif-1.9.0.tar.gz", hash = "sha256:8a13d15106c9dbbd66a65966edee2ee0de3950c18dc3ea42912442cda803ea4c", size = 17430038, upload-time = "2026-11-24T21:39:59.171Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/a2/53ad321b6d202cd159be3914bccb0eabaa48fa7b4fc630feb31323eccb9d/pillow_heif-1.8.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:1c60f323daf9df728858e469e0d95010727a32ee3e6c8e9658809a070fb93f69", size = 4311517, upload-time = "2026-10-11T11:16:41.16Z" },
-    { url = "https://files.pythonhosted.org/packages/29/96/4170d91441cbb3336dbe02155b57c0004b2516a40538f7aae8c0b8af497d/pillow_heif-1.8.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:98c500475f3add0d2ac4a6686b925c22fd0cf05def1ce977fec8ec753dabd66a", size = 4311510, upload-time = "2026-10-11T11:16:55.452Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/40/8793c9b7570391f6693d31af032d32d4ea6909b3f48b219fbd22863c0d90/pillow_heif-1.8.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:88d842a8d917c8311c34e55c6f9e9bb30f5d6032e5be8b6f477c7966374fae0f", size = 4311516, upload-time = "2026-10-11T11:17:10.634Z" },
-    { url = "https://files.pythonhosted.org/packages/2d/61/15d9343a0f72289cb9a10f09da1d7687d120fd02ee5f71d961b6e2027914/pillow_heif-1.8.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:ad8258511bffd62b5d55f8203cf06d01dfb257b6f900f1272d3bdae4b353d259", size = 4312563, upload-time = "2026-10-11T11:17:25.849Z" },
-    { url = "https://files.pythonhosted.org/packages/05/e2/8937e3997110f972c59331da02361a2c99dd3de3c48be034bb9c6e0c5d33/pillow_heif-1.8.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:6e42a308ec557d70430309f6366e4d02d6eeacdcf5ac112db76ed8398c833fbc", size = 4311388, upload-time = "2026-10-11T13:17:41.83Z" },
-    { url = "https://files.pythonhosted.org/packages/59/89/5eb93c6a99f70edc50036cd7eea4e3c9e4c875745715aa704eef92ee702e/pillow_heif-1.8.1-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:fd17029b8d7583011b1c16d932407145f26639b015878d5c4ee1093444530452", size = 4312433, upload-time = "2026-10-11T13:17:56.414Z" },
+    { url = "https://files.pythonhosted.org/packages/25/21/2fc3804b4833d5b60ff2df6e73727c5a3b8e46110a1b9dc9e659f90cd1d7/pillow_heif-1.9.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:200145e0b4c88e4a56ed941302d90d24575bdcbd591cd9c71d5ee0ee5c5adbd9", size = 4329195, upload-time = "2026-11-24T21:38:06.675Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/ab/4df100913a19c97752366280a01ab432ddc383f601c5d3bce0e02d95219a/pillow_heif-1.9.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:264e8b432d039b82af181d8455ac17862b48becac67094c9909b969521e6019c", size = 4329188, upload-time = "2026-11-24T21:38:22.633Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/ac/a840756910b78b7782acb4b5be132eb5fe49e7c0fa6914a4c9d9e6b71dde/pillow_heif-1.9.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:bc0a3161136ac578e98e5b09d09634209b5e66a7790360676c8c314616a4c084", size = 4329211, upload-time = "2026-11-24T21:38:37.181Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/fa/ad27db6fd0afc6e1764d5cf405da9e4f26dda06dbf0278aa149c92f25f26/pillow_heif-1.9.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:8f0c2675f8267a4d128a88d1ff9c337427912b78e5f30e0b46d0ef23685a7633", size = 4330119, upload-time = "2026-11-24T21:38:53.601Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/ff/fdd188c18329c34ff0ee70fe853970c1edd92e7444b80eb9f64947d7f504/pillow_heif-1.9.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:b360eb849f4bd5237d3e2b434c447077d182bc1f9ecad93e1e9564f06642840c", size = 4329094, upload-time = "2026-11-24T21:39:08.789Z" },
+    { url = "https://files.pythonhosted.org/packages/80/00/178d9127377b92d4419c74f5b6d7af40af2560309a890637cf6473239a7f/pillow_heif-1.9.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:f5b0600477dcac2acf7126e5ebf577b6a18dc27a9adb903d710afbe82952be60", size = 4330038, upload-time = "2026-11-24T21:39:25.396Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/53/8564eeb36bad6062ca607ffca758fad0dd5c2bfe9d0646de18379d5a506b/pillow_heif-1.9.0-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:000b51375fa39771de6627d8c397419e513efba63df89f10bc17673696c7c66a", size = 4325579, upload-time = "2026-11-24T21:39:51.071Z" },
 ]
 
 [[package]]
