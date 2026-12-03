@@ -1988,10 +1988,15 @@ def report_attachments(lb: Logbook, out: TextIO = sys.stdout) -> int:
         for m in missing:
             out.write(f"  {m.id}  {m.kind}  {m.at}  {m.sha256[:12]}…\n")
     listed = ", ".join(f"{source} {len(missing):,}" for source, missing in ranked)
+    shown = (
+        "; `logbook import attachments immich-previews` fetches an Immich preview again"
+        if any(m.kind == "preview" for m in found)
+        else ""
+    )
     out.write(
         f"{len(found):,} line{'s' if len(found) != 1 else ''} name a file the store lacks: {listed}."
         " Adding the export that holds them again stores them (`logbook add transcript FOLDER`;"
-        " `logbook import attachments import-backup` for a phone's); nothing was changed\n"
+        f" `logbook import attachments import-backup` for a phone's{shown}); nothing was changed\n"
     )
     return 0
 
