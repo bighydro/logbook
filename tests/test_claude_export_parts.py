@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import claude_conversations as cc
@@ -244,12 +244,58 @@ def test_a_sign_in_is_an_event_that_happened_on_a_screen(split: Path):
     assert _said(report, "sign-ins").startswith("sign-ins: 3 found, 2 lines, 1 skipped (1 no time)")
 
 
-def test_the_accounts_profile_is_never_read(split: Path):
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The name of every zip member opened for reading from here on."""
+    names: list[str] = []
+    real = zipfile.ZipFile.open
+
+    def record(self: zipfile.ZipFile, name: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if mode == "r":
+            names.append(PurePosixPath(name.filename if isinstance(name, zipfile.ZipInfo) else name).name)
+        return real(self, name, mode, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", record)
+    return names
+
+
+def test_the_accounts_profile_is_never_opened(split: Path, opened: list[str]):
+    assert claude_export.sniff(split) and claude_export.sniff(split / "light_metadata-000.zip")
     lines, stored, report = _run(split)
+    _run(split / "light_metadata-000.zip")
+    assert cs.LOGIN_HISTORY in opened and cs.USERS not in opened
     said = json.dumps(lines, ensure_ascii=False) + b"".join(stored).decode("utf-8")
     for canary in (cs.PROFILE_CANARY, cc.OWNER_EMAIL, cc.OWNER_PHONE, cc.ACCOUNT):
         assert canary not in said, canary
-    assert "the account's profile (account.json) never read" in _said(report, "sign-ins")
+    assert "the account's profile (users.json) never opened" in _said(report, "sign-ins")
+
+
+def test_the_sign_ins_are_read_by_their_files_name(tmp_path: Path, opened: list[str]):
+    alone = tmp_path / "light_metadata-000.zip"
+    with zipfile.ZipFile(alone, "w") as z:
+        z.writestr(cs.USERS, json.dumps(cs.profile()))
+        z.writestr("sign_ins.json", json.dumps(cs.sign_ins()))  # the sign-ins' shape, another name
+    assert not claude_export.sniff(alone)
+    lines, _stored, report = _run(alone)
+    assert lines == [] and "1 other file not read (sign_ins.json)" in _said(report, "sign-ins")
+    assert cs.USERS not in opened and "sign_ins.json" not in opened
+
+
+def test_a_third_file_beside_the_sign_ins_is_counted_and_named_never_read(tmp_path: Path, opened: list[str]):
+    third = "CANARY-a-third-file-never-in-the-record"
+    alone = tmp_path / "light_metadata-000.zip"
+    with zipfile.ZipFile(alone, "w") as z:
+        z.writestr(cs.USERS, json.dumps(cs.profile()))
+        z.writestr(cs.LOGIN_HISTORY, json.dumps(cs.sign_ins()))
+        z.writestr(
+            "devices.json", json.dumps({"login_events": [{"timestamp": cc.stamp(5), "method": third}]})
+        )
+    lines, stored, report = _run(alone)
+    assert len(lines) == 2 and third not in json.dumps(lines) + repr(stored)
+    assert "devices.json" not in opened and cs.USERS not in opened
+    said = _said(report, "sign-ins")
+    assert "1 other file not read (devices.json)" in said
+    assert "the account's profile (users.json) never opened" in said
 
 
 # -- through the command -----------------------------------------------------------------------------
@@ -292,7 +338,7 @@ def test_dry_run_says_each_part_and_writes_nothing(
     assert "  projects: 3 found, 2 new, 1 skipped (1 starter project)" in out
     assert "  memories: 3 found, 3 new" in out
     assert (
-        "  sign-ins: 3 found, 2 new, 1 skipped (1 no time), the account's profile (account.json) never read"
+        "  sign-ins: 3 found, 2 new, 1 skipped (1 no time), the account's profile (users.json) never opened"
         in out
     )
     assert "  reflections: 1 found, 1 new" in out

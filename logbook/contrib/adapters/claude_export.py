@@ -10,7 +10,8 @@ owner's words at their tier, the assistant's beside them marked as machine text
 **The layout.** The export comes now as one zip per part, named `<part>-000.zip` (a big part goes on
 in `-001`, `-002` …) and downloaded into one folder: `conversations` (`conversations.json`),
 `projects` (`projects/<uuid>.json`), `memories`, `artifact_data`, `claude_code_cloud`, `frames`,
-`light_metadata` (the account's profile and its sign-ins) and `feedback` (Claude's reflections).
+`light_metadata` (`users.json`, the account's profile, and `login_history.json`, its sign-ins) and
+`feedback` (Claude's reflections).
 The older export was one zip of `conversations.json`, `projects.json` and `users.json`.
 `logbook add claude-export <folder|zip|conversations.json>` reads the folder of parts, any one part's
 zip alone, the older zip, the folder it unpacks to, or the file: every zip read as it came (nothing
@@ -19,9 +20,10 @@ is unpacked to disk), each sniffed (a part by its name and the head of one file 
 holds `conversations.json`, else the part whose head it holds. A part this version does not read
 (`artifact_data`, `claude_code_cloud`, `frames`), a `<part>-000.zip` nobody knows, a zip that does
 not open and a file of a part that is not JSON are named in the report, never an error.
-`conversations.json` is read whole, as it always was. **Never read**: `users.json`, the account, and
-in `light_metadata` the account's profile, which is a list: a file there is opened to its first
-character, and only an object (the sign-ins) is read past it; the account's uuid, wherever it is.
+`conversations.json` is read whole, as it always was. **Never opened**: `users.json`, the account's
+profile, in whatever zip it lies. `light_metadata` is read by name: `login_history.json` is the
+sign-ins, and any other file there is counted and named, never read. **Never read**: the account's
+uuid, wherever it is.
 
 **The conversations.** `conversations.json` is a JSON array with one object per conversation
 (`uuid`, `name`, `created_at`, `updated_at`, `chat_messages`). A chat message has a `sender`
@@ -140,7 +142,8 @@ NOTED = {
     OLDER: "conversations_older",
 }
 READ_ERRORS = (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error)  # a damaged zip, a disk
-USERS = "users.json"  # the account: never read
+USERS = "users.json"  # the account's profile: never opened
+LOGIN_HISTORY = "login_history.json"  # light_metadata's sign-ins, read by this name only
 # the parts of the export as it comes now, one zip each (`memories-000.zip`; a big one goes on in -001, …)
 PART_ZIP = re.compile(r"^(?P<part>[a-z][a-z0-9_]*)-(?P<number>\d+)\b")
 PARTS = (
@@ -166,7 +169,6 @@ MARKERS = {  # what the head of one of a part's JSON files holds, for a zip whos
     "artifact_data": b'"documents"',
     "claude_code_cloud": b'"routine_id"',
     "frames": b'"active_version"',
-    "light_metadata": b'"login_events"',
     "feedback": b'"reflections"',
 }
 SNIFF_ZIPS = 16  # a folder: at most this many part zips looked into
@@ -217,8 +219,8 @@ def sniff(path: Path) -> bool:
     """The export in either layout: a folder of its part zips (`conversations-000.zip`, …), one of
     them, the older single zip or the folder it unpacks to, or its `conversations.json`. Each part
     is known by its name and by the head of one file it holds (`chat_messages`, `memory_files`,
-    `login_events`, …), so a zip of the same name from another app is not taken. Reads the heads
-    of a few files at most; never raises."""
+    `login_history.json`, …), so a zip of the same name from another app is not taken. Reads the
+    heads of a few files at most, never `users.json`; never raises."""
     try:
         path = Path(path)
         if path.is_dir():
@@ -244,12 +246,15 @@ def _sniff_zip(file: Path) -> bool:
         if member is not None:
             with z.open(member) as fh:
                 return _is_head(fh.read(SNIFF_BYTES))
-        return any(_holds(z, part) for part in MARKERS)
+        return any(_holds(z, part) for part in (*MARKERS, "light_metadata"))
 
 
 def _holds(z: zipfile.ZipFile, part: str) -> bool:
-    """Whether the zip holds a file of `part`: by its path for the parts known by one, else by the
-    head of one of the first JSON files it holds (an object, for the parts whose files are)."""
+    """Whether the zip holds a file of `part`: by its path for the parts known by one (the
+    conversations, the sign-ins), else by the head of one of the first JSON files it holds (an
+    object, for the parts whose files are). `users.json` is never opened."""
+    if part == "light_metadata":
+        return _member(z, LOGIN_HISTORY) is not None
     if part == "conversations":
         member = _member(z, CONVERSATIONS)
         if member is None:
@@ -259,7 +264,13 @@ def _holds(z: zipfile.ZipFile, part: str) -> bool:
     marker = MARKERS.get(part)
     if marker is None:
         return False
-    files = [i for i in z.infolist() if not i.is_dir() and PurePosixPath(i.filename).suffix == ".json"]
+    files = [
+        i
+        for i in z.infolist()
+        if not i.is_dir()
+        and PurePosixPath(i.filename).suffix == ".json"
+        and PurePosixPath(i.filename).name != USERS
+    ]
     for info in files[:SNIFF_FILES]:
         with z.open(info) as fh:
             head = _object_head(fh)
@@ -269,8 +280,8 @@ def _holds(z: zipfile.ZipFile, part: str) -> bool:
 
 
 def _object_head(fh: IO[bytes]) -> bytes:
-    """The head of a JSON file that is an object, else nothing: a file that is a list (the account's
-    profile, which is never read) is left at its first character."""
+    """The head of a JSON file that is an object, else nothing: a file that is a list is left at its
+    first character."""
     first = fh.read(1)
     while first in (b"\xef", b"\xbb", b"\xbf", b" ", b"\t", b"\r", b"\n"):
         first = fh.read(1)
@@ -556,22 +567,20 @@ def _projects(members: list[Member], tally: Tally) -> list[Any]:
 
 def _objects(part: str, members: list[Member], tally: Tally) -> Iterator[Any]:
     """The parsed JSON of each of a part's `.json` files, in path order. A file of another kind, and
-    one that does not parse, is counted; the account's profile (in `light_metadata`, a list, or
-    `users.json` in any part) is never read past its first character."""
+    one that does not parse, is counted; `users.json`, the account's profile, is never opened, and
+    of `light_metadata` only `login_history.json` is read (any other file there counted and named)."""
     others: list[str] = []
     for member in sorted(members, key=lambda m: (m.where, str(m.path))):
         if member.path.suffix.casefold() != ".json":
             others.append(member.path.name)
             continue
         if member.path.name == USERS:
-            tally.note(part, f"the account ({USERS}) never read")
+            tally.note(part, f"the account's profile ({USERS}) never opened")
+            continue
+        if part == "light_metadata" and member.path.name != LOGIN_HISTORY:
+            others.append(member.path.name)
             continue
         try:
-            if part == "light_metadata":
-                with member.open() as fh:
-                    if not _object_head(fh):
-                        tally.note(part, f"the account's profile ({member.path.name}) never read")
-                        continue
             obj = json.loads(member.read().decode("utf-8-sig"))
         except (*READ_ERRORS, UnicodeDecodeError, ValueError, RecursionError):
             tally.skip(part, "a file that does not parse")

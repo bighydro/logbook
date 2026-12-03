@@ -24,7 +24,8 @@ the bytes it stores. Nothing here reads a file, a zip or the network; it reads J
   `created_at`), machine text as the memories are; `raw_id` `claude:reflection:<period>`. The
   part's `feedback` list is counted and never read: the export that was looked at had none, and
   nothing in its name says what an item holds.
-- **Sign-ins** (`light_metadata`'s `login_events`): one `event/v1` line per sign-in (RFC 0009),
+- **Sign-ins** (`light_metadata`'s `login_history.json`, read by that name, its `login_events`;
+  `users.json` beside it, the account's profile, is never opened): one `event/v1` line per sign-in (RFC 0009),
   `at` its time, `title` `Claude sign-in`, `calendar` `{id: claude-sign-ins}`, under `extra` the
   `method`, the `device` (family, operating system and browser with their versions), the `country`,
   `region` and `city` and the `ip_address`. No `location`: a sign-in happened on a screen, and

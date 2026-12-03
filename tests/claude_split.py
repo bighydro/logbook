@@ -5,9 +5,10 @@ Settings → Privacy → Export data delivers `<part>-000.zip` for each part (a 
 exist) export that way: her conversations (`claude_conversations`), her projects over two zips (the
 Solvind project, the Oslo flat with a document given twice, the starter project every account
 has), her memories, two sign-ins, one reflection, the parts a later version reads (artifact data,
-routines, artifacts) and a part nobody knows (`telemetry-000.zip`). `light_metadata` holds the
-account's profile (`account.json`, a list, with the canaries of `claude_conversations`) beside the
-sign-ins: never read. Every id is invented; every address is in a range reserved for documentation."""
+routines, artifacts) and a part nobody knows (`telemetry-000.zip`). `light_metadata` holds exactly
+two files, as the export gives them: `users.json`, the account's profile (with the canaries of
+`claude_conversations`), never opened, and `login_history.json`, the sign-ins. Every id is
+invented; every address is in a range reserved for documentation."""
 
 from __future__ import annotations
 
@@ -36,6 +37,8 @@ IP_FIRST = "192.0.2.10"
 IP_SECOND = "2001:db8::7"
 PROFILE_CANARY = "CANARY-account-profile-never-in-the-record"
 TELEMETRY = "telemetry-000.zip"
+LOGIN_HISTORY = "login_history.json"
+USERS = "users.json"
 
 
 def _bytes(value: Any) -> bytes:
@@ -159,7 +162,7 @@ def feedback(items: list[Any] | None = None) -> dict[str, Any]:
 
 
 def profile() -> list[dict[str, Any]]:
-    """The account's profile as `light_metadata` holds it: never read."""
+    """The account's profile as `light_metadata` holds it (`users.json`): never opened."""
     return [{**cc.users()[0], "full_name": PROFILE_CANARY}]
 
 
@@ -186,8 +189,8 @@ def parts(
         "projects-001.zip": {f"projects/{p['uuid']}.json": _bytes(p) for p in rest},
         "memories-000.zip": {"memories.json": _bytes(memories() if memory is None else memory)},
         "light_metadata-000.zip": {
-            "account.json": _bytes(profile()),
-            "login_events.json": _bytes(sign_ins()),
+            USERS: _bytes(profile()),
+            LOGIN_HISTORY: _bytes(sign_ins()),
         },
         "feedback-000.zip": {"feedback.json": _bytes(feedback())},
         "artifact_data-000.zip": {"artifact_data/passages.json": _bytes({"documents": []})},
