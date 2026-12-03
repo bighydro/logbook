@@ -11,8 +11,8 @@ logbook add telegram-export ~/Downloads/"Telegram Desktop"/DataExport_2026-03-02
 logbook sync telegram                                                            # what you sent your bots since
 logbook add claude-sessions ~/.claude/projects                                   # every Claude Code session on this machine
 logbook add claude-sessions ~/.claude/projects --dry-run                         # what would be added; nothing written
-logbook add claude-export ~/Downloads/claude-data.zip                             # your conversations in the Claude apps
-logbook add claude-export ~/Downloads/claude-data.zip --dry-run                   # how many new, grown and unchanged
+logbook add claude-export ~/Downloads/claude-export                              # the Claude apps' export: every part
+logbook add claude-export ~/Downloads/claude-export --dry-run                    # per part: found, new, grown, unchanged
 ```
 
 ## The machine mark
@@ -26,6 +26,7 @@ in the slots the two frozen profiles already leave for a source's own fields
 | `message/v1` (RFC 0008, whose `extra` keeps anything else a source reports) | `extra.machine: true` | the agent wrote this line |
 | `message/v1` | `extra.counterpart: {"kind": "agent", "ref": {kind, value}, "name"?, "username"?}` | the line belongs to a conversation with an agent, whoever wrote it; on every line of it, yours and the agent's |
 | `transcript/v1` (RFC 0004, whose consumers ignore a participant's fields they do not know) | a participant `{"name": "assistant", "machine": true}` | that participant is an agent, and every turn under its name is machine text |
+| `document/v1` (RFC 0049, draft: a document a service keeps about you) | `extra.machine: true`, and `extra.counterpart` as a message's | an agent wrote the document (Claude's memories of you, its reflections) |
 
 The counterpart is an **observed entity of kind `agent`**: what a source saw, keyed by its `ref`
 (`provider_id` `telegram:<bot id>` for a bot, `provider_id` `claude-code` for the assistant in Claude
@@ -213,13 +214,41 @@ second session here, as it is there.
 ## Claude: the export of the apps
 
 Your conversations with Claude in its apps (the web, the desktop, the phone) live with your account,
-not on a machine. Ask for them: claude.ai → Settings → Privacy → **Export data**. A link to a zip
-arrives by email; the zip holds `conversations.json` (every conversation, its messages in it),
-`projects.json` (your projects, when you have any) and `users.json` (your account).
-`logbook add claude-export <zip>` reads the zip as it came, nothing unpacked to disk; the folder it
-unpacks to and its `conversations.json` are read too, and all three are sniffed, so a bare
-`logbook add` finds them. Another app's `conversations.json` (one without `chat_messages`) is not
-taken for it.
+not on a machine, and so do your projects, Claude's memory of you, your sign-ins and more. Ask for
+them: claude.ai → Settings → Privacy → **Export data**. The export comes as one zip per part, each
+named `<part>-000.zip` (a big part goes on in `-001`, `-002` …); download them into one folder and
+give that folder:
+
+```bash
+logbook add claude-export ~/Downloads/claude-export --dry-run   # what each part would add
+logbook add claude-export ~/Downloads/claude-export
+```
+
+`logbook add claude-export` reads that folder, any one of its zips alone, the older export's single
+zip (`conversations.json`, `projects.json` and `users.json` in one), the folder that zip unpacks to,
+or a bare `conversations.json`. Every zip is read as it came, nothing unpacked to disk, and each
+part is sniffed, so a bare `logbook add` finds it too. Another app's `conversations.json` (one
+without `chat_messages`) is not taken for it, nor a zip that is named like a part and holds
+something else.
+
+| Part | Becomes |
+|---|---|
+| `conversations-000.zip` | one `transcript/v1` line per conversation, below |
+| `projects-000.zip` (`projects/<uuid>.json`; `projects.json` in the older export) | one `note/v1` line per project (RFC 0010, your words, tier 2): `title` its name, `text` its description and your instructions to Claude (`prompt_template`), each of its documents stored once by digest and named under `attachments`, `at` when you made it, `modified_at` when it last changed; `raw_id` `claude:project:<uuid>`. The starter project every account is given is skipped and counted; who made a project (your account, by name) is not read |
+| `memories-000.zip` | one `document/v1` line per memory file (RFC 0049, draft: `type` `memory`, its `path`, its content stored by digest, `at` its `updated_at`) and one for Claude's memory of your conversations (`at` the latest memory file's time: the export gives it none). Claude's text about you, never your words: marked machine |
+| `feedback-000.zip` | one `document/v1` line per reflection (`type` `reflection`, its content stored as JSON, `title` its headline, `at` when it last changed), marked machine. Its `feedback` list is counted and named, never read: its shape is not known yet |
+| `light_metadata-000.zip` | one `event/v1` line per sign-in: `at` its time, `title` `Claude sign-in`, and under `extra` the `method`, the `device` (family, system and browser), the `country`, `region` and `city` and the `ip_address`. No `location`: a sign-in happened on a screen, and ADR 0023 keeps it out of every stay. Its other file, your account's profile (a name, an address, a number), is never read: it is opened only to see that it is a list, not the sign-ins' object |
+| `artifact_data-000.zip`, `claude_code_cloud-000.zip`, `frames-000.zip` | named as not read by this version |
+| any other `<part>-000.zip` | named as a part this version does not know; never an error |
+
+Every part's line is tier 2 (a note's always, as RFC 0010 says; `--tier` sets another for the rest
+of a run), source `claude`, and its `raw_id` names its part (`claude:<part>:<id>`), so nothing
+collides with a conversation's `claude:<uuid>`. A project, a memory or a reflection that changed
+since the last import is a new line that supersedes the one before, by the rule a conversation
+follows (below): a memory or a reflection when its content changed (a memory only touched is
+unchanged), a project when anything of it read here changed. Every run, and `--dry-run` before it,
+says per part how many it found, how many are new, grown, unchanged and older, what it skipped and
+why, and which parts it did not read.
 
 **Your turns** are the `text` blocks of the messages you sent (`sender` `human`), **the assistant's**
 the `text` blocks of its own; an export older than the blocks gives only `text`, read without the
@@ -231,8 +260,9 @@ the artifacts an export from before artifacts were tool calls writes inline in t
 the apps extracted from a file you gave them; the conversation's own summary; a message from
 neither side, counted. A **file** you gave or uploaded is named and counted, never copied: its name,
 its type (the export's, else the name's suffix) and its size, never its text, preview or link; a
-name is cut at 255 characters. Of `projects.json` only a project's name is read (never its
-description, its instructions or its documents), and `users.json` is never opened.
+name is cut at 255 characters. A conversation names its project by the project's uuid; the name
+comes from the project's own file, and the project's description, instructions and documents go to
+its note, never to a conversation's line. `users.json` is never opened.
 
 When the export links each message to the one before it (`parent_message_uuid`) and names where the
 conversation stands (`current_leaf_message_uuid`), only that branch is read: a prompt you edited or
@@ -248,7 +278,7 @@ every message, in the export's order.
 | `content` | the turns as JSON, `{"turns": [{"speaker", "text"}, …]}`, stored once in the attachment store (SPEC §1.1); its `sha256` is the conversation's digest |
 | `title` | the conversation's name, else the first line of your first turn |
 | `raw_id` | `claude:<conversation uuid>` |
-| `extra` | `conversation` (its uuid), `project` (the name, when the conversation names a project `projects.json` lists), `created_at` and `updated_at` (the conversation's), `tool_calls` and `tools` (the calls by tool name: a count, never what they did or returned), `attachments` (each file's `name`, `type` and size in `bytes`, as the export gives them), `words` (`{owner, machine}`), `counterpart` (`{kind: agent, ref: {provider_id, claude}, name: Claude}`), and the counts every transcript has |
+| `extra` | `conversation` (its uuid), `project` (the name, when the conversation names a project the export holds), `created_at` and `updated_at` (the conversation's), `tool_calls` and `tools` (the calls by tool name: a count, never what they did or returned), `attachments` (each file's `name`, `type` and size in `bytes`, as the export gives them), `words` (`{owner, machine}`), `counterpart` (`{kind: agent, ref: {provider_id, claude}, name: Claude}`), and the counts every transcript has |
 
 A conversation that is not an object with a `uuid` and a list of messages, or that has no time at
 all, is skipped and counted (`conversations in a shape this version cannot read`); one with no words
@@ -267,7 +297,10 @@ branch ends earlier but is later, and is a new version. Every run, and `--dry-ru
 how many conversations the export holds and how many are new to the record, grown, unchanged and
 older. A conversation you deleted in the apps is not in the next
 export, and its line stays in the record: retract it if you want it gone. A conversation you only
-renamed is unchanged (the text is what counts), so its line keeps the old title.
+renamed is unchanged (the text is what counts), so its line keeps the old title; so is a
+conversation whose project the export names for the first time (the older export did not, or you
+moved it into a project): its line stays as it was written, without the name. A version is a
+change of what was said, and a label is not one.
 
 ## What the readers do with them
 

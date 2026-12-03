@@ -1,26 +1,40 @@
-"""The Claude apps' data export → transcript/v1 (RFC 0004): one line per conversation with the owner.
+"""The Claude apps' data export → transcript/v1 (RFC 0004), one line per conversation with the owner,
+and its other parts → note/v1, document/v1 and event/v1 (`claude_parts`).
 
 The owner talks to Claude in the apps (the web, the desktop and the phone), and those conversations
 are part of the record in the shape Claude Code's sessions already are (`claude_code`, #279): the
 owner's words at their tier, the assistant's beside them marked as machine text
 (`logbook.core.machine`), never as a person's. The apps give the account's data on request
-(Settings → Privacy → Export data): a zip holding `conversations.json`, a JSON array with one object
-per conversation (`uuid`, `name`, `created_at`, `updated_at`, `chat_messages`), `projects.json`
-when the account has projects (`uuid`, `name`, and a description, a prompt and documents of their
-own) and `users.json` (the account: a name, an address, a number). A chat message has a `sender`
+(Settings → Privacy → Export data).
+
+**The layout.** The export comes now as one zip per part, named `<part>-000.zip` (a big part goes on
+in `-001`, `-002` …) and downloaded into one folder: `conversations` (`conversations.json`),
+`projects` (`projects/<uuid>.json`), `memories`, `artifact_data`, `claude_code_cloud`, `frames`,
+`light_metadata` (the account's profile and its sign-ins) and `feedback` (Claude's reflections).
+The older export was one zip of `conversations.json`, `projects.json` and `users.json`.
+`logbook add claude-export <folder|zip|conversations.json>` reads the folder of parts, any one part's
+zip alone, the older zip, the folder it unpacks to, or the file: every zip read as it came (nothing
+is unpacked to disk), each sniffed (a part by its name and the head of one file it holds), so a bare
+`add` finds them too. A zip is a part by its name; one named otherwise is the older export when it
+holds `conversations.json`, else the part whose head it holds. A part this version does not read
+(`artifact_data`, `claude_code_cloud`, `frames`), a `<part>-000.zip` nobody knows, a zip that does
+not open and a file of a part that is not JSON are named in the report, never an error.
+`conversations.json` is read whole, as it always was. **Never read**: `users.json`, the account, and
+in `light_metadata` the account's profile, which is a list: a file there is opened to its first
+character, and only an object (the sign-ins) is read past it; the account's uuid, wherever it is.
+
+**The conversations.** `conversations.json` is a JSON array with one object per conversation
+(`uuid`, `name`, `created_at`, `updated_at`, `chat_messages`). A chat message has a `sender`
 (`human` or `assistant`), `created_at`, `content` (blocks: `text`, `thinking`, `tool_use`,
 `tool_result`, …), `text` (what the apps show, a placeholder for every block the export cannot
 render), `attachments` (a file the owner gave, with the text extracted from it) and `files` or
 `files_v2` (an image or a document uploaded, by name; the second with its kind, previews and links).
-
-`logbook add claude-export <zip|folder|conversations.json>` reads the zip as it came (nothing is
-unpacked to disk), the folder it unpacks to, or the file; each is sniffed, so a bare `add` finds
-them too. A conversation that is not an object with a `uuid` and a list of messages (each an
-object), or that has no time, is skipped and counted (`skipped_malformed`); one with no words in it
-is counted (`skipped_empty`). When the export gives the conversation's leaf
-(`current_leaf_message_uuid`) and every message its parent (`parent_message_uuid`), only the branch
-the conversation stands on is read, and a message left on another (a prompt edited, an answer asked
-for again) is counted (`skipped_branch`); else every message, in the export's order.
+A conversation that is not an object with a `uuid` and a list of messages (each an object), or that
+has no time, is skipped and counted (`skipped_malformed`); one with no words in it is counted
+(`skipped_empty`). When the export gives the conversation's leaf (`current_leaf_message_uuid`) and
+every message its parent (`parent_message_uuid`), only the branch the conversation stands on is
+read, and a message left on another (a prompt edited, an answer asked for again) is counted
+(`skipped_branch`); else every message, in the export's order.
 
 **The turns.** The owner's turns are the `text` blocks of the `human` messages, the assistant's the
 `text` blocks of the `assistant` messages; a message without blocks (an export older than them)
@@ -32,8 +46,8 @@ under `artifacts`; an attachment's extracted text and an uploaded file, named an
 (`attachments`: name, type — the export's, else the name's suffix — and size; `files_v2` in place of
 `files` when a message has both, never its previews or links); the conversation's own summary; a
 message from neither side, counted (`skipped_unknown_sender`). A name (a file's, a tool's, a
-project's, the conversation's) is cut at 255 characters. Of `projects.json` only a project's name is
-read, and `users.json` never.
+project's, the conversation's) is cut at 255 characters. A project's description, instructions and
+documents go to the project's own line, never to a conversation's.
 
 **The line.** As `claude_code` writes one: kind `transcript`, tier 2 (`--tier` sets another for a
 run), source and provider `claude`, `participants` `[{"name": "owner"}, {"name": "assistant",
@@ -41,19 +55,25 @@ run), source and provider `claude`, `participants` `[{"name": "owner"}, {"name":
 `end` the first and last message (the conversation's own times when the messages have none),
 `title` the conversation's name, else the first line of the owner's first turn, `raw_id`
 `claude:<conversation uuid>`. Under `extra`: `conversation`, `project` (its name, when the
-conversation names a project the export lists), `created_at` and `updated_at` (the conversation's),
-`tool_calls`, `tools`, `attachments`, `words` (`{owner, machine}`), the counterpart (`{kind: agent,
-ref: {provider_id, claude}, name: Claude}`), and the transcript counts every transcript has.
+conversation names a project the export holds, by `projects/<uuid>.json` or `projects.json`),
+`created_at` and `updated_at` (the conversation's), `tool_calls`, `tools`, `attachments`, `words`
+(`{owner, machine}`), the counterpart (`{kind: agent, ref: {provider_id, claude}, name: Claude}`),
+and the transcript counts every transcript has. The other parts' lines are `claude_parts`'s, their
+`raw_id` `claude:<part>:<id>` so none collides with a conversation's.
 
 **A conversation that grew.** Run with the record's `existing` lines (`claude_code.versioned`), a
 conversation whose text differs from the line standing for it is a new line, `raw_id` suffixed
 `:v2` (`:v3` …), that supersedes the line before (`grown`); an unchanged one is the same line and
 nothing is written (`conversations_unchanged`, a text any of its versions holds included), nor for
 one earlier than the record's latest version (by `updated_at`, else by where it ends: an earlier
-export added after a later one, `conversations_older`), whose text is not stored either.
-`conversations` counts every conversation of the export and `conversations_new` those the record
-has no line for, so a dry run says them all; one that ended before `since` is counted
-(`skipped_before_since`). Pure: reads the export, writes nothing but through `store`, no network.
+export added after a later one, `conversations_older`), whose text is not stored either. A version
+is a change of what was said: a conversation whose project the export names for the first time is
+unchanged, and its line stays as it was. `conversations` counts every conversation of the export
+and `conversations_new` those the record has no line for, so a dry run says them all; one that
+ended before `since` is counted (`skipped_before_since`). Every other part follows the same rule
+(`claude_parts`). `report` is given one line per part (found; new, grown, unchanged and older when
+run against the record; skipped, by reason; what it did not read) and one naming the parts not
+read. Pure: reads the export, writes nothing but through `store`, no network.
 """
 
 from __future__ import annotations
@@ -64,12 +84,14 @@ import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from ...core.attachments import reference
 from ...core.transcripts import Turn
-from . import Unreadable
+from . import Unreadable, claude_parts
 from .claude_code import (
     ASSISTANT,
     GROWN,
@@ -118,33 +140,141 @@ NOTED = {
     OLDER: "conversations_older",
 }
 READ_ERRORS = (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error)  # a damaged zip, a disk
+USERS = "users.json"  # the account: never read
+# the parts of the export as it comes now, one zip each (`memories-000.zip`; a big one goes on in -001, …)
+PART_ZIP = re.compile(r"^(?P<part>[a-z][a-z0-9_]*)-(?P<number>\d+)\b")
+PARTS = (
+    "conversations",
+    "projects",
+    "memories",
+    "artifact_data",
+    "claude_code_cloud",
+    "frames",
+    "light_metadata",
+    "feedback",
+)
+READ = frozenset({"conversations", "projects", "memories", "light_metadata", "feedback"})
+UNREAD_PARTS = {  # a part this version knows and does not read yet, in words
+    "artifact_data": "the artifacts' stored data, not read by this version",
+    "claude_code_cloud": "Claude Code's routines and their runs, not read by this version",
+    "frames": "the artifacts, not read by this version",
+}
+LABELS = {"light_metadata": "sign-ins", "feedback": "reflections"}  # a part as its report line names it
+MARKERS = {  # what the head of one of a part's JSON files holds, for a zip whose name does not say
+    "projects": b'"prompt_template"',
+    "memories": b'"memory_files"',
+    "artifact_data": b'"documents"',
+    "claude_code_cloud": b'"routine_id"',
+    "frames": b'"active_version"',
+    "light_metadata": b'"login_events"',
+    "feedback": b'"reflections"',
+}
+SNIFF_ZIPS = 16  # a folder: at most this many part zips looked into
+SNIFF_FILES = 8  # a zip: at most this many JSON files looked into
+SHOWN = 5  # names of files not read, at most, before "and n more"
+CONVERSATION_SKIPS = {  # a conversation's own skip counts → the reason its part's line says
+    "skipped_malformed": "malformed",
+    "skipped_empty": "with no words",
+}
 
 
-# -- sniff -------------------------------------------------------------------------------------------
+# -- the export's parts ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Member:
+    """One file of the export, read where it lies (a zip's member, or a file of a folder)."""
+
+    part: str
+    path: PurePosixPath  # inside its zip, or the file's name in its folder
+    where: str  # the zip's name, or the folder's
+    open: Callable[[], IO[bytes]]
+
+    def read(self) -> bytes:
+        with self.open() as fh:
+            return fh.read()
+
+
+@dataclass
+class Export:
+    """What `run` found at the path it was given: the members of each part it reads, and what it
+    does not read, by name."""
+
+    members: dict[str, list[Member]] = field(default_factory=dict)
+    unread: list[str] = field(default_factory=list)  # parts and files never read, by name
+
+    def add(self, member: Member) -> None:
+        self.members.setdefault(member.part, []).append(member)
+
+
+def part_of(name: str) -> str | None:
+    """The part a zip's name says it holds (`memories-000.zip` holds `memories`), or None."""
+    match = PART_ZIP.match(name.casefold())
+    return match.group("part") if match else None
 
 
 def sniff(path: Path) -> bool:
-    """The export's zip, the folder it unpacks to, or its `conversations.json`: a JSON array whose
-    head has `chat_messages` (another app's `conversations.json` has none). Reads the head of one
-    file at most; never raises."""
+    """The export in either layout: a folder of its part zips (`conversations-000.zip`, …), one of
+    them, the older single zip or the folder it unpacks to, or its `conversations.json`. Each part
+    is known by its name and by the head of one file it holds (`chat_messages`, `memory_files`,
+    `login_events`, …), so a zip of the same name from another app is not taken. Reads the heads
+    of a few files at most; never raises."""
     try:
         path = Path(path)
         if path.is_dir():
-            return _looks(path / CONVERSATIONS)
+            if _looks(path / CONVERSATIONS):
+                return True
+            zips = sorted(f for f in path.iterdir() if f.is_file() and part_of(f.name) in PARTS)
+            return any(_sniff_zip(f) for f in zips[:SNIFF_ZIPS])
         if not path.is_file():
             return False
         if path.name == CONVERSATIONS:
             return _looks(path)
-        if not zipfile.is_zipfile(path):
-            return False
-        with zipfile.ZipFile(path) as z:
-            member = _member(z, CONVERSATIONS)
-            if member is None:
-                return False
-            with z.open(member) as fh:
-                return _is_head(fh.read(SNIFF_BYTES))
+        return zipfile.is_zipfile(path) and _sniff_zip(path)
     except (*READ_ERRORS, ValueError):
         return False
+
+
+def _sniff_zip(file: Path) -> bool:
+    with zipfile.ZipFile(file) as z:
+        named = part_of(file.name)
+        if named in PARTS:
+            return _holds(z, named)
+        member = _member(z, CONVERSATIONS)
+        if member is not None:
+            with z.open(member) as fh:
+                return _is_head(fh.read(SNIFF_BYTES))
+        return any(_holds(z, part) for part in MARKERS)
+
+
+def _holds(z: zipfile.ZipFile, part: str) -> bool:
+    """Whether the zip holds a file of `part`: by its path for the parts known by one, else by the
+    head of one of the first JSON files it holds (an object, for the parts whose files are)."""
+    if part == "conversations":
+        member = _member(z, CONVERSATIONS)
+        if member is None:
+            return False
+        with z.open(member) as fh:
+            return _is_head(fh.read(SNIFF_BYTES))
+    marker = MARKERS.get(part)
+    if marker is None:
+        return False
+    files = [i for i in z.infolist() if not i.is_dir() and PurePosixPath(i.filename).suffix == ".json"]
+    for info in files[:SNIFF_FILES]:
+        with z.open(info) as fh:
+            head = _object_head(fh)
+        if marker in head:
+            return True
+    return False
+
+
+def _object_head(fh: IO[bytes]) -> bytes:
+    """The head of a JSON file that is an object, else nothing: a file that is a list (the account's
+    profile, which is never read) is left at its first character."""
+    first = fh.read(1)
+    while first in (b"\xef", b"\xbb", b"\xbf", b" ", b"\t", b"\r", b"\n"):
+        first = fh.read(1)
+    return first + fh.read(SNIFF_BYTES) if first == b"{" else b""
 
 
 def _looks(file: Path) -> bool:
@@ -171,7 +301,125 @@ def _member(z: zipfile.ZipFile, name: str, beside: PurePosixPath | None = None) 
     return min(found, key=lambda f: (len(PurePosixPath(f).parts), f)) if found else None
 
 
+def _export(path: Path, stack: ExitStack) -> Export:
+    """The export's members at `path`, the zips held open on `stack` while the run reads them.
+    Raises `Unreadable` when `path` holds no part this reader knows."""
+    found = Export()
+    try:
+        if path.is_dir():
+            if (path / CONVERSATIONS).is_file():  # the older export, unpacked
+                _older_folder(path, found)
+            for file in sorted(f for f in path.iterdir() if f.is_file() and part_of(f.name) is not None):
+                _zip(file, stack, found)
+        elif path.is_file() and path.name == CONVERSATIONS:
+            _older_folder(path.parent, found, only=path)
+        elif path.is_file() and zipfile.is_zipfile(path):
+            _zip(path, stack, found)
+        else:
+            raise Unreadable(
+                f"{path.name}: not a Claude export (its zips, its folder or {CONVERSATIONS}); nothing read"
+            )
+    except READ_ERRORS as e:
+        raise Unreadable(
+            f"{path.name}: the Claude export could not be read ({type(e).__name__}); nothing read"
+        ) from None
+    if not found.members:
+        raise Unreadable(
+            f"{path.name}: no part of a Claude export"
+            + (f" this version reads (found {', '.join(found.unread)})" if found.unread else "")
+            + f" and no {CONVERSATIONS}, so no Claude export; nothing read"
+        )
+    return found
+
+
+def _older_folder(folder: Path, found: Export, only: Path | None = None) -> None:
+    """The older export unpacked: `conversations.json` and the `projects.json` beside it; never
+    `users.json`, the account."""
+    for part, file in (("conversations", only or folder / CONVERSATIONS), ("projects", folder / PROJECTS)):
+        if file.is_file():
+            found.add(Member(part, PurePosixPath(file.name), folder.name, _file_opener(file)))
+
+
+def _file_opener(file: Path) -> Callable[[], IO[bytes]]:
+    return lambda: file.open("rb")
+
+
+def _zip(file: Path, stack: ExitStack, found: Export) -> None:
+    """The members of one zip: a part's (`<part>-000.zip`, by its name, else by what it holds) or
+    the older export's (`conversations.json` and `projects.json`). A part this version does not
+    read, and a zip that is not one, is named in `found.unread`."""
+    if not zipfile.is_zipfile(file):
+        found.unread.append(f"{file.name} (not a zip that opens)")
+        return
+    z = stack.enter_context(zipfile.ZipFile(file))
+    part = part_of(file.name)
+    if part not in PARTS:
+        older = _member(z, CONVERSATIONS)
+        if older is not None:  # the older export's one zip, under any name
+            found.add(Member("conversations", PurePosixPath(older), file.name, _opener(z, older)))
+            projects = _member(z, PROJECTS, beside=PurePosixPath(older).parent)
+            if projects is not None:
+                found.add(Member("projects", PurePosixPath(projects), file.name, _opener(z, projects)))
+            return
+        part = next((p for p in PARTS if _holds(z, p)), None)
+    if part is None:
+        found.unread.append(f"{file.name} (not a part this version knows)")
+        return
+    if part not in READ:
+        found.unread.append(f"{file.name} ({UNREAD_PARTS.get(part, 'not read by this version')})")
+        return
+    for info in z.infolist():
+        if not info.is_dir():
+            found.add(Member(part, PurePosixPath(info.filename), file.name, _opener(z, info.filename)))
+
+
+def _opener(z: zipfile.ZipFile, name: str) -> Callable[[], IO[bytes]]:
+    return lambda: z.open(name)
+
+
 # -- run ---------------------------------------------------------------------------------------------
+
+
+class Tally:
+    """What a run found of each part, for the lines `report` is given: found, new, grown,
+    unchanged, older, skipped by reason, and what was not read."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, Counter[str]] = {}
+        self.skips: dict[str, Counter[str]] = {}
+        self.notes: dict[str, list[str]] = {}
+
+    def count(self, part: str, key: str, n: int = 1) -> None:
+        if n:
+            self.counts.setdefault(part, Counter())[key] += n
+
+    def skip(self, part: str, reason: str) -> None:
+        self.skips.setdefault(part, Counter())[reason] += 1
+
+    def note(self, part: str, text: str) -> None:
+        self.notes.setdefault(part, []).append(text)
+
+    def lines(self, unread: list[str], known: bool) -> list[str]:
+        said = []
+        for part in PARTS:
+            counts, skips = self.counts.get(part, Counter()), self.skips.get(part, Counter())
+            if not counts and not skips and part not in self.notes:
+                continue
+            words = [f"{counts['found']:,} found"]
+            if known:
+                words += [f"{counts[how]:,} {how}" for how in (NEW, GROWN, UNCHANGED, OLDER) if counts[how]]
+                if not any(counts[how] for how in (NEW, GROWN, UNCHANGED, OLDER)):
+                    words.append("none to write")
+            else:
+                words.append(f"{counts['lines']:,} lines")
+            if skips:
+                reasons = ", ".join(f"{n:,} {reason}" for reason, n in sorted(skips.items()))
+                words.append(f"{sum(skips.values()):,} skipped ({reasons})")
+            words += self.notes.get(part, [])
+            said.append(f"{LABELS.get(part, part)}: " + ", ".join(words))
+        if unread:
+            said.append("not read: " + "; ".join(unread))
+        return said
 
 
 def run(
@@ -181,67 +429,107 @@ def run(
     tier: int | None = None,
     store: Callable[[bytes], object] | None = None,
     existing: Existing | None = None,
+    report: list[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """One transcript/v1 line draft per conversation of the export at `path` (its zip, its folder or
-    its `conversations.json`), in the export's order. `since` (RFC3339 UTC) leaves out a
-    conversation that ended before it; `tier` replaces 2 for the run; `store` is given the text's
-    bytes just before its line; `existing` (the record's lines by (source, raw_id)) makes a grown
-    conversation a correction and says which are new, unchanged or older than the record's line
-    (an earlier export, never written back over a later one). Raises `Unreadable` for
-    an input that holds no export, or one that does not parse."""
+    """The line drafts of the export at `path` (a folder of its part zips, one of them, the older
+    zip or its folder, or `conversations.json`): one transcript/v1 line per conversation, in the
+    export's order, then the other parts' (`claude_parts`). `since` (RFC3339 UTC) leaves out a line
+    that ended before it; `tier` replaces 2 for the run (never for a note, which RFC 0010 holds at
+    2); `store` is given each line's bytes just before it; `existing` (the record's lines by
+    (source, raw_id)) makes a changed item a correction and says which are new, unchanged or older
+    than the record's line (an earlier export, never written back over a later one); `report` is
+    given one line per part, and one naming what was not read. Raises `Unreadable` for an input
+    that holds no export, or whose conversations do not parse."""
     counts = counts if counts is not None else {}
-    data, projects_data = _read(Path(path))
-    projects = _projects(projects_data)
-    for conversation in _conversations(data):
-        _count(counts, "conversations")
-        found = _conversation(conversation, projects, counts, tier or TIER)
-        if found is None:
-            continue
-        line, text = found
-        if since and str(line["end"] or line["at"]) < since:
-            _count(counts, "skipped_before_since")
-            continue
-        line, how = versioned(line, existing)
-        if existing is not None:
+    tally = Tally()
+    tier = tier or TIER
+    with ExitStack() as stack:
+        export = _export(Path(path), stack)
+        projects = _projects(export.members.get("projects", []), tally)
+        names = claude_parts.project_names(projects)
+        for member in export.members.get("conversations", []):
+            if member.path.name != CONVERSATIONS:
+                tally.note("conversations", f"{member.path.name} not read")
+                continue
+            for conversation in _conversations(_bytes(member)):
+                _count(counts, "conversations")
+                tally.count("conversations", "found")
+                before = {k: counts.get(k, 0) for k in CONVERSATION_SKIPS}
+                found = _conversation(conversation, names, counts, tier)
+                for key, reason in CONVERSATION_SKIPS.items():
+                    if counts.get(key, 0) > before[key]:
+                        tally.skip("conversations", reason)
+                if found is None:
+                    continue
+                line, text = found
+                yield from _emit(
+                    "conversations", claude_parts.Found(line, [text]), since, existing, store, tally, counts
+                )
+        part = claude_parts.projects(projects, lambda reason: tally.skip("projects", reason))
+        for found_line in part:
+            yield from _emit("projects", found_line, since, existing, store, tally, counts)
+        for name in ("memories", "light_metadata", "feedback"):
+            for obj in _objects(name, export.members.get(name, []), tally):
+                tally.count(name, "found", _found(name, obj))
+                for found_line in _part(name, obj, tier, tally):
+                    yield from _emit(name, found_line, since, existing, store, tally, counts)
+    if report is not None:
+        report.extend(tally.lines(export.unread, existing is not None))
+
+
+def _part(name: str, obj: Any, tier: int, tally: Tally) -> Iterator[claude_parts.Found]:
+    """The lines of one file of a part that is not the conversations nor the projects."""
+
+    def skip(reason: str) -> None:
+        tally.skip(name, reason)
+
+    if name == "memories":
+        return claude_parts.memories(obj, tier, skip)
+    if name == "light_metadata":
+        return claude_parts.sign_ins(obj, tier, skip)
+    return claude_parts.reflections(obj, tier, skip, lambda text: tally.note(name, text))
+
+
+def _emit(
+    part: str,
+    found: claude_parts.Found,
+    since: str | None,
+    existing: Existing | None,
+    store: Callable[[bytes], object] | None,
+    tally: Tally,
+    counts: dict[str, int],
+) -> Iterator[dict[str, Any]]:
+    """The line as `versioned` makes it, its bytes stored first unless it is an older copy."""
+    line = found.line
+    if since and _last(line) < since:
+        _count(counts, "skipped_before_since")
+        tally.skip(part, "before --since")
+        return
+    line, how = versioned(line, existing, found.digest)
+    tally.count(part, "lines")
+    if existing is not None:
+        tally.count(part, how)
+        if part == "conversations":
             _count(counts, NOTED[how])
-        if store is not None and how != OLDER:  # an older copy is never written: nor is its text
-            store(text)
-        yield line
+    if store is not None and how != OLDER:  # an older copy is never written: nor are its bytes
+        for data in found.blobs:
+            store(data)
+    yield line
 
 
-def _read(path: Path) -> tuple[bytes, bytes | None]:
-    """The bytes of `conversations.json` and of the `projects.json` beside it (None when absent)."""
+def _last(line: Mapping[str, Any]) -> str:
+    """Where a line ends, for `since`: its `end`, else its `at`, else (a note) when it last changed."""
+    payload = line.get("payload") or {}
+    return max(str(t) for t in (line.get("end"), line.get("at"), payload.get("modified_at")) if t)
+
+
+def _bytes(member: Member) -> bytes:
     try:
-        if path.is_dir():
-            return _file(path / CONVERSATIONS, path), _optional(path / PROJECTS)
-        if path.is_file() and path.name == CONVERSATIONS:
-            return path.read_bytes(), _optional(path.parent / PROJECTS)
-        if path.is_file() and zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as z:
-                member = _member(z, CONVERSATIONS)
-                if member is None:
-                    raise Unreadable(
-                        f"{path.name}: no {CONVERSATIONS} in the zip, so no Claude export; nothing read"
-                    )
-                projects = _member(z, PROJECTS, beside=PurePosixPath(member).parent)
-                return z.read(member), z.read(projects) if projects is not None else None
+        return member.read()
     except READ_ERRORS as e:
         raise Unreadable(
-            f"{path.name}: the Claude export could not be read ({type(e).__name__}); nothing read"
+            f"{member.where}: {member.path.name} could not be read ({type(e).__name__}); nothing read"
         ) from None
-    raise Unreadable(
-        f"{path.name}: not a Claude export (its zip, its folder or {CONVERSATIONS}); nothing read"
-    )
-
-
-def _file(file: Path, folder: Path) -> bytes:
-    if not file.is_file():
-        raise Unreadable(f"{folder.name}: no {CONVERSATIONS}, so no Claude export; nothing read")
-    return file.read_bytes()
-
-
-def _optional(file: Path) -> bytes | None:
-    return file.read_bytes() if file.is_file() else None
 
 
 def _conversations(data: bytes) -> list[Any]:
@@ -256,23 +544,60 @@ def _conversations(data: bytes) -> list[Any]:
     return found
 
 
-def _projects(data: bytes | None) -> dict[str, str]:
-    """Each project's name by its uuid; nothing else of a project is read. A `projects.json` that
-    does not parse names no project."""
-    if data is None:
-        return {}
-    try:
-        found = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        return {}
-    names = {}
-    for project in found if isinstance(found, list) else []:
-        if not isinstance(project, Mapping):
+def _projects(members: list[Member], tally: Tally) -> list[Any]:
+    """Every project of the export: one object per `projects/<uuid>.json`, or the older
+    `projects.json`'s list. A file that does not parse names no project and is counted."""
+    found: list[Any] = []
+    for obj in _objects("projects", members, tally):
+        found.extend(obj if isinstance(obj, list) else [obj])
+    tally.count("projects", "found", len(found))
+    return found
+
+
+def _objects(part: str, members: list[Member], tally: Tally) -> Iterator[Any]:
+    """The parsed JSON of each of a part's `.json` files, in path order. A file of another kind, and
+    one that does not parse, is counted; the account's profile (in `light_metadata`, a list, or
+    `users.json` in any part) is never read past its first character."""
+    others: list[str] = []
+    for member in sorted(members, key=lambda m: (m.where, str(m.path))):
+        if member.path.suffix.casefold() != ".json":
+            others.append(member.path.name)
             continue
-        uuid, name = _text(project.get("uuid")), _name(project.get("name"))
-        if uuid and name:
-            names[uuid] = name
-    return names
+        if member.path.name == USERS:
+            tally.note(part, f"the account ({USERS}) never read")
+            continue
+        try:
+            if part == "light_metadata":
+                with member.open() as fh:
+                    if not _object_head(fh):
+                        tally.note(part, f"the account's profile ({member.path.name}) never read")
+                        continue
+            obj = json.loads(member.read().decode("utf-8-sig"))
+        except (*READ_ERRORS, UnicodeDecodeError, ValueError, RecursionError):
+            tally.skip(part, "a file that does not parse")
+            continue
+        yield obj
+    if others:
+        shown = ", ".join(others[:SHOWN]) + (
+            f" and {len(others) - SHOWN:,} more" if len(others) > SHOWN else ""
+        )
+        tally.note(part, f"{len(others):,} other file{'s' if len(others) != 1 else ''} not read ({shown})")
+
+
+def _found(part: str, obj: Any) -> int:
+    """How many items one file of a part holds: memory files and the conversations' memory, sign-ins,
+    reflections."""
+    if not isinstance(obj, Mapping):
+        return 0
+    if part == "memories":
+        files = obj.get("memory_files")
+        memory = obj.get("conversations_memory")
+        return (len(files) if isinstance(files, list) else 0) + bool(
+            isinstance(memory, str) and memory.strip()
+        )
+    key = {"light_metadata": "login_events", "feedback": "reflections"}[part]
+    items = obj.get(key)
+    return len(items) if isinstance(items, list) else 0
 
 
 class _Conversation:

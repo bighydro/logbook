@@ -8,8 +8,10 @@ present for her brother Ola. `export(folder)` writes what Settings → Privacy �
 `zipped(folder)` writes the same as the zip the apps send. The conversations hold what a real one
 holds and what must never become a line: an attachment's extracted text, an uploaded image, a tool
 call's input (an artifact's content, a search query) and its result, thinking, the conversation's
-own summary. Every `CANARY` text must never reach a line or the stored turns, nor anything of
-`users.json` or a project but its name. Every id is invented."""
+own summary. Every `CANARY` text must never reach a line or a stored file, nor anything of `users.json`;
+a project's words (`PROJECT_WORDS`) reach its own note and never a conversation's line or turns.
+`split(folder)` writes the export as it comes now, one zip per part (`claude_split`). Every id is
+invented."""
 
 from __future__ import annotations
 
@@ -33,9 +35,11 @@ TOOL_OUTPUT = "CANARY-tool-output-never-in-the-record"
 ARTIFACT = "CANARY-artifact-content-never-in-the-record"
 THINKING = "CANARY-thinking-never-in-the-record"
 SUMMARY = "CANARY-conversation-summary-never-in-the-record"
-PROJECT_TEXT = "CANARY-project-description-never-in-the-record"
-PROJECT_PROMPT = "CANARY-project-prompt-never-in-the-record"
-PROJECT_DOC = "CANARY-project-document-never-in-the-record"
+# a project's own words: in its note and its stored document, never in a conversation's line or turns
+PROJECT_TEXT = "Everything about Solvind, the boat: the passages, the gear, the winter berth."
+PROJECT_PROMPT = "Answer in short lines. Distances in nautical miles."
+PROJECT_DOC = "Solvind: 28 ft, draws 1.5 m. Winter berth in Drøbak."
+PROJECT_WORDS = (PROJECT_TEXT, PROJECT_PROMPT, PROJECT_DOC)
 OWNER_NAME = "Ines Nordmann"
 OWNER_EMAIL = "ines.nordmann@example.org"
 OWNER_PHONE = "+447700900125"
@@ -46,9 +50,6 @@ CANARIES = (
     ARTIFACT,
     THINKING,
     SUMMARY,
-    PROJECT_TEXT,
-    PROJECT_PROMPT,
-    PROJECT_DOC,
     OWNER_EMAIL,
     OWNER_PHONE,
     ACCOUNT,

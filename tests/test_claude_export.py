@@ -28,15 +28,17 @@ def folder(tmp_path: Path) -> Path:
 
 
 def _run(
-    path: Path, counts: dict[str, int] | None = None, **options: Any
+    path: Path, counts: dict[str, int] | None = None, kind: str | None = "transcript", **options: Any
 ) -> list[tuple[dict[str, Any], bytes]]:
-    """The drafts with the bytes each stored."""
+    """The drafts of `kind` (the conversations', unless another is asked for; None for every line)
+    with the last bytes each stored."""
     stored: list[bytes] = []
     found = []
     for line in claude_export.run(
         path, counts=counts if counts is not None else {}, store=stored.append, **options
     ):
-        found.append((line, stored[-1]))
+        if kind is None or line["kind"] == kind:
+            found.append((line, stored[-1]))
     return found
 
 
@@ -339,7 +341,7 @@ def test_a_message_from_neither_side_is_never_the_owners(tmp_path: Path):
 def test_since_leaves_out_a_conversation_that_ended_before(folder: Path):
     counts: dict[str, int] = {}
     assert list(_by_conversation(folder, since=cc.at(3600), counts=counts)) == [cc.PRESENT]
-    assert counts["skipped_before_since"] == 1
+    assert counts["skipped_before_since"] == 2  # the passage, and the project, made the day before
 
 
 def test_an_export_that_does_not_parse_is_one_sentence(tmp_path: Path):
@@ -360,6 +362,7 @@ def test_a_sealed_line_this_machine_cannot_open_is_never_written_again(folder: P
     lines = {
         line["payload"]["extra"]["conversation"]: line
         for line in claude_export.run(folder, counts=counts, existing=existing)
+        if line["kind"] == "transcript"
     }
     assert lines[cc.PASSAGE]["payload"]["raw_id"] == f"claude:{cc.PASSAGE}"
     assert "supersedes" not in lines[cc.PASSAGE]["payload"]
@@ -400,7 +403,7 @@ def test_add_claude_export_stores_the_turns_and_an_unchanged_export_writes_nothi
 ):
     archive = cc.zipped(tmp_path / "data-2026-03-03.zip")
     code, out = _cli(capsys, "add", "claude-export", str(archive))
-    assert code == 0 and "added 2 lines from claude" in out
+    assert code == 0 and "added 3 lines from claude" in out  # two conversations and the project's note
     (passage,) = _transcripts(lb, cc.PASSAGE)
     turns = turns_of(lb, passage)
     assert turns is not None and [t.speaker for t in turns] == ["owner", "assistant", "owner", "assistant"]
@@ -409,8 +412,8 @@ def test_add_claude_export_stores_the_turns_and_an_unchanged_export_writes_nothi
             assert canary.encode("utf-8") not in blob.read_bytes(), canary
     seq = int(lb.meta["seq"])
     code, out = _cli(capsys, "add", "claude-export", str(archive))
-    assert code == 0 and "added 0 lines from claude" in out and "2 already in the record" in out
-    assert "2 unchanged since the last import" in out
+    assert code == 0 and "added 0 lines from claude" in out and "3 already in the record" in out
+    assert "2 unchanged since the last import" in out and "projects: 1 found, 1 unchanged" in out
     assert int(Logbook.find().meta["seq"]) == seq
 
 
@@ -440,7 +443,7 @@ def test_a_conversation_that_grew_supersedes_the_line_before(
     code, out = _cli(capsys, "add", "claude-export", str(folder))
     assert "added 0 lines from claude" in out and "2 unchanged since the last import" in out
     seq, _head, errors = lb.verify()
-    assert not errors and seq == 4
+    assert not errors and seq == 5  # the project's note, written once, and four transcripts
 
 
 def test_dry_run_counts_conversations_new_grown_and_unchanged_and_writes_nothing(
@@ -454,7 +457,8 @@ def test_dry_run_counts_conversations_new_grown_and_unchanged_and_writes_nothing
     seq = int(lb.meta["seq"])
     attachments = sorted(p.name for p in (lb.root / "attachments").iterdir())
     code, out = _cli(capsys, "add", "claude-export", str(later), "--dry-run")
-    assert code == 0 and "claude: 2 lines would be added, 0 already in the record (dry run" in out
+    assert code == 0 and "claude: 2 lines would be added, 1 already in the record (dry run" in out
+    assert "projects: 1 found, 1 unchanged" in out  # the project's note, written by the first import
     assert "3 conversations in the export" in out and "1 new to the record" in out
     assert "1 grown since the last import" in out and "1 with nothing in them" in out
     assert int(Logbook.find().meta["seq"]) == seq
