@@ -13,7 +13,7 @@ the bytes it stores. Nothing here reads a file, a zip or the network; it reads J
   `claude:project:<uuid>`. The starter project the apps make for every account is skipped and
   counted, and so is the creator (the account, by name) and the privacy flag's absence: nothing else
   of a project is read.
-- **Memories** (`memories`): one `document/v1` line per memory file (RFC 0049, draft: `type`
+- **Memories** (`memories`): one `document/v1` line per memory file (RFC 0050, draft: `type`
   `memory`, the file's `path`, its content stored by digest, `at` its `updated_at`) and one for the
   memory Claude keeps of the conversations (`conversations_memory`, `path` absent, `at` the latest
   memory file's time, since the export gives it none). This is Claude's text about the owner, never
@@ -266,7 +266,7 @@ def _document(
     updated: str | None = None,
     more: Mapping[str, Any] | None = None,
 ) -> Found:
-    """A document/v1 line (RFC 0049, draft) Claude wrote about the owner: machine text."""
+    """A document/v1 line (RFC 0050, draft) Claude wrote about the owner: machine text."""
     payload: dict[str, Any] = {"schema": DOCUMENT_SCHEMA, "raw_id": raw_id, "type": kind}
     if title:
         payload["title"] = title

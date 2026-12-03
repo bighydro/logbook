@@ -12,5 +12,5 @@
   and any it does not know. The account's profile is never read.
 
 ### Profiles and spec
-- RFC 0049 (draft): `document/v1`, a document a service keeps for or about the owner, stored by digest,
+- RFC 0050 (draft): `document/v1`, a document a service keeps for or about the owner, stored by digest,
   with the machine mark when an agent wrote it.

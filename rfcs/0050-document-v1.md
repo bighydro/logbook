@@ -1,4 +1,4 @@
-# RFC 0049 — payload profile `document/v1`: a document a service keeps for the owner
+# RFC 0050 — payload profile `document/v1`: a document a service keeps for the owner
 
 Status: draft · 2026-12-03 · comment period: two weeks
 

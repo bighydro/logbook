@@ -26,7 +26,7 @@ in the slots the two frozen profiles already leave for a source's own fields
 | `message/v1` (RFC 0008, whose `extra` keeps anything else a source reports) | `extra.machine: true` | the agent wrote this line |
 | `message/v1` | `extra.counterpart: {"kind": "agent", "ref": {kind, value}, "name"?, "username"?}` | the line belongs to a conversation with an agent, whoever wrote it; on every line of it, yours and the agent's |
 | `transcript/v1` (RFC 0004, whose consumers ignore a participant's fields they do not know) | a participant `{"name": "assistant", "machine": true}` | that participant is an agent, and every turn under its name is machine text |
-| `document/v1` (RFC 0049, draft: a document a service keeps about you) | `extra.machine: true`, and `extra.counterpart` as a message's | an agent wrote the document (Claude's memories of you, its reflections) |
+| `document/v1` (RFC 0050, draft: a document a service keeps about you) | `extra.machine: true`, and `extra.counterpart` as a message's | an agent wrote the document (Claude's memories of you, its reflections) |
 
 The counterpart is an **observed entity of kind `agent`**: what a source saw, keyed by its `ref`
 (`provider_id` `telegram:<bot id>` for a bot, `provider_id` `claude-code` for the assistant in Claude
@@ -235,7 +235,7 @@ something else.
 |---|---|
 | `conversations-000.zip` | one `transcript/v1` line per conversation, below |
 | `projects-000.zip` (`projects/<uuid>.json`; `projects.json` in the older export) | one `note/v1` line per project (RFC 0010, your words, tier 2): `title` its name, `text` its description and your instructions to Claude (`prompt_template`), each of its documents stored once by digest and named under `attachments`, `at` when you made it, `modified_at` when it last changed; `raw_id` `claude:project:<uuid>`. The starter project every account is given is skipped and counted; who made a project (your account, by name) is not read |
-| `memories-000.zip` | one `document/v1` line per memory file (RFC 0049, draft: `type` `memory`, its `path`, its content stored by digest, `at` its `updated_at`) and one for Claude's memory of your conversations (`at` the latest memory file's time: the export gives it none). Claude's text about you, never your words: marked machine |
+| `memories-000.zip` | one `document/v1` line per memory file (RFC 0050, draft: `type` `memory`, its `path`, its content stored by digest, `at` its `updated_at`) and one for Claude's memory of your conversations (`at` the latest memory file's time: the export gives it none). Claude's text about you, never your words: marked machine |
 | `feedback-000.zip` | one `document/v1` line per reflection (`type` `reflection`, its content stored as JSON, `title` its headline, `at` when it last changed), marked machine. Its `feedback` list is counted and named, never read: its shape is not known yet |
 | `light_metadata-000.zip` | one `event/v1` line per sign-in: `at` its time, `title` `Claude sign-in`, and under `extra` the `method`, the `device` (family, system and browser), the `country`, `region` and `city` and the `ip_address`. No `location`: a sign-in happened on a screen, and ADR 0023 keeps it out of every stay. Its other file, your account's profile (a name, an address, a number), is never read: it is opened only to see that it is a list, not the sign-ins' object |
 | `artifact_data-000.zip`, `claude_code_cloud-000.zip`, `frames-000.zip` | named as not read by this version |
