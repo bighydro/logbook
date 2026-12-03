@@ -2,7 +2,8 @@
 
 Not an adapter of its own: `claude_export` finds the parts and hands each one's JSON here, and each
 function below turns one part into `Found` lines, every one in the shape its profile gives and with
-the bytes it stores. Nothing here reads a file, a zip or the network; it reads JSON already parsed.
+the bytes it stores. Nothing here opens a file, a zip or the network: it reads JSON already parsed,
+and an artifact's files through the readers `claude_export` hands it.
 
 - **Projects** (`projects/<uuid>.json`, or the older `projects.json`): one `note/v1` line per project
   (RFC 0010, the owner's words, tier 2 as that profile MUST be). `title` is the project's name,
@@ -32,9 +33,27 @@ the bytes it stores. Nothing here reads a file, a zip or the network; it reads J
   ADR 0023 keeps such an event out of every stay. `raw_id`
   `claude:login:<time>:<first 16 hex of the sha256 of the address, the method and the device>`.
 
-A changed project, memory or reflection is a new version of its line through the reader's one rule,
-`claude_code.versioned`: a memory or a reflection by the digest of its content, a project and a
-sign-in by the digest of their payload (`fingerprint`). Pure."""
+- **Routines** (`claude_code_cloud/routines.json`): one `note/v1` line per routine, the owner's
+  prompt to it as `text` (its name when `prompt_withheld`: a withheld prompt is never read), `title`
+  its name, under `extra` its `schedule` (`cron`, `run_once_at`), `enabled`, `agent`, and when it
+  was made, changed and ended; `raw_id` `claude:routine:<routine_id>`.
+- **Runs** (`routine_runs.json`): one `event/v1` line per run, `at` when it started (else when it
+  was due), `end` when it finished, `title` its routine's name, `calendar` `{id: claude-routines}`,
+  under `extra` its `status`, `session_id`, `scheduled_for` and `routine` (the `raw_id` of its
+  routine's line, which links them); no `location`, as a sign-in. `raw_id`
+  `claude:run:<routine_id>:<session_id>`.
+- **Artifact data** (`artifact_data`): one `document/v1` line per file (`type` `artifact-data`), the
+  file kept verbatim by digest; `data` is never interpreted: only each collection's documents
+  counted, and the first and last `updated_at` (`at` the last). Not marked machine.
+- **Artifacts** (`frames`): one `document/v1` line per artifact entry (`type` `artifact`, machine
+  text), its active version's title and description, kind, visibility and times; the active
+  version's files stored by digest and listed under `extra.files`, and `content` a manifest of the
+  entry (without `owner_account`) and its files, so a changed page is a new version. `raw_id`
+  `claude:artifact:<id>`.
+
+A changed project, memory, reflection, routine, snapshot or artifact is a new version of its line
+through the reader's one rule, `claude_code.versioned`: a document by the digest of its content, a
+note and an event by the digest of their payload (`fingerprint`). Pure."""
 
 from __future__ import annotations
 
@@ -58,6 +77,7 @@ EVENT, EVENT_SCHEMA = "event", "event/v1"
 SIGN_INS = {"id": "claude-sign-ins", "name": "Claude sign-ins"}
 MEDIA_TYPES = {".md": "text/markdown", ".markdown": "text/markdown", ".json": "application/json"}
 CONVERSATIONS_MEMORY = "conversations"  # the raw_id's last part for `conversations_memory`
+CLOUD = "claude_code_cloud"  # the key routines.json and routine_runs.json keep their list under
 
 
 @dataclass
@@ -266,8 +286,10 @@ def _document(
     created: str | None = None,
     updated: str | None = None,
     more: Mapping[str, Any] | None = None,
+    machine: bool = True,
 ) -> Found:
-    """A document/v1 line (RFC 0050, draft) Claude wrote about the owner: machine text."""
+    """A document/v1 line (RFC 0050, draft): one Claude wrote (machine text, the default), or one an
+    artifact stored, whoever typed it (`machine` False: no mark)."""
     payload: dict[str, Any] = {"schema": DOCUMENT_SCHEMA, "raw_id": raw_id, "type": kind}
     if title:
         payload["title"] = title
@@ -278,7 +300,7 @@ def _document(
         payload["created_at"] = created
     if updated:
         payload["modified_at"] = updated
-    extra: dict[str, Any] = {"machine": True, "counterpart": dict(COUNTERPART)}
+    extra: dict[str, Any] = {"machine": True, "counterpart": dict(COUNTERPART)} if machine else {}
     if updated:
         extra["updated_at"] = updated
     extra.update(more or {})
@@ -345,6 +367,286 @@ def sign_ins(found: Any, tier: int, skip: Skip) -> Iterator[Found]:
         }
         line = {"at": at, "end": None, "tz": None, "source": NAME, "kind": EVENT, "tier": tier}
         yield Found({**line, "payload": payload}, [], fingerprint)
+
+
+# -- routines and their runs (claude_code_cloud) -----------------------------------------------------
+
+
+ROUTINES = {"id": "claude-routines", "name": "Claude routines"}
+
+
+def routines(found: Any, skip: Skip) -> Iterator[Found]:
+    """One note/v1 line per routine of `routines.json` (`{claude_code_cloud: [...]}`): its name and
+    the owner's prompt to it (the name alone when the export withholds the prompt)."""
+    for routine in _listed(found, skip):
+        ident = text(routine.get("routine_id"))
+        name = cut(routine.get("name"))
+        created = stamp(routine.get("created_at"))
+        updated = stamp(routine.get("updated_at"))
+        if ident is None:
+            skip("malformed")
+            continue
+        if (created or updated) is None:
+            skip("no time")
+            continue
+        withheld = routine.get("prompt_withheld") is True
+        prompt = None if withheld else text(routine.get("prompt"))
+        body = prompt or name
+        if body is None:
+            skip("empty")
+            continue
+        payload: dict[str, Any] = {"schema": NOTE_SCHEMA, "raw_id": f"{NAME}:routine:{ident}", "text": body}
+        if name:
+            payload["title"] = name
+        if updated:
+            payload["modified_at"] = updated
+        extra: dict[str, Any] = {"routine": ident, "prompt_withheld": withheld}
+        schedule = routine.get("schedule")
+        if isinstance(schedule, Mapping):
+            cron, once = text(schedule.get("cron")), schedule.get("run_once_at")
+            extra["schedule"] = {
+                **({"cron": cron} if cron else {}),
+                **({"run_once_at": stamp(once) or text(once)} if text(once) else {}),
+            }
+        if isinstance(routine.get("enabled"), bool):
+            extra["enabled"] = routine["enabled"]
+        agent = text(routine.get("agent_id"))
+        if agent:
+            extra["agent"] = agent
+        for key in ("created_at", "updated_at", "ended_at"):
+            when = stamp(routine.get(key))
+            if when:
+                extra[key] = when
+        payload["extra"] = extra
+        at = str(created or updated)
+        line = {"at": at, "end": None, "tz": None, "source": NAME, "kind": NOTE, "tier": NOTE_TIER}
+        yield Found({**line, "payload": payload}, [], fingerprint)
+
+
+def routine_names(found: Any) -> dict[str, str]:
+    """Each routine's name by its id, for its runs' titles."""
+    names = {}
+    for routine in (
+        found.get(CLOUD, []) if isinstance(found, Mapping) and isinstance(found.get(CLOUD), list) else []
+    ):
+        if isinstance(routine, Mapping) and (ident := text(routine.get("routine_id"))):
+            name = cut(routine.get("name"))
+            if name:
+                names[ident] = name
+    return names
+
+
+def runs(found: Any, names: Mapping[str, str], tier: int, skip: Skip) -> Iterator[Found]:
+    """One event/v1 line per run of `routine_runs.json`, linked to its routine's line by its raw_id."""
+    for run in _listed(found, skip):
+        routine, session = text(run.get("routine_id")), text(run.get("session_id"))
+        scheduled, started = stamp(run.get("scheduled_for")), stamp(run.get("started_at"))
+        at = started or scheduled
+        if routine is None:
+            skip("malformed")
+            continue
+        if at is None:
+            skip("no time")
+            continue
+        end = stamp(run.get("finished_at"))
+        extra: dict[str, Any] = {"routine": f"{NAME}:routine:{routine}", "routine_id": routine}
+        status = cut(run.get("status"))
+        if status:
+            extra["status"] = status
+        if session:
+            extra["session_id"] = session
+        if scheduled:
+            extra["scheduled_for"] = scheduled
+        key = session or hashlib.sha256(as_json([scheduled, started])).hexdigest()[:16]
+        payload: dict[str, Any] = {
+            "schema": EVENT_SCHEMA,
+            "raw_id": f"{NAME}:run:{routine}:{key}",
+            "title": names.get(routine, "Claude routine run"),
+            "calendar": dict(ROUTINES),
+            "all_day": False,
+            "extra": extra,
+        }
+        line = {"at": at, "end": end if end and end >= at else None, "tz": None, "source": NAME}
+        yield Found({**line, "kind": EVENT, "tier": tier, "payload": payload}, [], fingerprint)
+
+
+def _listed(found: Any, skip: Skip) -> Iterator[Mapping[str, Any]]:
+    items = found.get(CLOUD) if isinstance(found, Mapping) else None
+    if not isinstance(items, list):
+        skip("malformed")
+        return
+    for item in items:
+        if isinstance(item, Mapping):
+            yield item
+        else:
+            skip("malformed")
+
+
+# -- artifact data -----------------------------------------------------------------------------------
+
+
+def artifact_data(name: str, data: bytes, found: Any, tier: int, skip: Skip) -> Iterator[Found]:
+    """One document/v1 line per `artifact_data` file: a snapshot of what one artifact stored, the
+    file's JSON kept verbatim by digest; `data` is never interpreted, only its collections counted."""
+    documents = found.get("documents") if isinstance(found, Mapping) else None
+    if not isinstance(documents, list):
+        skip("malformed")
+        return
+    collections: dict[str, int] = {}
+    times: list[str] = []
+    for document in documents:
+        if not isinstance(document, Mapping):
+            continue
+        collection = cut(document.get("collection")) or "unnamed"
+        collections[collection] = collections.get(collection, 0) + 1
+        when = stamp(document.get("updated_at")) or stamp(document.get("created_at"))
+        if when:
+            times.append(when)
+    if not times:
+        skip("no time" if documents else "no documents")
+        return
+    stem = PurePosixPath(name).stem
+    yield _document(
+        raw_id=f"{NAME}:artifact_data:{stem}",
+        kind="artifact-data",
+        at=max(times),
+        title=cut(stem),
+        data=data,
+        media=MEDIA_TYPES[".json"],
+        tier=tier,
+        path=name,
+        machine=False,
+        more={
+            "documents": len(documents),
+            "collections": dict(sorted(collections.items())),
+            "first_updated_at": min(times),
+            "last_updated_at": max(times),
+            "updated_at": max(times),
+        },
+    )
+
+
+# -- artifacts (frames) ------------------------------------------------------------------------------
+
+
+FILE_TYPES = {
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+    ".txt": "text/plain",
+    ".svg": "image/svg+xml",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+}
+
+
+@dataclass
+class Artifact:
+    """One artifact's entry (`{id, kind, visibility, versions, active_version, updated_at, …}`) and
+    the files found for it, by their path in the zip."""
+
+    path: PurePosixPath
+    entry: Mapping[str, Any]
+    active: list[tuple[PurePosixPath, Callable[[], bytes]]] = field(default_factory=list)
+    older: int = 0
+
+
+def is_artifact(entry: object) -> bool:
+    """An artifact's entry: an object with an `id` and a list of `versions`."""
+    return (
+        isinstance(entry, Mapping)
+        and text(entry.get("id")) is not None
+        and isinstance(entry.get("versions"), list)
+    )
+
+
+def place(artifacts: list[Artifact], path: PurePosixPath) -> tuple[Artifact, bool] | None:
+    """The artifact a file belongs to, by its id among the path's parts (a folder, or a file's own
+    stem), and whether it is of the active version (a part that is another version's id makes it an
+    older version's; a part that names no version, the artifact's own). None when no artifact's id is
+    among them."""
+    parts = {*path.parts[:-1], path.stem, path.name}
+    for artifact in artifacts:
+        if str(artifact.entry["id"]) not in parts:
+            continue
+        versions = {
+            str(v.get("id")) for v in artifact.entry["versions"] if isinstance(v, Mapping) and v.get("id")
+        }
+        named = versions & parts
+        active = text(artifact.entry.get("active_version"))
+        return artifact, not named or active in named
+    return None
+
+
+def artifact(found: Artifact, tier: int, skip: Skip) -> Found | None:
+    """One document/v1 line per artifact: its active version's title and description, its kind,
+    visibility and times, the manifest of its files (`content`) and the files themselves stored by
+    digest; `owner_account` is never read."""
+    entry = found.entry
+    ident = str(entry["id"])
+    versions = [v for v in entry["versions"] if isinstance(v, Mapping)]
+    active_id = text(entry.get("active_version"))
+    active = next((v for v in versions if text(v.get("id")) == active_id), versions[-1] if versions else None)
+    updated = stamp(entry.get("updated_at"))
+    created = stamp(active.get("created_at")) if active else None
+    at = updated or created
+    if at is None:
+        skip("no time")
+        return None
+    files: list[dict[str, Any]] = []
+    blobs: list[bytes] = []
+    seen: set[str] = set()
+    for path, read in sorted(found.active, key=lambda f: str(f[0])):
+        data = read()
+        ref = reference(data, FILE_TYPES.get(path.suffix.casefold(), "application/octet-stream"))
+        files.append({"name": str(path), **ref})
+        if ref["sha256"] not in seen:  # the same font in two pages: stored once
+            seen.add(ref["sha256"])
+            blobs.append(data)
+    kept = {k: v for k, v in entry.items() if k != "owner_account"}
+    manifest = as_json(
+        {"artifact": kept, "files": [{"name": f["name"], "sha256": f["sha256"]} for f in files]}
+    )
+    more: dict[str, Any] = {"artifact": ident}
+    for key in ("kind", "visibility"):
+        if cut(entry.get(key)):
+            more[key] = cut(entry.get(key))
+    if active is not None and text(active.get("description")):
+        more["description"] = text(active.get("description"))
+    if active_id:
+        more["version"] = active_id
+    more["versions"] = len(versions)
+    more["files"] = files
+    if found.older:
+        more["older_version_files"] = found.older
+    if updated:
+        more["updated_at"] = updated
+    made = _document(
+        raw_id=f"{NAME}:artifact:{ident}",
+        kind="artifact",
+        at=at,
+        title=cut(active.get("title")) if active else None,
+        data=manifest,
+        media=MEDIA_TYPES[".json"],
+        tier=tier,
+        path=str(found.path),
+        created=created,
+        updated=updated,
+        more=more,
+    )
+    made.blobs += blobs
+    return made
 
 
 # -- words -------------------------------------------------------------------------------------------
