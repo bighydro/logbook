@@ -333,7 +333,7 @@ def test_dry_run_says_each_part_and_writes_nothing(
 ):
     seq = int(lb.meta["seq"])
     code, out = _cli(capsys, "add", "claude-export", str(split), "--dry-run")
-    assert code == 0 and "claude: 18 lines would be added, 0 already in the record (dry run" in out
+    assert code == 0 and "claude: 19 lines would be added, 0 already in the record (dry run" in out
     assert "  conversations: 3 found, 2 new, 1 skipped (1 with no words)" in out
     assert "  projects: 3 found, 2 new, 1 skipped (1 starter project)" in out
     assert "  memories: 3 found, 3 new" in out
@@ -350,14 +350,14 @@ def test_add_writes_every_part_once_and_a_second_run_nothing(
     lb: Logbook, split: Path, capsys: pytest.CaptureFixture[str]
 ):
     code, out = _cli(capsys, "add", "claude-export", str(split))
-    assert code == 0 and "added 18 lines from claude" in out
+    assert code == 0 and "added 19 lines from claude" in out
     seq = int(lb.meta["seq"])
     code, out = _cli(capsys, "add", "claude-export", str(split))
-    assert code == 0 and "added 0 lines from claude" in out and "18 already in the record" in out
+    assert code == 0 and "added 0 lines from claude" in out and "19 already in the record" in out
     assert "  memories: 3 found, 3 unchanged" in out
     assert int(Logbook.find().meta["seq"]) == seq
     seq, _head, errors = lb.verify()
-    assert not errors and seq == 18
+    assert not errors and seq == 19
 
 
 def test_a_project_name_learnt_later_is_no_new_version_of_its_conversation(
@@ -487,8 +487,12 @@ def test_a_changed_snapshot_supersedes_and_the_same_one_writes_nothing(
 # -- artifacts (frames) ------------------------------------------------------------------------------
 
 
-def test_an_artifact_is_a_document_of_its_active_versions_files_each_stored_once(split: Path):
-    lines, stored, report = _run(split)
+def _names(files: list[dict[str, Any]]) -> list[str]:
+    return [f["name"] for f in files]
+
+
+def test_an_artifact_is_a_document_of_its_active_version_own_content_apart_from_its_types(split: Path):
+    lines, stored, _report = _run(split)
     documents = _of(lines, "document")
     planner = documents[f"claude:artifact:{cs.PLANNER}"]
     payload = planner["payload"]
@@ -499,28 +503,94 @@ def test_an_artifact_is_a_document_of_its_active_versions_files_each_stored_once
     )
     extra = payload["extra"]
     assert machine.is_machine(payload) and extra["kind"] == "html" and extra["visibility"] == "private"
-    assert extra["description"] == "Tides and times for Saturday" and extra["version"] == cs.PLANNER_NOW
-    assert extra["versions"] == 2 and extra["older_version_files"] == 1
-    files = {PurePosixPath(f["name"]).name: f for f in extra["files"]}
-    assert set(files) == {"index.html", "inter.woff2", "chart.jpg"}
-    assert (
-        files["index.html"]["sha256"] == digest(cs.PLANNER_PAGE)
-        and files["inter.woff2"]["media_type"] == "font/woff2"
-    )
-    assert files["index.html"]["path"] == f"attachments/{digest(cs.PLANNER_PAGE)}"
+    assert extra["description"] == "Tides and times" and extra["version"] == cs.PLANNER_NOW
+    assert extra["versions"] == 2 and extra["older_version_files"] == 2
+    now = f"versions/{cs.PLANNER_NOW}"
+    assert _names(extra["files"]) == [  # its own content first: the .md beside it, its project/
+        "notes.md",
+        f"{now}/project/components/tides/tides.html",
+        f"{now}/project/planner.html",
+        f"{now}/project/planner.json",
+    ]
+    kit = f"{now}/passage-planner"
+    assert _names(extra["type_files"]) == [  # what its type provides
+        f"{kit}/app.js",
+        f"{kit}/fonts/inter.woff2",
+        f"{kit}/i18n/nb.js",
+        f"{kit}/reference/guide.md",
+        f"{kit}/style.css",
+        f"{kit}/thumbnail/thumb.json",
+    ]
+    assert _names(extra["version_files"]) == [f"{now}/brief.md", f"{now}/index.html"]
+    assert _names(extra["metadata_files"]) == ["versions/versions.json"]
+    page = extra["files"][2]
+    assert page["sha256"] == digest(cs.PLANNER_PAGE) and page["media_type"] == "text/html"
+    assert page["path"] == f"attachments/{digest(cs.PLANNER_PAGE)}"
+    assert extra["type_files"][1]["media_type"] == "font/woff2"
+    for kept in (cs.PLANNER_PAGE, cs.PLANNER_NOTES, cs.APP, cs.SHELL, cs.THUMB):
+        assert kept in stored
     assert (
         cs.OLD_PAGE not in stored and stored.count(cs.FONT) == 1
     )  # the older version counted; the font once
-    packing = documents[f"claude:artifact:{cs.PACKING}"]["payload"]
-    assert [PurePosixPath(f["name"]).name for f in packing["extra"]["files"]] == ["index.md", "inter.woff2"]
-    assert "description" not in packing["extra"]
     manifest = json.loads(next(b for b in stored if digest(b) == payload["content"]["sha256"]))
     assert manifest["artifact"]["id"] == cs.PLANNER and "owner_account" not in manifest["artifact"]
+    assert [f["name"] for f in manifest["files"]] == _names(extra["files"])
+    assert [f["name"] for f in manifest["type_files"]] == _names(extra["type_files"])
     assert cc.ACCOUNT not in json.dumps(lines)
+
+
+def test_a_version_that_is_one_page_is_one_file_of_its_own_content(split: Path):
+    lines, stored, _report = _run(split)
+    letter = _of(lines, "document")[f"claude:artifact:{cs.LETTER}"]["payload"]
+    extra = letter["extra"]
+    assert _names(extra["files"]) == ["letter.md", f"versions/{cs.LETTER_NOW}.html"]
+    assert "type_files" not in extra and "version_files" not in extra and "description" not in extra
+    assert extra["older_version_files"] == 1 and extra["version"] == cs.LETTER_NOW
+    assert cs.LETTER_PAGE in stored and cs.LETTER_DRAFT not in stored
+    packing = _of(lines, "document")[f"claude:artifact:{cs.PACKING}"]["payload"]["extra"]
+    assert _names(packing["files"]) == [f"versions/{cs.PACKING_NOW}/project/packing.md"]
+    assert _names(packing["type_files"]) == [f"versions/{cs.PACKING_NOW}/checklist/fonts/inter.woff2"]
+    assert "older_version_files" not in packing
+
+
+def test_what_no_artifact_places_is_counted_by_its_shape_never_read(split: Path):
+    _lines, stored, report = _run(split)
+    assert cs.PHOTO not in stored
     assert _said(report, "artifacts") == (
-        "artifacts: 3 found, 2 lines, 1 skipped (1 empty), 1 file of older versions counted, not kept,"
-        " 1 file no artifact's id places, not read (1 …/…/*.jpg)"
+        "artifacts: 4 found, 3 lines, 1 skipped (1 empty), 3 files of older versions counted, not kept,"
+        " 2 files no artifact places, not read (1 artifacts/<name>/<name>.jpg, 1 artifacts/<uuid>/<name>.png)"
     )
+
+
+def test_an_artifacts_files_without_its_entry_are_counted_never_read(tmp_path: Path):
+    members = {k: v for k, v in cs.frames().items() if k != f"artifacts/{cs.LETTER}/metadata.json"}
+    members[f"artifacts/{cs.PACKING}/metadata.json"] = b"{ not json"
+    alone = tmp_path / "frames-000.zip"
+    with zipfile.ZipFile(alone, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    lines, stored, report = _run(alone)
+    assert sorted(line["payload"]["raw_id"] for line in lines) == [f"claude:artifact:{cs.PLANNER}"]
+    assert cs.LETTER_PAGE not in stored and cs.PACKING_PAGE not in stored
+    said = _said(report, "artifacts")
+    assert said.startswith("artifacts: 2 found, 1 lines, 2 skipped (1 a file that does not parse, 1 empty)")
+    assert "5 files of artifacts with no entry counted, not read" in said
+
+
+def test_the_artifacts_part_is_sniffed_by_an_artifacts_metadata_whatever_comes_first(tmp_path: Path):
+    alone = tmp_path / "frames-000.zip"
+    kit = f"artifacts/{cs.PLANNER}/versions/{cs.PLANNER_NOW}/passage-planner/reference"
+    with zipfile.ZipFile(alone, "w") as z:
+        for n in range(12):  # the type's reference files come first, as many as the export has
+            z.writestr(f"{kit}/page-{n}.json", json.dumps({"page": n}))
+        for name, data in cs.frames().items():
+            z.writestr(name, data)
+    assert claude_export.sniff(alone) and adapters.find(alone) is claude_export
+    other = tmp_path / "other" / "frames-000.zip"
+    other.parent.mkdir()
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr(f"artifacts/{cs.PLANNER}/metadata.json", json.dumps({"slides": []}))
+    assert not claude_export.sniff(other)
 
 
 def test_a_changed_page_is_a_new_version_of_its_artifact(
@@ -530,7 +600,9 @@ def test_a_changed_page_is_a_new_version_of_its_artifact(
     later = tmp_path / "later"
     later.mkdir()
     members = cs.frames()
-    members[f"frames/{cs.PACKING}/{cs.PACKING_NOW}/index.md"] = b"# Packing\n- gloves\n- a spare line\n"
+    members[f"artifacts/{cs.PACKING}/versions/{cs.PACKING_NOW}/project/packing.md"] = (
+        b"# Packing\n- a spare line\n"
+    )
     with zipfile.ZipFile(later / "frames-000.zip", "w") as z:
         for name, data in members.items():
             z.writestr(name, data)
@@ -538,7 +610,7 @@ def test_a_changed_page_is_a_new_version_of_its_artifact(
     assert (
         code == 0
         and "added 1 lines from claude" in out
-        and "  artifacts: 3 found, 1 grown, 1 unchanged" in out
+        and "  artifacts: 4 found, 1 grown, 2 unchanged" in out
     )
     old, new = _lines(lb, f"claude:artifact:{cs.PACKING}")
     assert new["payload"]["supersedes"] == old["id"]

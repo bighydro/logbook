@@ -45,11 +45,20 @@ and an artifact's files through the readers `claude_export` hands it.
 - **Artifact data** (`artifact_data`): one `document/v1` line per file (`type` `artifact-data`), the
   file kept verbatim by digest; `data` is never interpreted: only each collection's documents
   counted, and the first and last `updated_at` (`at` the last). Not marked machine.
-- **Artifacts** (`frames`): one `document/v1` line per artifact entry (`type` `artifact`, machine
-  text), its active version's title and description, kind, visibility and times; the active
-  version's files stored by digest and listed under `extra.files`, and `content` a manifest of the
-  entry (without `owner_account`) and its files, so a changed page is a new version. `raw_id`
-  `claude:artifact:<id>`.
+- **Artifacts** (`frames`): one folder per artifact, `artifacts/<uuid>/`, and one `document/v1` line
+  per artifact whose entry is there (`type` `artifact`, machine text): the entry is the metadata
+  `.json` beside `versions/` (`{id, kind, visibility, versions, owner_account, updated_at,
+  active_version}`; one that is an empty list is counted). Every file is placed by its path
+  (`role`): its artifact by `<uuid>`, its version by `versions/<id>`. Of the active version (the
+  entry's `active_version`) every file is stored by digest and listed under `extra` by group: the
+  artifact's own content (`files`: the `.md` beside the entry, a version that is one page
+  `versions/<id>.html`, a version folder's `project/`) apart from what its type provides
+  (`type_files`: any other folder of the version, `app.js`, `i18n/`, `fonts/`, `reference/`,
+  `thumbnail/`), the version folder's own top files (`version_files`: `index.html`, a `.md`) and
+  `versions/<name>.json` (`metadata_files`). Older versions' files are counted, not kept; a file of
+  a folder with no entry is counted, not read; a path of no known shape is counted by its `shape`,
+  never its names. `content` is a manifest of the entry (without `owner_account`) and every group,
+  so a changed page is a new version. `raw_id` `claude:artifact:<id>`.
 
 A changed project, memory, reflection, routine, snapshot or artifact is a new version of its line
 through the reader's one rule, `claude_code.versioned`: a document by the digest of its content, a
@@ -59,6 +68,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -551,15 +561,36 @@ FILE_TYPES = {
 }
 
 
+ARTIFACTS = "artifacts"  # the folder of `frames-000.zip` that holds one folder per artifact
+VERSIONS = "versions"  # an artifact's versions: `<id>.html`, one page, or `<id>/`, a folder
+PROJECT = "project"  # a version folder's own content; any other folder in it is its type's
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+CONTENT, TYPE, VERSION, METADATA = "files", "type_files", "version_files", "metadata_files"
+GROUPS = (CONTENT, TYPE, VERSION, METADATA)  # how `extra` lists an artifact's files, own content first
+
+
 @dataclass
 class Artifact:
-    """One artifact's entry (`{id, kind, visibility, versions, active_version, updated_at, …}`) and
-    the files found for it, by their path in the zip."""
+    """One artifact's folder, `artifacts/<uuid>/`: its entry (`{id, kind, visibility, versions,
+    active_version, updated_at, …}`, the metadata `.json` beside its `versions/`), and the active
+    version's files by group, each by its path inside the folder; older versions' files counted."""
 
-    path: PurePosixPath
-    entry: Mapping[str, Any]
-    active: list[tuple[PurePosixPath, Callable[[], bytes]]] = field(default_factory=list)
+    uuid: str
+    path: PurePosixPath | None = None  # the entry's file
+    entry: Mapping[str, Any] | None = None
+    files: list[tuple[str, PurePosixPath, Callable[[], bytes]]] = field(default_factory=list)
     older: int = 0
+
+    @property
+    def active(self) -> str | None:
+        """The active version's id: the entry's `active_version`, else its last version's."""
+        if self.entry is None:
+            return None
+        named = text(self.entry.get("active_version"))
+        if named:
+            return named
+        versions = [v for v in self.entry["versions"] if isinstance(v, Mapping) and text(v.get("id"))]
+        return text(versions[-1].get("id")) if versions else None
 
 
 def is_artifact(entry: object) -> bool:
@@ -571,52 +602,96 @@ def is_artifact(entry: object) -> bool:
     )
 
 
-def place(artifacts: list[Artifact], path: PurePosixPath) -> tuple[Artifact, bool] | None:
-    """The artifact a file belongs to, by its id among the path's parts (a folder, or a file's own
-    stem), and whether it is of the active version (a part that is another version's id makes it an
-    older version's; a part that names no version, the artifact's own). None when no artifact's id is
-    among them."""
-    parts = {*path.parts[:-1], path.stem, path.name}
-    for artifact in artifacts:
-        if str(artifact.entry["id"]) not in parts:
-            continue
-        versions = {
-            str(v.get("id")) for v in artifact.entry["versions"] if isinstance(v, Mapping) and v.get("id")
-        }
-        named = versions & parts
-        active = text(artifact.entry.get("active_version"))
-        return artifact, not named or active in named
+def locate(path: PurePosixPath) -> tuple[str, PurePosixPath] | None:
+    """The artifact a file of `frames` is in, `artifacts/<uuid>/…`, and its path inside that folder;
+    None when no part of its path is such a folder."""
+    parts = path.parts
+    for i in range(len(parts) - 2):
+        if parts[i] == ARTIFACTS and UUID.match(parts[i + 1].casefold()):
+            return parts[i + 1].casefold(), PurePosixPath(*parts[i + 2 :])
     return None
+
+
+def role(inside: PurePosixPath) -> tuple[str, str | None] | None:
+    """What a file is to its artifact, by its path inside the artifact's folder, and the version it is
+    of (None for the artifact's own): a `.json` beside `versions/` is its metadata (the entry among
+    them), a `.md` there its own content; `versions/<name>.json` the version list (metadata),
+    `versions/<id>.<suffix>` a version that is one page (own content); in a version's folder
+    `versions/<id>/`, `project/…` is the artifact's own content, a file at its top (`index.html`, a
+    `.md`, a picture) the version's, and a file in any other folder (`app.js`, `i18n/`, `fonts/`,
+    `reference/`, `thumbnail/`) what its type provides. None for a path of no such shape."""
+    parts = inside.parts
+    suffix = inside.suffix.casefold()
+    if len(parts) == 1:
+        return {".json": (METADATA, None), ".md": (CONTENT, None)}.get(suffix)
+    if parts[0] != VERSIONS:
+        return None
+    if len(parts) == 2:
+        if suffix == ".json":
+            return METADATA, None
+        return (CONTENT, inside.stem) if suffix else None
+    version, rest = parts[1], parts[2:]
+    if len(rest) == 1:
+        return VERSION, version
+    return (CONTENT if rest[0] == PROJECT else TYPE), version
+
+
+def shape(path: PurePosixPath) -> str:
+    """A path by its shape alone, never its names: `artifacts`, `versions` and `project` as they are,
+    an artifact's folder `<uuid>`, a folder whose name holds a digit `<id>`, any other name `<name>`,
+    the file's suffix kept."""
+
+    def word(part: str) -> str:
+        if part in (ARTIFACTS, VERSIONS, PROJECT):
+            return part
+        if UUID.match(part.casefold()):
+            return "<uuid>"
+        return "<id>" if any(c.isdigit() for c in part) and len(part) >= 12 else "<name>"
+
+    *folders, name = path.parts
+    stem = PurePosixPath(name)
+    return "/".join([*(word(f) for f in folders), word(stem.stem) + stem.suffix.casefold()])
 
 
 def artifact(found: Artifact, tier: int, skip: Skip) -> Found | None:
     """One document/v1 line per artifact: its active version's title and description, its kind,
-    visibility and times, the manifest of its files (`content`) and the files themselves stored by
-    digest; `owner_account` is never read."""
+    visibility and times; the active version's files stored by digest and listed under `extra` by
+    group, the artifact's own content (`files`) before what its type provides (`type_files`), the
+    version's own top files (`version_files`) and the version list (`metadata_files`); `content` a
+    manifest of the entry and every group. `owner_account` is never read."""
     entry = found.entry
+    if entry is None:
+        return None
     ident = str(entry["id"])
     versions = [v for v in entry["versions"] if isinstance(v, Mapping)]
-    active_id = text(entry.get("active_version"))
-    active = next((v for v in versions if text(v.get("id")) == active_id), versions[-1] if versions else None)
+    active_id = found.active
+    active = next((v for v in versions if text(v.get("id")) == active_id), None)
     updated = stamp(entry.get("updated_at"))
     created = stamp(active.get("created_at")) if active else None
     at = updated or created
     if at is None:
         skip("no time")
         return None
-    files: list[dict[str, Any]] = []
+    groups: dict[str, list[dict[str, Any]]] = {}
     blobs: list[bytes] = []
     seen: set[str] = set()
-    for path, read in sorted(found.active, key=lambda f: str(f[0])):
+    for group, path, read in sorted(found.files, key=lambda f: (GROUPS.index(f[0]), str(f[1]))):
         data = read()
         ref = reference(data, FILE_TYPES.get(path.suffix.casefold(), "application/octet-stream"))
-        files.append({"name": str(path), **ref})
-        if ref["sha256"] not in seen:  # the same font in two pages: stored once
+        groups.setdefault(group, []).append({"name": str(path), **ref})
+        if ref["sha256"] not in seen:  # the same font in two artifacts: stored once
             seen.add(ref["sha256"])
             blobs.append(data)
     kept = {k: v for k, v in entry.items() if k != "owner_account"}
     manifest = as_json(
-        {"artifact": kept, "files": [{"name": f["name"], "sha256": f["sha256"]} for f in files]}
+        {
+            "artifact": kept,
+            **{
+                g: [{"name": f["name"], "sha256": f["sha256"]} for f in groups[g]]
+                for g in GROUPS
+                if g in groups
+            },
+        }
     )
     more: dict[str, Any] = {"artifact": ident}
     for key in ("kind", "visibility"):
@@ -627,7 +702,10 @@ def artifact(found: Artifact, tier: int, skip: Skip) -> Found | None:
     if active_id:
         more["version"] = active_id
     more["versions"] = len(versions)
-    more["files"] = files
+    more[CONTENT] = groups.get(CONTENT, [])
+    for group in (TYPE, VERSION, METADATA):
+        if group in groups:
+            more[group] = groups[group]
     if found.older:
         more["older_version_files"] = found.older
     if updated:
@@ -640,16 +718,13 @@ def artifact(found: Artifact, tier: int, skip: Skip) -> Found | None:
         data=manifest,
         media=MEDIA_TYPES[".json"],
         tier=tier,
-        path=str(found.path),
+        path=str(found.path) if found.path else f"{ARTIFACTS}/{found.uuid}",
         created=created,
         updated=updated,
         more=more,
     )
     made.blobs += blobs
     return made
-
-
-# -- words -------------------------------------------------------------------------------------------
 
 
 def media_type(name: str) -> str:
