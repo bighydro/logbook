@@ -25,6 +25,7 @@ from typing import Any
 from .chain import Line
 
 KIND = "preview"
+PHOTO_KIND = "photo"  # the kind of line a preview shows (RFC 0002)
 SCHEMA = "preview/v1"
 SIZE = "preview"  # the one size v1 names: the library's preview rendition, never the original
 SUFFIX = ":preview"

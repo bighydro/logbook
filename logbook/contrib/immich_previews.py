@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -293,3 +293,65 @@ def rows(tally: Tally, dry_run: bool) -> Iterator[str]:
     yield f"{text}: {done}"
     if tally.stopped is not None:
         yield f"stopped: {tally.stopped}"
+
+
+# -- what `status` and `doctor` count ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Held:
+    """The Immich photos of a record as the store holds them: `photos` standing lines whose originals
+    stay in Immich (by design, never this store's), `previews` of them standing beside them (RFC 0049),
+    of which `present` have their file in the store and `missing` do not (a file gone: that is broken),
+    and `without` photos with no preview yet (not broken: the pass has not fetched one)."""
+
+    photos: int
+    previews: int
+    present: int
+    missing: int
+
+    @property
+    def without(self) -> int:
+        return self.photos - self.previews
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "photos": self.photos,
+            "previews": self.previews,
+            "present": self.present,
+            "missing": self.missing,
+            "without": self.without,
+        }
+
+
+def held(lines: Iterable[Line], retracted: Collection[str], present: Callable[[str], bool]) -> Held:
+    """`Held` from the record's photo and preview lines (any others are passed over) and the ids
+    `retracted`; `present(sha256)` says whether the store holds a file."""
+    photos: dict[str, Line] = {}
+    shown: list[Line] = []
+    for line in lines:
+        if str(line.get("id")) in retracted or line.get("source") != immich.NAME:
+            continue
+        if line.get("kind") == day_photos.KIND and (line.get("payload") or {}).get("library") == immich.NAME:
+            photos[str(line["id"])] = line
+        elif line.get("kind") == previews.KIND:
+            shown.append(line)
+    found = previews.by_photo(shown, photos, retracted)
+    here = 0
+    for line in found.values():
+        digest = (previews.media_of(line) or {}).get("sha256")
+        here += 1 if isinstance(digest, str) and attachments.is_digest(digest) and present(digest) else 0
+    return Held(len(photos), len(found), here, len(found) - here)
+
+
+def held_text(h: Held) -> str:
+    """`Held` in words, one sentence: what the originals are, then what the store holds of them."""
+    text = (
+        f"immich: {_plural(h.photos, 'photo line')}, the originals in Immich and never in this store;"
+        f" {h.present:,} with a preview here"
+    )
+    if h.missing:
+        text += f", {h.missing:,} whose preview file the store lacks"
+    if h.without:
+        text += f", {h.without:,} without one yet (`logbook import attachments immich-previews`)"
+    return text

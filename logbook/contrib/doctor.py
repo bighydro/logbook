@@ -26,6 +26,10 @@ The checks, in the order they print:
 - `places`: `places.json` names at least one place of kind `home`, which the night rule needs
   (`trips`, `rollup nights`). None is a warn, not a places file is a fail.
 - `assets`: `assets.json` is a registry when it exists (ADR 0018). Absent is fine.
+- `previews`: the Immich photo lines, whose originals stay in Immich and are never this store's, and
+  how many have a preview beside them in the store (RFC 0049), how many a preview whose file is gone,
+  and how many none yet (`import attachments immich-previews` fetches them). Always a pass; a record
+  with no Immich photo line has no line.
 - `voiceprints`: the voiceprint registry, `voiceprints.age` (RFC 0038 §5), said and never shown: that
   the file is there, when it was written, and, opened with this machine's identity, with which
   embedding model and for how many people; a warn when that model is not the configured one (its
@@ -152,6 +156,7 @@ from ..core import (
     places,
     plausible,
     policy,
+    previews,
     sealing,
     voiceprints,
 )
@@ -435,6 +440,25 @@ def agents_check(lb: Logbook, state: str) -> Check | None:
     if sealed:
         detail += f"; {sealed:,} sealed line{'s' if sealed != 1 else ''} not opened here (no identity)"
     return Check("agents", "pass", detail)
+
+
+def previews_check(lb: Logbook, state: str) -> Check | None:
+    """The Immich photos and their previews (RFC 0049), apart from every other attachment: an
+    original stays in Immich by design and is never missing here; a photo with no preview yet is the
+    pass's to fetch, not broken; a preview whose file is gone is, and is said. None for a record with
+    no Immich photo line. A pass: SPEC §1.1 allows a missing file."""
+    from . import immich_previews
+
+    folder = lb.root / attachments.DIR
+    retracted = retractions(kind_lines(lb, state, (RETRACTION,)))
+    found = immich_previews.held(
+        kind_lines(lb, state, (previews.PHOTO_KIND, previews.KIND)),
+        retracted,
+        lambda sha256: (folder / sha256).is_file(),
+    )
+    if not found.photos:
+        return None
+    return Check("previews", "pass", immich_previews.held_text(found))
 
 
 def places_check(root: Path) -> Check:
@@ -1846,6 +1870,9 @@ def run(
         checks.append(agents)
     checks.append(places_check(lb.root))
     checks.append(assets_check(lb.root))
+    shown = previews_check(lb, state)
+    if shown is not None:
+        checks.append(shown)
     prints = voiceprints_check(lb, state)
     if prints is not None:
         checks.append(prints)
@@ -1951,8 +1978,8 @@ def report_attachments(lb: Logbook, out: TextIO = sys.stdout) -> int:
         out.write(f"every file the lines name is in the store ({attachments.DIR}/)\n")
         return 0
     by_source: dict[str, list[Missing]] = {}
-    for m in found:
-        by_source.setdefault(m.source, []).append(m)
+    for m in found:  # a photo's preview (RFC 0049) is counted apart: its file gone, never an original
+        by_source.setdefault(f"{m.source} previews" if m.kind == "preview" else m.source, []).append(m)
     ranked = sorted(by_source.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     for source, missing in ranked:
         out.write(
