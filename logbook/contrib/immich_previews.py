@@ -52,6 +52,7 @@ from .attach import human
 
 PAGE = 100  # photos fetched between two appends: one checkpoint, and a progress line
 STOP_AFTER = 20  # server errors in a row that end the run: the server is not well
+IN_THE_WAY = "a preview line of another tier"  # its `(source, raw_id)` is taken: nothing can be written
 MEDIA_TYPES = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}  # spellings of a type `SHOWN` names
 
 
@@ -134,8 +135,12 @@ def candidates(lb: Logbook, since: str | None, tally: Tally) -> list[Photo]:
         if day_photos.stored(lb, line, {str(line["id"]): preview} if preview is not None else {}):
             tally.stored += 1
             continue
+        if preview is not None and not previews.stands_for(preview, line):
+            # its key is taken by a line that is no preview of it (another tier): never written twice
+            tally.failed[IN_THE_WAY] += 1
+            continue
         expected = None
-        if preview is not None and previews.stands_for(preview, line):
+        if preview is not None:
             media = previews.media_of(preview) or {}
             digest = media.get("sha256")
             if isinstance(digest, str) and attachments.is_digest(digest):

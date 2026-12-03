@@ -358,7 +358,9 @@ def test_a_preview_is_at_its_photo_s_tier_and_crosses_only_beside_it(
     assert shown["id"] not in crossed((1, 2), frozenset({previews.KIND})), "never without its photo"
 
 
-def test_a_preview_of_another_tier_than_its_photo_is_no_preview_of_it(lb: Logbook) -> None:
+def test_a_preview_of_another_tier_than_its_photo_is_no_preview_of_it(
+    lb: Logbook, server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
     [cafe] = [p for p in _immich_photos(lb) if p["at"].startswith(WEDNESDAY)]
     data = jpeg("another tier")
     Logbook(lb.root).attach(data, 2)
@@ -367,6 +369,10 @@ def test_a_preview_of_another_tier_than_its_photo_is_no_preview_of_it(lb: Logboo
     Logbook(lb.root).append(**draft)
     assert day_photos.stored(Logbook(lb.root), cafe) is None
     assert f'src="/photo/{cafe["id"]}"' not in _page(lb)
+    _code, out, _err = _run(capsys, "--json")
+    report = json.loads(out)
+    assert report["failed"] == {"a preview line of another tier": 1} and report["fetched"] == 3
+    assert cafe["payload"]["asset_id"] not in server.ids, "its key is taken: nothing would be written"
 
 
 # -- what status and doctor say ----------------------------------------------------------------------------

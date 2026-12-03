@@ -90,7 +90,7 @@ def _candidates(lb: Logbook, line: Line, beside: Previews | None) -> Iterator[St
     if own or line.get("kind") != KIND:
         return
     found = beside.get(str(line.get("id"))) if beside is not None else preview_of(lb, line)
-    if found is not None:
+    if found is not None and previews.stands_for(found, line):
         yield from _in_store(previews.media_of(found))
 
 
