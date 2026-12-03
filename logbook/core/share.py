@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from . import attachments, crossing, day_start, drafts, heard, policy, sealing, stars
+from . import attachments, crossing, day_start, drafts, heard, policy, previews, sealing, stars
 from .chain import ENVELOPE_FIELDS, Line, canonical_json, compute_hash, is_sealed, parse_line
 from .export import SCHEMA as PACKAGE_SCHEMA
 from .export import entry, parse_day
@@ -293,12 +293,12 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     """The day's lines at or under `max_tier`, in time order then chain order (SPEC §3.2): a
     retracted line stays home, and a retraction is not an event of the day it was written. A star
     (RFC 0041) is at its line's day and tier, so it crosses with its line, and never without it; so
-    does a photo's star, its `memory` keeper (`stars.beside`). What a podcast or a video said
-    (`heard`, RFC 0046) is on the page only when the entry of `to` says `"heard": true`. A draft
-    follows the entry it was written under, as every crossing holds it (`drafts.held_by_entry`, R4):
-    one its entry no longer allows (missing, lowered, expired) stays home and is counted in
-    `held_back`, whatever `max_tier`. The crossing's two other rules hold the page as they hold a
-    package (review R4), through its own functions: a line whose day is not signed stays home
+    does a photo's star, its `memory` keeper (`stars.beside`), and its preview (`previews.beside`, RFC
+    0049). What a podcast or a video said (`heard`, RFC 0046) is on the page only when the entry of `to`
+    says `"heard": true`. A draft follows the entry it was written under, as every crossing holds it
+    (`drafts.held_by_entry`, R4): one its entry no longer allows (missing, lowered, expired) stays home
+    and is counted in `held_back`, whatever `max_tier`. The crossing's two other rules hold the page as
+    they hold a package (review R4), through its own functions: a line whose day is not signed stays home
     (`crossing.SignedGate`, RFC 0034; `share_day` refuses an unsigned day before this), and a mail no
     person is on (`crossing.peoples_mail_only`, RFC 0045), each counted apart and in `held_back`."""
     with lb.index() as idx:
@@ -325,7 +325,9 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     lines = [line for line in lines if not drafts.held_by_entry(line, entries)]
     by_entry = within - len(lines)
     crossing_ids = {str(line["id"]) for line in lines}
-    lines = [line for line in lines if stars.beside(line, crossing_ids)]
+    lines = [
+        line for line in lines if stars.beside(line, crossing_ids) and previews.beside(line, crossing_ids)
+    ]
     sealed = sum(1 for line in lines if int(line["seq"]) in sealed_seqs)
     # the crossing's rules, then what was heard (RFC 0046), are applied after the sealed lines are
     # counted, so the sealed-day refusal judges the day as it would without them; a star on a line one
@@ -338,7 +340,7 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     kept = [line for line in lines if not heard.held(line, texts)]
     if len(kept) != gated:
         kept_ids = {str(line["id"]) for line in kept}
-        kept = [line for line in kept if stars.beside(line, kept_ids)]
+        kept = [line for line in kept if stars.beside(line, kept_ids) and previews.beside(line, kept_ids)]
     lines = kept
     blobs, missing = crossing.blobs(lb, lines)
     return Selection(

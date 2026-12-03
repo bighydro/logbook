@@ -27,8 +27,9 @@ are never logged, only Immich's person ids. The place Immich gave the photo — 
 and `country`, which the server reverse-geocodes from the coordinates with a table it ships, offline —
 is kept under `extra.place` when the server had one; nothing here looks a place up. Network happens
 only inside `total` and `pull`, which only `logbook sync immich` calls, and `place` and `places`, which
-only `logbook setup places review --ask-photos` calls (ADR 0012: no network on a file adapter's default
-path; a live adapter has no default path).
+only `logbook setup places review --ask-photos` calls, and `preview` and `previews`, which only `logbook
+import attachments immich-previews` calls (ADR 0012: no network on a file adapter's default path; a live
+adapter has no default path).
 
 **One asset's place.** A photo synced before the place was kept carries none, and a re-sync writes
 no line twice. `place` asks the server for one asset by its id, `GET /api/assets/{id}`, under the same
@@ -36,6 +37,14 @@ key and the same `asset.read` permission as the walk, and keeps from the answer 
 would have: Immich's city, state and country, which the server named itself. The id is the request:
 no coordinate, no name, nothing else is sent. `places` asks for many, one at a time and never more
 than `LOOKUPS_PER_S` a second.
+
+**One asset's preview.** The line keeps no pixels, so the Day page has nothing to draw. `preview` asks
+the server for one asset's preview rendition, `GET /api/assets/{id}/thumbnail?size=preview` (Immich's
+own downscaled JPEG, never the original, which is `/original` and never asked), and returns its bytes
+and media type. The thumbnail endpoints need the key's `asset.view` permission besides `asset.read`; a
+401 or 403 raises `PreviewDenied`, whose message names it. `previews` asks for many, one at a time and
+never more than `PREVIEWS_PER_S` a second. Only `logbook import attachments immich-previews` calls them
+(`contrib/immich_previews.py`), which stores the bytes and writes the `preview/v1` line (RFC 0049).
 """
 
 from __future__ import annotations
@@ -68,6 +77,12 @@ PLACE_FIELDS = ("city", "state", "country")
 ASSET = "/api/assets/"  # `place`: one asset by id, under the walk's own `asset.read`
 LOOKUPS_PER_S = 10.0  # `places`: one asset a request, never more than this many a second
 NO_SUCH_ASSET = frozenset({400, 404})  # an id the server does not hold (or would not take as one)
+# `preview`: one asset's preview rendition (Immich 3.2: `GET /api/assets/{id}/thumbnail`, `size=preview`)
+PREVIEW_PATH = "/thumbnail?size=preview"
+PREVIEW_PERMISSION = "asset.view"  # what the thumbnail endpoints need, besides the walk's `asset.read`
+PREVIEWS_PER_S = 4.0  # `previews`: an image a request, a few hundred KiB each; never more than this a second
+PREVIEW_MAX_BYTES = 4 * 1024 * 1024  # a preview is a few hundred KiB; more than this is not one
+DENIED = frozenset({401, 403})
 
 _sleep: Callable[[float], None] = time.sleep  # the tests replace both: a wait is recorded, never slept
 _clock: Callable[[], float] = time.monotonic
@@ -306,6 +321,57 @@ def places(config: Config, asset_ids: Iterable[str]) -> Iterator[tuple[str, dict
         yield asset_id, place(config, asset_id)
 
 
+class PreviewDenied(OSError):
+    """The server refused the key a preview (401, 403): it lacks `asset.view`, or is not a key."""
+
+
+@dataclass(frozen=True)
+class Preview:
+    """One asset's preview as the server sent it: the bytes, and the media type it said they are."""
+
+    data: bytes
+    media_type: str
+
+
+def preview(config: Config, asset_id: str) -> Preview | None:
+    """The preview rendition the server holds for one asset (the module docstring), or None when it
+    holds no such asset (400, 404). A 401 or 403 raises `PreviewDenied`, naming the permission; any
+    other failure raises OSError, and an answer longer than PREVIEW_MAX_BYTES ValueError."""
+    try:
+        return _fetch(config, ASSET + quote(asset_id, safe="") + PREVIEW_PATH)
+    except HTTPError as e:
+        e.close()
+        if e.code in NO_SUCH_ASSET:
+            return None
+        if e.code in DENIED:
+            raise PreviewDenied(
+                f"immich refused the key a preview ({e.code}): give the API key the `{PREVIEW_PERMISSION}`"
+                " permission as well as `asset.read` (Immich → Account settings → API keys)"
+            ) from None
+        raise
+
+
+def previews(config: Config, asset_ids: Iterable[str]) -> Iterator[tuple[str, Preview | str | None]]:
+    """`(asset id, preview)` for each id in turn, `preview` one request at a time, the next never
+    sooner than `1 / PREVIEWS_PER_S` seconds after the last began. One asset's failure is yielded as
+    its reason, a string (`server error 500`, `too large`), and the next is asked; a refused key
+    (`PreviewDenied`) or a server not reached at all (any other OSError) raises out of it."""
+    gap = 1.0 / PREVIEWS_PER_S
+    last: float | None = None
+    for asset_id in asset_ids:
+        if last is not None and (waited := _clock() - last) < gap:
+            _sleep(gap - waited)
+        last = _clock()
+        try:
+            got: Preview | str | None = preview(config, asset_id)
+        except HTTPError as e:
+            e.close()
+            got = f"server error {e.code}"
+        except ValueError:
+            got = "too large"
+        yield asset_id, got
+
+
 def _metadata_pending(asset: dict[str, Any]) -> bool:
     """True for an upload Immich's metadata job has not reached: no dimensions on the asset and
     an EXIF row holding nothing but the file size (or no EXIF row at all). After the job every
@@ -323,7 +389,7 @@ def watermark(draft: dict[str, Any]) -> str | None:
 
 
 def _post(config: Config, body: dict[str, Any]) -> dict[str, Any]:
-    """One POST /api/search/metadata. With `_get`, the only network calls in this module."""
+    """One POST /api/search/metadata. With `_get` and `_fetch`, the only network calls in this module."""
     req = Request(
         f"{config.url.rstrip('/')}/api/search/metadata",
         data=json.dumps(body).encode("utf-8"),
@@ -345,6 +411,21 @@ def _get(config: Config, path: str) -> dict[str, Any]:
     with urlopen(req, timeout=TIMEOUT_S) as response:
         doc: dict[str, Any] = json.loads(response.read().decode("utf-8"))
     return doc
+
+
+def _fetch(config: Config, path: str) -> Preview:
+    """One GET of an image (`preview`): its bytes, at most PREVIEW_MAX_BYTES, and its media type."""
+    req = Request(
+        f"{config.url.rstrip('/')}{path}",
+        headers={"x-api-key": config.key, "Accept": "image/jpeg, image/webp;q=0.9"},
+        method="GET",
+    )
+    with urlopen(req, timeout=TIMEOUT_S) as response:
+        data = response.read(PREVIEW_MAX_BYTES + 1)
+        media_type = str(response.headers.get_content_type() or "")
+    if len(data) > PREVIEW_MAX_BYTES:
+        raise ValueError(f"more than {PREVIEW_MAX_BYTES:,} bytes: not a preview")
+    return Preview(data, media_type)
 
 
 # -- mapping ---------------------------------------------------------------------------------

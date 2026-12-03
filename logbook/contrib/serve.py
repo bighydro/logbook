@@ -168,6 +168,7 @@ from ..core import (
     places,
     policy,
     presence,
+    previews,
     reading,
     resolve,
     sealing,
@@ -505,6 +506,7 @@ class DayMarks(NamedTuple):
     photos: dict[str, str]
     lines: dict[str, Line]
     drawn: dict[str, bool]  # photo id → whether the store holds pixels a browser draws, filled as asked
+    previews: dict[str, Line]  # photo id → its preview line standing (RFC 0049), among the day's lines
 
 
 class Rows(NamedTuple):
@@ -3113,7 +3115,10 @@ class Site:
         }
         by_id = {str(line["id"]): line for line in lines}
         standing = {id_: line for id_, line in by_id.items() if id_ not in retracted}
-        return DayMarks(stars.shown(stars.standing(marks, retracted), by_id), photos, standing, {})
+        # a preview is at its photo's `at` and tier (RFC 0049), so it is among the day's lines this
+        # gate let through whenever its photo is
+        shown = previews.by_photo(lines, {i: by_id[i] for i in photos}, retracted)
+        return DayMarks(stars.shown(stars.standing(marks, retracted), by_id), photos, standing, {}, shown)
 
     def _unseen(self, day: str, data: Mapping[str, Any]) -> bool:
         """Whether the Day says no device saw it (`NO_DEVICE_WITH`): a served day that has begun and
@@ -3157,7 +3162,7 @@ class Site:
         if line is None or self.static:
             return None
         if line_id not in marks.drawn:  # once a render: a sealed photo is opened to be judged
-            marks.drawn[line_id] = day_photos.stored(self.lb, line) is not None
+            marks.drawn[line_id] = day_photos.stored(self.lb, line, marks.previews) is not None
         if not marks.drawn[line_id]:
             return None
         href = self.href(f"/photo/{quote(line_id, safe='')}")
