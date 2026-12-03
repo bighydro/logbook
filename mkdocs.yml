@@ -166,6 +166,7 @@ nav:
       - "Passages: a deck log as sea legs": adapters/passages.md
       - "Listening: Spotify and Apple Music": adapters/listen.md
       - "Screen Time": adapters/screentime.md
+      - "Immich: your photo server, and previews": adapters/immich.md
       - "Apple Photos: albums, favourites, faces": adapters/photos.md
       - "Weather": adapters/weather.md
       - "Health: Apple Health, Withings, MyFitnessPal": adapters/health.md

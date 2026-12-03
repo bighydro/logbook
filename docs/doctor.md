@@ -25,6 +25,20 @@ store lacks, with its kind, its time and the first twelve characters of the dige
 source ([the attachment store](attachments.md#the-lines-whose-file-is-missing)). It exits 0 and changes
 nothing.
 
+### Immich photos and their previews
+
+A record with Immich photo lines gets a `previews` line after `assets`. The originals stay in Immich and
+are never this store's, so they are never counted missing; what the store holds of them is their
+previews ([the Immich page](adapters/immich.md#previews-seeing-the-photo-on-the-day-page), RFC 0049):
+
+```
+pass  previews  immich: 1,310 photo lines, the originals in Immich and never in this store; 1,198 with a preview here, 112 without one yet (`logbook import attachments immich-previews`)
+```
+
+A photo without a preview yet is not broken: the pass has not fetched it. A preview line whose file is
+gone is said (`…, 1 whose preview file the store lacks`) and listed by `doctor --attachments` under
+`immich previews`. Always a pass: SPEC §1.1 allows a missing file.
+
 ## Agents
 
 A record with a line marked machine text, or a `policy/agents.json` that names a sender, gets an `agents`
