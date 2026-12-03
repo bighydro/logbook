@@ -3,16 +3,15 @@
 Settings → Privacy → Export data delivers `<part>-000.zip` for each part (a big part goes on in
 `-001`, …), downloaded into one folder. `split(folder)` writes Ines Nordmann's (Oslo; she does not
 exist) export that way: her conversations (`claude_conversations`), her projects over two zips (the
-Solvind project, the Oslo flat with a document given twice, the starter project every account
-has), her memories, two sign-ins, one reflection, what two artifacts stored, two routines (one
-whose prompt the export withholds) and their runs, her artifacts (one with an older version, a font
-both use, an empty entry and a thumbnail no artifact's id places) and a part nobody knows
-(`telemetry-000.zip`). The artifacts' layout inside `frames-000.zip` is this reader's best reading
-(`frames/<artifact id>.json`, the files under `frames/<artifact id>/<version id>/`), not a known
-one. `light_metadata` holds exactly two files, as the export gives them: `users.json`, the
-account's profile (with the canaries of `claude_conversations`), never opened, and
-`login_history.json`, the sign-ins. Every id is invented; every address is in a range reserved for
-documentation."""
+Solvind project, the Oslo flat with a document given twice, the starter project every account has),
+her memories, two sign-ins, one reflection, what two artifacts stored, two routines (one whose
+prompt the export withholds) and their runs, her artifacts in the layout the export gives them
+(`artifacts/<uuid>/`: a typed artifact with an older version, one of a single page per version, one
+more typed one with a font the first also uses, an empty entry, and two files no artifact places)
+and a part nobody knows (`telemetry-000.zip`). `light_metadata` holds exactly two files, as the
+export gives them: `users.json`, the account's profile (with the canaries of
+`claude_conversations`), never opened, and `login_history.json`, the sign-ins. Every id is invented;
+every address is in a range reserved for documentation."""
 
 from __future__ import annotations
 
@@ -55,15 +54,34 @@ BUDGET_NAME = "Weekly flat budget"
 WITHHELD = "CANARY-withheld-prompt-never-in-the-record"
 SESSION_ONE = "session_01RUNexample0000000001"
 SESSION_TWO = "session_01RUNexample0000000002"
-# artifacts (frames): the passage planner with two versions, a packing list, and an empty entry
+# artifacts (frames), `artifacts/<uuid>/`: the passage planner (a typed artifact: its own project/
+# beside the files its type provides, two versions), a letter (a single page per version), a packing
+# list (typed, sharing the planner's font) and an empty entry. A version's id is a long id with digits.
 PLANNER = "0193c1a0-0000-7000-8000-0000000fa001"
-PLANNER_OLD = "0193c1a0-0000-7000-8000-0000000fb001"
-PLANNER_NOW = "0193c1a0-0000-7000-8000-0000000fb002"
-PACKING = "0193c1a0-0000-7000-8000-0000000fa002"
-PACKING_NOW = "0193c1a0-0000-7000-8000-0000000fb003"
+PLANNER_OLD = "1764600000000000001"
+PLANNER_NOW = "1764600000000000002"
+LETTER = "0193c1a0-0000-7000-8000-0000000fa002"
+LETTER_OLD = "1764600000000000003"
+LETTER_NOW = "1764600000000000004"
+PACKING = "0193c1a0-0000-7000-8000-0000000fa003"
+PACKING_NOW = "1764600000000000005"
+EMPTY = "0193c1a0-0000-7000-8000-0000000fa004"
 PLANNER_PAGE = b"<!doctype html><title>Passage planner</title><p>Drobak, Saturday 09:00</p>"
+PLANNER_DATA = b'{"leave": "09:00", "harbour": "Drobak"}'
+TIDES_PART = b"<section>High water 11:42</section>"
+PLANNER_NOTES = b"# Passage planner\nTides first, then the wind.\n"
+SHELL = b"<!doctype html><script src=passage-planner/app.js></script>"
+BRIEF = b"# How this artifact is built\n"
+APP = b"export function start() { return 1 }"
+STYLE = b"body { margin: 0 }"
+I18N = b"export default { leave: 'Dra' }"
+GUIDE = b"# Planner type guide\n"
+THUMB = b'{"w": 320, "h": 200}'
 OLD_PAGE = b"<!doctype html><title>Passage planner</title><p>first draft</p>"
-FONT = bytes(range(256)) * 4  # one font, used by both artifacts: stored once
+LETTER_PAGE = b"<!doctype html><p>Dear Ola, the boat is ready for Saturday.</p>"
+LETTER_DRAFT = b"<!doctype html><p>Dear Ola, draft.</p>"
+LETTER_NOTE = b"# Letter to Ola\nAbout Saturday's passage.\n"
+FONT = bytes(range(256)) * 4  # one font, in both typed artifacts: stored once
 PHOTO = b"\xff\xd8\xff\xe0 synthetic jpeg"
 PACKING_PAGE = b"# Packing\n- gloves\n- tide table\n"
 
@@ -299,53 +317,75 @@ def routine_runs() -> dict[str, Any]:
     }
 
 
+def _entry(ident: str, kind: str, visibility: str, versions: list[tuple[str, str, str, int]]) -> bytes:
+    """An artifact's metadata as the export gives it: `{id, kind, visibility, versions, owner_account,
+    updated_at, active_version}`, the last version the active one."""
+    return _bytes(
+        {
+            "id": ident,
+            "kind": kind,
+            "visibility": visibility,
+            "versions": [
+                {"id": v, "title": title, "description": about, "created_at": cc.stamp(when)}
+                for v, title, about, when in versions
+            ],
+            "owner_account": cc.ACCOUNT,
+            "updated_at": cc.stamp(versions[-1][3]),
+            "active_version": versions[-1][0],
+        }
+    )
+
+
 def frames() -> dict[str, bytes]:
-    """The artifacts as this reader reads the part: `frames/<artifact id>.json` and each version's
-    files under `frames/<artifact id>/<version id>/`; an empty entry and a thumbnail no id places."""
-    planner = {
-        "id": PLANNER,
-        "kind": "html",
-        "visibility": "private",
-        "versions": [
-            {
-                "id": PLANNER_OLD,
-                "title": "Passage planner",
-                "description": "first draft",
-                "created_at": cc.stamp(100),
-            },
-            {
-                "id": PLANNER_NOW,
-                "title": "Passage planner",
-                "description": "Tides and times for Saturday",
-                "created_at": cc.stamp(700),
-            },
-        ],
-        "owner_account": cc.ACCOUNT,
-        "updated_at": cc.stamp(700),
-        "active_version": PLANNER_NOW,
-    }
-    packing = {
-        "id": PACKING,
-        "kind": "markdown",
-        "visibility": "shared",
-        "versions": [
-            {"id": PACKING_NOW, "title": "Packing list", "description": "", "created_at": cc.stamp(800)}
-        ],
-        "owner_account": cc.ACCOUNT,
-        "updated_at": cc.stamp(800),
-        "active_version": PACKING_NOW,
-    }
+    """The artifacts as `frames-000.zip` holds them: `artifacts/<uuid>/` with its metadata `.json`
+    (and, beside it, sometimes a `.md`), `versions/<id>.html` for a version that is one page, else
+    `versions/<id>/` with `index.html`, the artifact's own `project/` and its type's folder, and
+    `versions/<name>.json`, the version list."""
+    planner, now, old = f"artifacts/{PLANNER}", f"artifacts/{PLANNER}/versions/{PLANNER_NOW}", PLANNER_OLD
+    kit = f"{now}/passage-planner"
+    letter, packing = f"artifacts/{LETTER}", f"artifacts/{PACKING}/versions/{PACKING_NOW}"
     return {
-        f"frames/{PLANNER}.json": _bytes(planner),
-        f"frames/{PLANNER}/{PLANNER_NOW}/index.html": PLANNER_PAGE,
-        f"frames/{PLANNER}/{PLANNER_NOW}/fonts/inter.woff2": FONT,
-        f"frames/{PLANNER}/{PLANNER_NOW}/chart.jpg": PHOTO,
-        f"frames/{PLANNER}/{PLANNER_OLD}/index.html": OLD_PAGE,
-        f"frames/{PACKING}.json": _bytes(packing),
-        f"frames/{PACKING}/{PACKING_NOW}/index.md": PACKING_PAGE,
-        f"frames/{PACKING}/{PACKING_NOW}/inter.woff2": FONT,
-        "frames/0193c1a0-0000-7000-8000-0000000fa003.json": _bytes([]),
-        "frames/thumbnails/0193c1a0-0000-7000-8000-0000000fc001.jpg": PHOTO,
+        f"{planner}/metadata.json": _entry(
+            PLANNER,
+            "html",
+            "private",
+            [
+                (old, "Passage planner", "first draft", 100),
+                (PLANNER_NOW, "Passage planner", "Tides and times", 700),
+            ],
+        ),
+        f"{planner}/notes.md": PLANNER_NOTES,
+        f"{planner}/versions/versions.json": _bytes([{"id": old}, {"id": PLANNER_NOW}]),
+        f"{now}/index.html": SHELL,
+        f"{now}/brief.md": BRIEF,
+        f"{now}/project/planner.html": PLANNER_PAGE,
+        f"{now}/project/planner.json": PLANNER_DATA,
+        f"{now}/project/components/tides/tides.html": TIDES_PART,
+        f"{kit}/app.js": APP,
+        f"{kit}/style.css": STYLE,
+        f"{kit}/i18n/nb.js": I18N,
+        f"{kit}/fonts/inter.woff2": FONT,
+        f"{kit}/reference/guide.md": GUIDE,
+        f"{kit}/thumbnail/thumb.json": THUMB,
+        f"{planner}/versions/{old}/index.html": SHELL,
+        f"{planner}/versions/{old}/project/planner.html": OLD_PAGE,
+        f"{letter}/metadata.json": _entry(
+            LETTER,
+            "html",
+            "shared",
+            [(LETTER_OLD, "Letter to Ola", "", 200), (LETTER_NOW, "Letter to Ola", "", 800)],
+        ),
+        f"{letter}/letter.md": LETTER_NOTE,
+        f"{letter}/versions/{LETTER_OLD}.html": LETTER_DRAFT,
+        f"{letter}/versions/{LETTER_NOW}.html": LETTER_PAGE,
+        f"artifacts/{PACKING}/metadata.json": _entry(
+            PACKING, "markdown", "private", [(PACKING_NOW, "Packing list", "", 900)]
+        ),
+        f"{packing}/project/packing.md": PACKING_PAGE,
+        f"{packing}/checklist/fonts/inter.woff2": FONT,
+        f"artifacts/{EMPTY}/metadata.json": _bytes([]),
+        "artifacts/thumbnails/fjord.jpg": PHOTO,  # no artifact's folder: counted by its shape
+        f"{planner}/cover.png": PHOTO,  # beside the metadata, of no shape known: counted
     }
 
 

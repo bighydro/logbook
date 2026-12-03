@@ -19,10 +19,11 @@ zip alone, the older zip, the folder it unpacks to, or the file: every zip read 
 is unpacked to disk), each sniffed (a part by its name and the head of one file it holds), so a bare
 `add` finds them too. A zip is a part by its name; one named otherwise is the older export when it
 holds `conversations.json`, else the part whose head it holds. A `<part>-000.zip` nobody knows, a zip
-that does not open, a file of a part that is not JSON and an artifact's file whose path names no
-artifact are named in the report, never an error. The layout inside `frames` is this reader's best
-reading (an artifact's entry, and its files found by its id and its versions' ids among their
-folders), and nothing outside it is guessed at.
+that does not open, a file of a part that is not JSON and a file of `frames` whose path fits no
+shape this reader knows are named in the report (that last by its shape alone), never an error.
+`frames` holds one folder per artifact, `artifacts/<uuid>/`: its metadata `.json`, its versions as
+`versions/<id>.html` (one page) or `versions/<id>/` (a folder of the artifact's own `project/` and
+the files its type provides), and every file is placed by that path (`claude_parts.role`).
 `conversations.json` is read whole, as it always was. **Never opened**: `users.json`, the account's
 profile, in whatever zip it lies. `light_metadata` is read by name: `login_history.json` is the
 sign-ins, and any other file there is counted and named, never read. **Never read**: the account's
@@ -288,6 +289,7 @@ def _holds(z: zipfile.ZipFile, part: str) -> bool:
         if not i.is_dir()
         and PurePosixPath(i.filename).suffix == ".json"
         and PurePosixPath(i.filename).name != USERS
+        and (part != "frames" or _beside_versions(PurePosixPath(i.filename)))
     ]
     for info in files[:SNIFF_FILES]:
         with z.open(info) as fh:
@@ -295,6 +297,13 @@ def _holds(z: zipfile.ZipFile, part: str) -> bool:
         if marker in head:
             return True
     return False
+
+
+def _beside_versions(path: PurePosixPath) -> bool:
+    """A `.json` at the top of an artifact's folder (`artifacts/<uuid>/<name>.json`), where its
+    metadata lies: the part's other JSON (a type's reference files, …) may come first in the zip."""
+    located = claude_parts.locate(path)
+    return located is not None and len(located[1].parts) == 1
 
 
 def _object_head(fh: IO[bytes]) -> bytes:
@@ -675,46 +684,69 @@ def _cloud(members: list[Member], tier: int, tally: Tally) -> Iterator[tuple[cla
 
 
 def _frames(members: list[Member], tier: int, tally: Tally) -> Iterator[claude_parts.Found]:
-    """`frames`, the artifacts: each `.json` that is an artifact's entry, with the files the zip holds
-    for it, placed by the artifact's id and its versions' ids among their paths (`claude_parts.place`).
-    An entry that is an empty list is counted; a file no artifact's id places is counted and its path
-    named by its shape alone (its folders and its suffix), never read."""
-    entries = [m for m in members if m.path.suffix.casefold() == ".json"]
-    artifacts: list[claude_parts.Artifact] = []
-    files: list[Member] = [m for m in members if m.path.suffix.casefold() != ".json"]
-    for member, _data, obj in _parsed("frames", entries, tally):
-        if claude_parts.is_artifact(obj):
-            artifacts.append(claude_parts.Artifact(member.path, obj))
+    """`frames`, the artifacts: one folder per artifact, `artifacts/<uuid>/`, each file placed by its
+    path (`claude_parts.locate`, `claude_parts.role`). The `.json` files beside an artifact's
+    `versions/` are read for its entry; one that is an empty list is counted. Of the active version
+    every file is kept; an older version's files, and the files of a folder with no entry, are
+    counted, never read; a file of no known shape is counted by its shape alone, never its names."""
+    artifacts: dict[str, claude_parts.Artifact] = {}
+    tops: list[Member] = []
+    placed: list[tuple[claude_parts.Artifact, str, str | None, PurePosixPath, Member]] = []
+    unplaced: Counter[str] = Counter()
+    for member in sorted(members, key=lambda m: (m.where, str(m.path))):
+        located = claude_parts.locate(member.path)
+        found = claude_parts.role(located[1]) if located else None
+        if located is None or found is None:
+            unplaced[claude_parts.shape(member.path)] += 1
+            continue
+        uuid, inside = located
+        artifact = artifacts.setdefault(uuid, claude_parts.Artifact(uuid))
+        group, version = found
+        if group == claude_parts.METADATA and len(inside.parts) == 1:
+            tops.append(member)  # the entry, perhaps
+        placed.append((artifact, group, version, inside, member))
+    entries: set[str] = set()  # an entry, or one that is an empty list: not a file of the artifact
+    unparsed = {str(m.path) for m in tops}  # a file that does not parse is counted by `_parsed`
+    for member, _data, obj in _parsed("frames", tops, tally):
+        unparsed.discard(str(member.path))
+        located = claude_parts.locate(member.path)
+        owner = artifacts[located[0]] if located else None
+        if owner is None:
+            continue
+        if claude_parts.is_artifact(obj) and owner.entry is None:
+            owner.path, owner.entry = member.path, obj
+            entries.add(str(member.path))
             tally.count("frames", "found")
         elif obj == []:
             tally.count("frames", "found")
             tally.skip("frames", "empty")
-        else:
-            files.append(member)  # a page's own JSON, placed as any file is
-    unplaced: Counter[str] = Counter()
-    for member in sorted(files, key=lambda m: (m.where, str(m.path))):
-        placed = claude_parts.place(artifacts, member.path)
-        if placed is None:
-            unplaced[f"{'/'.join(['…'] * (len(member.path.parts) - 1) + ['*' + member.path.suffix])}"] += 1
+            entries.add(str(member.path))
+    orphans = 0
+    for artifact, group, version, inside, member in placed:
+        if str(member.path) in entries or str(member.path) in unparsed:
             continue
-        artifact, active = placed
-        if active:
-            artifact.active.append((member.path, member.read))
-        else:
+        if artifact.entry is None:
+            orphans += 1
+        elif version is not None and version != artifact.active:
             artifact.older += 1
-    for artifact in artifacts:
+        else:
+            artifact.files.append((group, inside, member.read))
+    for artifact in artifacts.values():
         made = claude_parts.artifact(artifact, tier, lambda reason: tally.skip("frames", reason))
         if made is not None:
             yield made
-    older = sum(a.older for a in artifacts)
+    older = sum(a.older for a in artifacts.values())
     if older:
         tally.note("frames", f"{older:,} file{'s' if older != 1 else ''} of older versions counted, not kept")
+    if orphans:
+        tally.note(
+            "frames",
+            f"{orphans:,} file{'s' if orphans != 1 else ''} of artifacts with no entry counted, not read",
+        )
     if unplaced:
         shapes = ", ".join(f"{n:,} {shape}" for shape, n in sorted(unplaced.items()))
         n = sum(unplaced.values())
-        tally.note(
-            "frames", f"{n:,} file{'s' if n != 1 else ''} no artifact's id places, not read ({shapes})"
-        )
+        tally.note("frames", f"{n:,} file{'s' if n != 1 else ''} no artifact places, not read ({shapes})")
 
 
 def _found(part: str, obj: Any) -> int:
