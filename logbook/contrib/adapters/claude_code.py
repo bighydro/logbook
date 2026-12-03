@@ -386,13 +386,20 @@ def first_words(turns: list[Turn]) -> str | None:
 NEW, GROWN, UNCHANGED, OLDER = "new", "grown", "unchanged", "older"
 
 
-def versioned(line: dict[str, Any], existing: Existing | None) -> tuple[dict[str, Any], str]:
+def versioned(
+    line: dict[str, Any],
+    existing: Existing | None,
+    digest: Callable[[Mapping[str, Any]], object] | None = None,
+) -> tuple[dict[str, Any], str]:
     """The line as it goes to the record, and what the record held for it: as it is when the record
     has no line for its conversation (NEW, or when there is no `existing` to ask); as it is too, and
     so deduped by its raw_id and never written, when a version holds the same text (UNCHANGED) or
     the latest version is later (OLDER, `_before`: an earlier copy, an export older than one already
     imported); else a correction `:v<n>` that supersedes the latest version (GROWN). Keyed by the
-    line's own source and `raw_id`; one batched lookup per version."""
+    line's own source and `raw_id`; one batched lookup per version. What "the same" is, is the
+    digest of the payload's `content` (its text), unless `digest` names another of the payload (a
+    line with no text of its own: `claude_parts.fingerprint`)."""
+    of = digest or _content_digest
     if existing is None:
         return line, NEW
     source = str(line["source"])
@@ -405,15 +412,15 @@ def versioned(line: dict[str, Any], existing: Existing | None) -> tuple[dict[str
         found = existing([wanted]).get(wanted)
         if found is None:
             break
-        content = (found.get("payload") or {}).get("content")
-        if isinstance(content, Mapping):
-            digests.add(content.get("sha256"))
+        held = found.get("payload")
+        if isinstance(held, Mapping):
+            digests.add(of(held))
         latest, version = found, version + 1
     if latest is None:
         return line, NEW
     if (latest.get("payload") or {}).get("schema") == SEALED:
         return line, UNCHANGED  # sealed and no identity here to open it: nothing to compare or re-write
-    if line["payload"]["content"]["sha256"] in digests:
+    if of(line["payload"]) in digests:
         return line, UNCHANGED  # the same text as a version the record holds: deduped by its raw_id
     if _before(line, latest):
         return line, OLDER  # the record's line is later than this copy: never written back over it
@@ -421,6 +428,12 @@ def versioned(line: dict[str, Any], existing: Existing | None) -> tuple[dict[str
     payload["raw_id"] = f"{raw_id}:v{version}"
     payload["supersedes"] = str(latest["id"])
     return {**line, "payload": payload}, GROWN
+
+
+def _content_digest(payload: Mapping[str, Any]) -> object:
+    """The digest of the text a payload names (`content.sha256`), None when it names none."""
+    content = payload.get("content")
+    return content.get("sha256") if isinstance(content, Mapping) else None
 
 
 def _before(line: Mapping[str, Any], latest: Mapping[str, Any]) -> bool:
