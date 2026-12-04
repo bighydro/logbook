@@ -677,6 +677,8 @@ def _day_sign(lb: Logbook, a: argparse.Namespace) -> None:
     try:
         day_start.of(lb.meta)  # the page is the day so defined: a boundary not a clock is refused (RFC 0036)
         day = parse_day(a.signed_day).isoformat()
+        # a bad policy/owner.json refuses the signature before anything is written (the owner, 29 Nov)
+        policy.refuse_bad_owner(lb.root, f"{day} is not signed")
         wanted = [] if a.accept is None else reflect.numbers(a.accept)
         asking = keep_sign.from_args(a)
         (confirm, keep), dispositions = _confirm(a), _dispositions(a)
@@ -714,7 +716,9 @@ def _day_sign(lb: Logbook, a: argparse.Namespace) -> None:
 def held_mail_rows(lb: Logbook, day: str) -> list[str]:
     """After a signature, one line per destination whose entry in policy/crossing.json has a
     `mail_junk` rule (RFC 0045, all except junk): how many of the day's mails that rule would hold back,
-    and how many of those a first-time sender's. Counts only: never a name, an address or a subject. A
+    and how many of those a first-time sender's, judged at the tiers the destination's entry lets cross
+    (held mail answers only at its entry's tiers). Counts only: never a name, an address or a subject, and
+    the count never beside the destination's key, which is often a person's name (words between). A
     rule that cannot be read is said in one line, never passed over, so a quick sign hides nothing."""
     from ..contrib import orgs
 
@@ -724,27 +728,30 @@ def held_mail_rows(lb: Logbook, day: str) -> list[str]:
         return [f"  mail held back: {e}"]
     if not destinations:
         return []
-    rules: dict[str, peoples_mail.Junk] = {}
-    unread: dict[str, str] = {}
+    if policy.owner_missing(lb.root):  # as main before all except junk: the filter is off, said once
+        return [
+            "  mail held back is not counted: the junk filter is off, since there is no"
+            f" {policy.OWNER_FILE.as_posix()}; {policy.OWNER_ADD}"
+        ]
+    problem = policy.owner_problem(lb.root)
+    if problem is not None:  # fail closed: no alias of the owner read, no mail judged, one sentence why
+        return [f"  mail held back is not counted, since {problem}; {policy.OWNER_FIX}"]
+    rows: list[str] = []
     for destination in destinations:
         try:
             rule = peoples_mail.junk_of(lb.root, destination)
+            tiers = tuple(range(1, policy.ceiling(lb.root, destination) + 1))  # what its entry lets cross
         except policy.PolicyError as e:
-            unread[destination] = str(e)
+            rows.append(f"  {destination}: its mail_junk rule cannot be read, so nothing is counted: {e}")
             continue
         assert rule is not None  # the destination was listed for its rule
-        rules[destination] = rule
-    judged = peoples_mail.day_verdicts(lb, day, rules, portfolio=orgs.portfolio_refs(lb)) if rules else {}
-    rows: list[str] = []
-    for destination in destinations:
-        if destination in unread:
-            why = unread[destination]
-            rows.append(f"{destination}: its mail_junk rule cannot be read, so nothing is counted: {why}")
-            continue
+        judged = peoples_mail.day_verdicts(
+            lb, day, {destination: rule}, portfolio=orgs.portfolio_refs(lb, tiers), tiers=tiers
+        )
         counts = peoples_mail.held_counts(judged[destination])
         n = counts["held"]
-        rows.append(
-            f"{destination}: {n} mail{'s' if n != 1 else ''} held back"
+        rows.append(  # the key before words, the count after them: never a figure beside a name
+            f"  the mail_junk rule for {destination} holds back {n} mail{'s' if n != 1 else ''}"
             f" ({counts['first_time']} from a first-time sender)"
         )
     return rows
@@ -875,6 +882,10 @@ def _day_reflect(lb: Logbook, a: argparse.Namespace) -> None:
         _refuse("--model and --fetch-model go with --audio or --mic")
     try:
         day = parse_day(a.signed_day).isoformat()
+        if (
+            a.sign
+        ):  # a bad policy/owner.json: no reflection heard or written, no signature (the owner, 29 Nov)
+            policy.refuse_bad_owner(lb.root, f"{day} is not signed")
         tz = str(lb.meta["timezone"])
         days = day_start.of(lb.meta)  # the page is the day so defined (RFC 0036)
         today = notes.today_in(days)

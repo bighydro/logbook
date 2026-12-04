@@ -108,7 +108,10 @@ def prepare(
 ) -> Prepared:
     """Find the trip (`trip_page.locate`: `ValueError` when there is none on that day or under
     that id), hold the request against the policy (`crossing.request`: `CrossingError` above the
-    ceiling or for a destination the file does not name), and select what crosses. Reads only."""
+    ceiling or for a destination the file does not name), and select what crosses. Reads only. A
+    policy/owner.json there and not to be trusted refuses first, before the trip is read, so nothing is
+    sent and nothing written (`policy.refuse_bad_owner`; the owner, 29 November 2026)."""
+    policy.refuse_bad_owner(lb.root, "nothing is exported")
     # read whole, sent line by line; its names at its tiers alone (the owner, 27 October), a voice's too
     rd, trip = trip_page.locate(lb, trip_page.parse_ref(ref_text), airports, names_at=tiers)
     rd = replace(rd, voice_tiers=tuple(tiers))
