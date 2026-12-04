@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from ..core import notes, sealing, signing
+from ..core import notes, policy, sealing, signing
 from ..core.chain import Line
 from ..core.drafts import KIND as DRAFT_KIND
 from ..core.drafts import is_pencil
@@ -866,9 +866,13 @@ def close(
     confirmed (`ink`), at `at` or now. `say` hears what the command prints as it goes. HeadMoved and
     another writer are the store's own errors; nothing is retried. A head moved while all of it was
     read and checked (by a writer that did not take the lock) is HeadMoved before the first line, and
-    nothing is written."""
+    nothing is written. A policy/owner.json that is there and cannot be trusted refuses the close
+    before anything is written, the reflection included (`policy.refuse_bad_owner`; the owner, 29
+    November 2026)."""
+    policy.refuse_bad_owner(lb.root, f"{day} is not signed")
     zone = ZoneInfo(str(lb.meta["timezone"]))
     with lb.writer():
+        policy.refuse_bad_owner(lb.root, f"{day} is not signed")  # again under the lock, as it is written
         read = lb.meta
         lines, retracted = day_lines(lb, day)
         page = on_page(lines, retracted)

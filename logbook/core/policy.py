@@ -545,9 +545,10 @@ def owner_path(root: Path) -> Path:
 
 
 def write_default_owner(root: Path) -> Path:
-    """Write the empty owner aliases where none exist; never overwrite them. Returns the path."""
+    """Write the empty owner aliases where none exist; never overwrite them, and never write through a
+    link, a dangling one included (`owner_missing`: anything there is present). Returns the path."""
     path = owner_path(root)
-    if not path.exists():
+    if owner_missing(root):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(DEFAULT_OWNER, indent=2) + "\n", encoding="utf-8")
     return path
@@ -564,6 +565,9 @@ def owner_aliases(root: Path) -> dict[str, list[str]]:
     )
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):  # a folder, a permission, bytes that are not text: never a byte
+        problem = owner_problem(root) or f"{OWNER_FILE.as_posix()} cannot be read"
+        raise PolicyError(f"{problem}; {OWNER_FIX}") from None
     except ValueError as e:
         raise PolicyError(f"{path} is not JSON: {e}") from e
     if not isinstance(data, dict):
@@ -575,6 +579,79 @@ def owner_aliases(root: Path) -> dict[str, list[str]]:
             raise PolicyError(shape)
         out[key] = [v.strip() for v in values if v.strip()]
     return out
+
+
+OWNER_SHAPE = '{"names": [], "emails": [], "phones": [], "handles": []}'
+OWNER_FIX = f"write it as {OWNER_SHAPE} with your own names, addresses, numbers and handles in the lists"
+
+
+def owner_problem(root: Path) -> str | None:
+    """What is wrong with `policy/owner.json`, as a clause of one sentence (`OWNER_FIX` says how to mend
+    it), or None when it reads as `owner_aliases` reads it: missing, unreadable (a folder, a permission),
+    not UTF-8, not JSON, or not the documented shape. Read only, never written, and never a byte of the
+    file's contents in the words: a reader that cannot trust the owner's aliases falls back to the
+    strictest thing it does and says this instead."""
+    path = owner_path(root)
+    name = OWNER_FILE.as_posix()
+    if owner_missing(root):
+        return f"{name} is missing"
+    try:
+        raw = path.read_bytes()
+    except OSError as e:
+        return f"{name} cannot be read ({e.strerror or type(e).__name__})"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{name} is not UTF-8 text"
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        return f"{name} is not valid JSON (line {e.lineno}, column {e.colno})"
+    if not isinstance(data, dict) or not all(
+        isinstance(values, list) and all(isinstance(v, str) for v in values)
+        for values in (data.get(key, []) for key in OWNER_KEYS)
+    ):
+        return f"{name} is JSON but not {{key: a list of strings}} for each of {', '.join(OWNER_KEYS)}"
+    return None
+
+
+OWNER_ADD = "add one with `logbook setup --step owner`"
+
+
+def owner_missing(root: Path) -> bool:
+    """Whether there is no `policy/owner.json` at all: no file, no folder, no link, not even a dangling
+    one. A record made before `init` wrote the file has none, and reads as main read it before all
+    except junk (the owner, 29 November 2026). Anything there that cannot be looked at is not missing:
+    it is present and cannot be read (`owner_problem`)."""
+    path = owner_path(root)
+    try:
+        return not (path.is_symlink() or path.exists())
+    except OSError:
+        return False
+
+
+def owner_missing_clause(problem: str) -> bool:
+    """Whether `problem`, an `owner_problem` clause, is the one for a missing file (mended by adding one,
+    `OWNER_ADD`, not by rewriting it, `OWNER_FIX`)."""
+    return problem == f"{OWNER_FILE.as_posix()} is missing"
+
+
+def owner_broken(root: Path) -> str | None:
+    """What is wrong with `policy/owner.json` when it is there and cannot be trusted (`owner_problem`:
+    unreadable, not UTF-8, not JSON, not the documented shape), as a clause; None when it reads, and
+    None when it is missing, which is no fault (`owner_missing`)."""
+    return None if owner_missing(root) else owner_problem(root)
+
+
+def refuse_bad_owner(root: Path, refused: str) -> None:
+    """The owner's ruling of 29 November 2026: a command that reads `policy/owner.json` and then writes
+    or sends something refuses, before it writes or sends a byte, when the file is there and cannot be
+    trusted (`owner_broken`): a PolicyError in one sentence that names what is wrong, what is `refused`
+    (`2026-03-01 is not signed`, `nothing is exported`), that nothing was written, and how to mend it,
+    never a byte of what the file holds. A missing file passes: it is no fault."""
+    problem = owner_broken(root)
+    if problem is not None:
+        raise PolicyError(f"{problem}, so {refused} and nothing was written; {OWNER_FIX}")
 
 
 def handle(text: str) -> str | None:

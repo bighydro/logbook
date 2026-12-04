@@ -1282,6 +1282,8 @@ class Site:
             return self._error(400, "the form names the act: sign")
         try:
             day, today = self._closing_day(day)
+            # a bad policy/owner.json refuses Sign before anything is read or written (the owner, 29 Nov)
+            policy.refuse_bad_owner(self.lb.root, f"{day} is not signed")
             wanted = reflect.numbers(form.get("accept") or reflect.NONE)
             asking, answering = _keeping(form)
         except ValueError as e:

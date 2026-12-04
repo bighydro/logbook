@@ -300,7 +300,11 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     and is counted in `held_back`, whatever `max_tier`. The crossing's two other rules hold the page as
     they hold a package (review R4), through its own functions: a line whose day is not signed stays home
     (`crossing.SignedGate`, RFC 0034; `share_day` refuses an unsigned day before this), and a mail no
-    person is on (`crossing.peoples_mail_only`, RFC 0045), each counted apart and in `held_back`."""
+    person is on (`crossing.peoples_mail_only`, RFC 0045), each counted apart and in `held_back`. A
+    policy/owner.json there and not to be trusted refuses the page before a line is read, mail or no
+    mail on the day, so nothing is sent and nothing written (`policy.refuse_bad_owner`; the owner, 29
+    November 2026)."""
+    policy.refuse_bad_owner(lb.root, "nothing is shared")
     with lb.index() as idx:
         # `Index.day`'s own query, the lines as the file holds them, so a sealed one is seen sealed;
         # each is then opened as `Index.day` opens it
