@@ -1373,6 +1373,20 @@ def attach_arguments(sub: Subparsers) -> None:
     )
     v.set_defaults(fn=cmd_attach)
     v = verbs.add_parser(
+        "immich-previews",
+        help="ask your Immich server for one preview of each Immich photo whose pixels the store lacks, store"
+        " it under its digest and write a preview/v1 line beside the photo (RFC 0049), so the Day page draws"
+        " it; resumable, paced, never the original; the key needs asset.view as well as asset.read",
+    )
+    v.add_argument("--since", metavar="YYYY-MM-DD", help="only the photos from this local day on")
+    v.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="count the photo lines, the ones already stored and the previews it would fetch; ask nothing",
+    )
+    v.add_argument("--json", action="store_true", help="the counts as JSON")
+    v.set_defaults(fn=cmd_attach)
+    v = verbs.add_parser(
         "status", help="per source: attachments referenced, present and missing; the store's size"
     )
     v.add_argument("--json", action="store_true", help="the report as JSON")
@@ -1406,6 +1420,9 @@ def cmd_attach(a: argparse.Namespace) -> None:
             print(text)
         if checked.bad:
             sys.exit(1)
+        return
+    if a.verb == "immich-previews":
+        _immich_previews(lb, a)
         return
     command = "attach import-backup"
     since: str | None = None
@@ -1445,6 +1462,50 @@ def cmd_attach(a: argparse.Namespace) -> None:
     if report.refused:
         n = len(report.refused)
         print(f"{_plural(n, 'file')} refused: the bytes in the backup are not the ones the line names")
+        sys.exit(1)
+
+
+def _immich_previews(lb: Logbook, a: argparse.Namespace) -> None:
+    """`import attachments immich-previews [--since DAY] [--dry-run] [--json]` (`contrib/immich_previews.py`):
+    exits 2 without the Immich variables (a dry run needs none), 1 when the run stopped before the end."""
+    from ..contrib import immich_previews
+    from ..contrib.adapters import immich
+
+    command = "import attachments immich-previews"
+    since: str | None = None
+    if a.since is not None:
+        try:
+            since = date.fromisoformat(a.since).isoformat()
+        except ValueError:
+            print(f"{command}: --since takes a local day, YYYY-MM-DD, not {a.since!r}", file=sys.stderr)
+            sys.exit(2)
+    if _say_disabled(lb, immich.NAME):
+        return
+    config = immich.configure(os.environ)
+    if config is None and not a.dry_run:
+        print(
+            f"{command}: set {' and '.join(immich.ENV)}, as for `logbook sync immich`; the key needs"
+            f" `{immich.PREVIEW_PERMISSION}` as well as `asset.read`",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if not a.dry_run and config is not None:
+        print(
+            f"{command}: asking {config.url} for previews, one asset id a request, at most"
+            f" {immich.PREVIEWS_PER_S:g} a second; nothing else is sent",
+            file=sys.stderr,
+        )
+    tally = immich_previews.run(
+        lb, config, since, a.dry_run, say=lambda message: print(message, file=sys.stderr)
+    )
+    if a.json:
+        print(json.dumps({"dry_run": a.dry_run, **tally.as_dict()}, indent=2))
+    else:
+        for text in immich_previews.rows(tally, a.dry_run):
+            print(text)
+    if tally.stopped is not None:
+        if a.json:
+            print(f"{command}: stopped: {tally.stopped}", file=sys.stderr)
         sys.exit(1)
 
 

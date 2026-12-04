@@ -31,12 +31,12 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..core import attachments, sealing
-from ..core.index import Index
-from ..core.store import RETRACTION, Logbook
+from ..core import attachments, previews, sealing
+from ..core.index import RETRACTED, Index
+from ..core.store import RETRACTION, Logbook, retractions
 from . import ios_backup
 
 PROGRESS_EVERY = 500
@@ -301,24 +301,35 @@ def store_size(lb: Logbook) -> tuple[int, int, int]:
 
 def status(lb: Logbook) -> dict[str, Any]:
     """Per source with lines naming an attachment: the distinct digests referenced, the lines naming
-    one, how many are present and how many missing; then the store: files, bytes, other entries,
-    and the files no standing line references. Through the index and one listing of the folder."""
+    one, how many are present and how many missing, a source's photo previews (RFC 0049) in a row of
+    their own (`immich previews`), so a missing one is a preview file gone and never an original; the
+    Immich photos, whose originals stay in Immich, and how many have a preview (`immich`, only when
+    there are some); then the store: files, bytes, other entries, and the files no standing line
+    references. Through the index and one listing of the folder."""
+    from . import immich_previews  # it uses this module's `human`
+
     folder = lb.root / attachments.DIR
     referenced: set[str] = set()
     rows: list[dict[str, Any]] = []
     with lb.index() as idx:
         per_source: dict[str, dict[str, int]] = {}
+        shown = previews_by_source(idx)
         for name, sha256, n in idx.media_by_source():
             if not attachments.is_digest(sha256):
                 continue
-            counts = per_source.setdefault(name, {"referenced": 0, "lines": 0, "present": 0, "missing": 0})
-            counts["referenced"] += 1
-            counts["lines"] += n
-            referenced.add(sha256)
-            if (folder / sha256).is_file():
-                counts["present"] += 1
-            else:
-                counts["missing"] += 1
+            label = name
+            if (name, sha256) in shown:  # a photo's preview (RFC 0049), counted apart from originals
+                label = f"{name} {PREVIEWS}"
+                n_other = n - shown[(name, sha256)]
+                if n_other > 0:  # the same bytes named by another kind of line too: that line's row
+                    _count(per_source, name, sha256, n_other, folder, referenced)
+                n = shown[(name, sha256)]
+            _count(per_source, label, sha256, n, folder, referenced)
+        photos = immich_previews.held(
+            [*idx.by_kind(previews.PHOTO_KIND), *idx.by_kind(previews.KIND)],
+            retractions(idx.retractions()),
+            lambda sha256: (folder / sha256).is_file(),
+        )
     for name in sorted(per_source, key=lambda s: (-per_source[s]["referenced"], s)):
         rows.append({"source": name, **per_source[name]})
     files, total, other = store_size(lb)
@@ -327,10 +338,39 @@ def status(lb: Logbook) -> dict[str, Any]:
         unreferenced = sum(
             1 for p in folder.iterdir() if attachments.is_digest(p.name) and p.name not in referenced
         )
+    report: dict[str, Any] = {"sources": rows}
+    if photos.photos:
+        report["immich"] = photos.as_dict()
+    report["store"] = {"files": files, "bytes": total, "other": other, "unreferenced": unreferenced}
+    return report
+
+
+PREVIEWS = "previews"  # a source's row of preview lines in `status`: `immich previews`
+
+
+def previews_by_source(idx: Index) -> dict[tuple[str, str], int]:
+    """(source, digest) → the standing preview lines (RFC 0049) naming it, from the index alone."""
     return {
-        "sources": rows,
-        "store": {"files": files, "bytes": total, "other": other, "unreferenced": unreferenced},
+        (str(source), str(sha256)): int(n)
+        for source, sha256, n in idx.db.execute(
+            "SELECT source, media, count(*) FROM lines WHERE kind = ? AND media IS NOT NULL"
+            f" AND id NOT IN ({RETRACTED}) GROUP BY source, media",
+            (previews.KIND,),
+        )
     }
+
+
+def _count(
+    per_source: dict[str, dict[str, int]], label: str, sha256: str, n: int, folder: Path, referenced: set[str]
+) -> None:
+    counts = per_source.setdefault(label, {"referenced": 0, "lines": 0, "present": 0, "missing": 0})
+    counts["referenced"] += 1
+    counts["lines"] += n
+    referenced.add(sha256)
+    if (folder / sha256).is_file():
+        counts["present"] += 1
+    else:
+        counts["missing"] += 1
 
 
 def status_rows(report: dict[str, Any]) -> Iterator[str]:
@@ -345,6 +385,10 @@ def status_rows(report: dict[str, Any]) -> Iterator[str]:
             )
     else:
         yield "no line names an attachment"
+    if report.get("immich"):
+        from .immich_previews import Held, held_text
+
+        yield held_text(Held(**{k: v for k, v in report["immich"].items() if k != "without"}))
     yield store_line(report["store"])
 
 

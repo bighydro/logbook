@@ -10,6 +10,15 @@ thumbnail, and the page counts it instead of drawing a broken image. Nothing her
 opens a socket or asks a library: the Immich adapter keeps the asset's id and the original's path,
 never a URL, and the page never fetches one.
 
+A photo line that holds no reference of its own may have a preview beside it (RFC 0049, `preview/v1`):
+a line of its own, written later by `logbook import attachments immich-previews`, that names the photo
+line by id and the preview's bytes by a §1.1 reference under `media`. Its pixels are the photo's
+thumbnail under the same rules, when the preview stands for the photo (`previews.stands_for`: the
+photo's source, `<id>:preview`, the photo's tier) and is not retracted. The Day page reads the day's
+lines already, previews among them, and hands them in (`previews`); any other caller has the preview
+looked up through the index, by its `(source, raw_id)`, one photo at a time (`preview_of`). The page
+still never fetches: the pass that did ran earlier, where the network is allowed.
+
 The photo review at the foot of a Day lists the day's photos with no star standing. *Star* is
 `stars.star` (a `memory` keeper, RFC 0024); *Not a keeper* is no line: RFC 0024 rule 3 has a producer
 never write "not a keeper" and RFC 0041 rule 4 has a star never say "not starred", so the owner's no
@@ -26,8 +35,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
-from ..core import attachments, sealing
+from ..core import attachments, previews, sealing
 from ..core.chain import AGE_MAGIC, Line
+from ..core.index import RETRACTED
 from ..core.store import Logbook
 
 REFERENCES = ("media", "attachments", "attachment", "file", "content")  # where a §1.1 reference may sit
@@ -49,23 +59,51 @@ class Stored(NamedTuple):
     media_type: str
 
 
-def stored(lb: Logbook, line: Line) -> Stored | None:
+Previews = Mapping[str, Line]  # photo line id → its preview line standing (`previews.by_photo`)
+
+
+def stored(lb: Logbook, line: Line, beside: Previews | None = None) -> Stored | None:
     """The pixels of a photo line in the record's own store, when a browser can draw them; else None.
-    A plain file is judged by its first bytes; a sealed one is opened to judge it (`opened` serves it)."""
-    for found in _references(line):
+    A plain file is judged by its first bytes; a sealed one is opened to judge it (`opened` serves it).
+    The line's own references first, then its preview's: from `beside` when the caller read the
+    previews already (the Day page), else looked up (`preview_of`)."""
+    for found in _candidates(lb, line, beside):
         head = _head(lb, found)
-        if head is not None and _draws(head, found.media_type):
+        if head is not None and draws(head, found.media_type):
             return found
     return None
 
 
-def opened(lb: Logbook, line: Line) -> tuple[Stored, bytes] | None:
+def opened(lb: Logbook, line: Line, beside: Previews | None = None) -> tuple[Stored, bytes] | None:
     """`stored`, with the pixels read once: what `/photo/ID` sends; None when nothing here draws."""
-    for found in _references(line):
+    for found in _candidates(lb, line, beside):
         data = pixels(lb, found)
-        if data is not None and _draws(data[:12], found.media_type):
+        if data is not None and draws(data[:12], found.media_type):
             return found, data
     return None
+
+
+def _candidates(lb: Logbook, line: Line, beside: Previews | None) -> Iterator[Stored]:
+    """A photo line's own references, then, when it has none, its preview's (RFC 0049)."""
+    own = list(_references(line))
+    yield from own
+    if own or line.get("kind") != KIND:
+        return
+    found = beside.get(str(line.get("id"))) if beside is not None else preview_of(lb, line)
+    if found is not None and previews.stands_for(found, line):
+        yield from _in_store(previews.media_of(found))
+
+
+def preview_of(lb: Logbook, line: Line) -> Line | None:
+    """The preview line standing for the photo line `line` (`previews.stands_for`, not retracted),
+    looked up through the index by its `(source, raw_id)`; None when there is none."""
+    key = (str(line.get("source")), previews.raw_id_of(str(line.get("id"))))
+    with lb.index() as idx:
+        found = idx.lines_of([key]).get(key)
+        if found is None or not previews.stands_for(found, line):
+            return None
+        taken = idx.db.execute(f"SELECT 1 FROM lines WHERE id = ? AND id IN ({RETRACTED})", (found["id"],))
+        return None if taken.fetchone() is not None else found
 
 
 def _references(line: Line) -> Iterator[Stored]:
@@ -78,13 +116,18 @@ def _references(line: Line) -> Iterator[Stored]:
         for key in REFERENCES:
             value = holder.get(key)
             for ref in value if isinstance(value, list) else [value]:
-                if not isinstance(ref, dict):
-                    continue
-                sha, path, media = ref.get("sha256"), ref.get("path"), ref.get("media_type")
-                if not isinstance(sha, str) or not attachments.is_digest(sha) or media not in SHOWN:
-                    continue
-                if isinstance(path, str) and PurePosixPath(path).parts == (attachments.DIR, sha):
-                    yield Stored(sha, str(media))
+                yield from _in_store(ref)
+
+
+def _in_store(ref: object) -> Iterator[Stored]:
+    """`ref` as a stored file, when it is a §1.1 reference into the store in a type every browser draws."""
+    if not isinstance(ref, dict):
+        return
+    sha, path, media = ref.get("sha256"), ref.get("path"), ref.get("media_type")
+    if not isinstance(sha, str) or not attachments.is_digest(sha) or media not in SHOWN:
+        return
+    if isinstance(path, str) and PurePosixPath(path).parts == (attachments.DIR, sha):
+        yield Stored(sha, str(media))
 
 
 def _head(lb: Logbook, found: Stored) -> bytes | None:
@@ -103,8 +146,10 @@ def _head(lb: Logbook, found: Stored) -> bytes | None:
     return plain[:12] if plain is not None else None
 
 
-def _draws(head: bytes, media_type: str) -> bool:
+def draws(head: bytes, media_type: str) -> bool:
     """Whether bytes beginning `head` are what `media_type` says, so a browser draws them."""
+    if media_type not in MAGIC:
+        return False
     if not any(head.startswith(magic) for magic in MAGIC[media_type]):
         return False
     return media_type != "image/webp" or head[8:12] == b"WEBP"

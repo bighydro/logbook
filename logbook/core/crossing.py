@@ -34,7 +34,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import __version__
-from . import attachments, day_start, drafts, heard, peoples_mail, policy, sealing, signing, stars
+from . import attachments, day_start, drafts, heard, peoples_mail, policy, previews, sealing, signing, stars
 from .chain import Line, is_sealed
 from .index import Index
 from .resolve import Ref, standing, walk
@@ -317,7 +317,8 @@ def select(lb: Logbook, req: Request) -> Selection:
     `at` in the record's zone, under its `day_start` (RFC 0036); a `signed-day` line's day is the day
     it signs), in chain order; the resolution lines their refs walk through; the attachments they
     reference. A star (RFC 0041 rule 5), and a photo's `memory` keeper, crosses only beside the line
-    it marks. The index says where; only the lines that cross are read from the files."""
+    it marks; a photo's preview (RFC 0049) only beside the photo it shows. The index says where; only
+    the lines that cross are read from the files."""
     since, until = instant(req.since), instant(req.until)
     unsigned_held = 0
     with lb.index() as idx:
@@ -373,7 +374,7 @@ def select(lb: Logbook, req: Request) -> Selection:
     ]
     held_by_entry -= len(lines)
     beside = {str(line["id"]) for line in lines}
-    lines = [line for line in lines if stars.beside(line, beside)]
+    lines = [line for line in lines if stars.beside(line, beside) and previews.beside(line, beside)]
     last = standing([*retraction_lines, *resolution_lines])
     overlay, held = _overlay(lines, last, req.tiers)
     found, missing = blobs(lb, lines)

@@ -8,11 +8,13 @@ bytes: the digest is in the line, so a changed file is detectable, and `verify` 
 fails because a file is missing. It lists the missing ones and hashes the present ones against their
 names, a sealed one with the identity ([When verify fails](recovery.md#the-files-the-lines-name)).
 
-Three commands tend it. None of them appends a line.
+Four commands tend it. Only `immich-previews` appends a line: one beside each photo it fetches a
+preview for.
 
 ```bash
 logbook import attachments import-backup <backup> --only whatsapp,imessage,photos            # fill it from the phone
 logbook import attachments import-backup <backup> --only photos --since 2026-01-01 --dry-run  # what it would store
+logbook import attachments immich-previews [--since 2026-01-01] [--dry-run]                  # Immich photos' previews
 logbook import attachments status                                                           # referenced, present, missing
 logbook import attachments verify                                                           # every file against its name
 ```
@@ -122,6 +124,43 @@ apple-photos: 1 file referenced by 1 line: 1 stored, 0 present, 0 not in the bac
 
 A progress line every 500 files, on stderr, so stdout stays the summary. The backup is only ever read.
 
+## `import attachments immich-previews`
+
+An Immich photo line keeps the asset's id and the original's path, never pixels: the original stays in
+Immich, by design, and is never this store's. So the Day page, which draws only what the store holds and
+never fetches, showed every Immich photo as a file name. This pass, run where the network is allowed,
+asks the owner's own Immich for one **preview** of each Immich photo line whose pixels the store lacks
+(`GET /api/assets/{id}/thumbnail?size=preview`, Immich's downscaled JPEG; never the original), under the
+key `sync immich` uses, which needs `asset.view` as well as `asset.read`; one request at a time, at most
+four a second. For each:
+
+- the bytes are stored under their digest, write-once, sealed when the photo's tier is (RFC 0029 §7),
+  **before** anything names them;
+- then one `preview/v1` line ([RFC 0049](https://github.com/bighydro/logbook/blob/main/rfcs/0049-preview-v1.md))
+  is appended beside the photo line: the photo's `at`, `tz`, `source` and tier, `raw_id`
+  `<photo line id>:preview`, the photo by id under `photo`, and the bytes as a §1.1 reference under
+  `media`. The photo line is never rewritten, superseded or touched.
+
+The Day page reads the day's lines, finds the preview standing beside a photo (not retracted, of the
+photo's tier) and draws its file, as it draws a photo that brought its own pixels. Nothing in the Library
+opens a socket.
+
+Photos go a hundred to a page: each page's files are stored as they arrive and its lines appended
+together, so a crash leaves files no line names yet (counted by `status` as files no line references),
+never a line naming a file the store lacks. A run is resumed by running it again: a photo whose preview
+line is in the record is **already stored** and not asked for; one whose preview the owner retracted is
+never fetched again. A failure is counted by reason and the run goes on (`not on the server`, `not an
+image a browser draws`, `too large`, `server error NNN`); a key without `asset.view` (401, 403) stops it
+with one line naming the permission, exit 1. `--dry-run` asks nothing and writes nothing:
+
+```
+immich: 4 photo lines: 0 already stored, 4 without pixels; would fetch 4 previews, at most 4 a second (about 1 s); nothing asked, nothing written
+immich: 4 photo lines: 0 already stored, 4 without pixels: 4 fetched (208 B), 0 failed
+```
+
+A preview crosses only where its photo line crosses: at its tier, and in a crossing package or a shared
+page only beside the photo it shows, with its file. The [Immich page](adapters/immich.md) has the rest.
+
 ## `import attachments status`
 
 Per source whose standing lines point at an attachment — the one a line points at, as `stats`
@@ -133,12 +172,20 @@ digest. Read from the index and one listing of the folder, nothing else; `--json
 as one object.
 
 ```
-  source        referenced  present  missing  lines
-  imessage               2        2        0      2
-  whatsapp               1        1        0      1
-  apple-photos           1        0        1      1
-attachments/: 3 files, 56 bytes (56 B)
+  source           referenced  present  missing  lines
+  imessage                  2        2        0      2
+  immich previews           4        3        1      4
+  whatsapp                  1        1        0      1
+  apple-photos              1        0        1      1
+immich: 6 photo lines, the originals in Immich and never in this store; 3 with a preview here, 1 whose preview file the store lacks, 2 without one yet (`logbook import attachments immich-previews`)
+attachments/: 6 files, 860 bytes (860 B)
 ```
+
+A source's photo previews (RFC 0049) are a row of their own, `immich previews`, so `missing` there is a
+preview file that has gone, and never an original. The Immich photo lines are counted on a line of their
+own: their originals stay in Immich and are never missing here, and a photo without a preview yet is not
+broken, only not fetched. `--json` carries the same under `immich`. `logbook doctor` says it in its
+`previews` line, and `doctor --attachments` lists a preview whose file is gone under `immich previews`.
 
 ## `import attachments verify`
 
@@ -155,10 +202,13 @@ attachments/: 3 files checked, 56 bytes, every file matches its name
 
 ## What it never does
 
-No thumbnails, no derived files, no cache beside the store (ADR 0015: the store holds the bytes a
-line names and nothing else). No line is appended, rewritten or removed: the pass writes files the
-lines already point at. Until it runs, and after a run that stopped, such a line names a file the
+No thumbnails made here, no derived files, no cache beside the store (ADR 0015: the store holds the
+bytes a line names and nothing else). An Immich preview is not made here either: it is the library's own
+rendition, fetched once, and it is in the store only because a `preview/v1` line names it. `import-backup`
+appends no line, rewrites none and removes none: it writes files the lines already point at;
+`immich-previews` appends one line per preview and rewrites nothing. Until it runs, and after a run that stopped, such a line names a file the
 store does not hold — a missing attachment, which SPEC §1.1 allows: the chain's `verify` reports it
-separately and exits 0, `status` counts it, and the next run fills it in. Nothing is fetched from
-anywhere but the backup folder on this machine, and `add transcript` reads nothing but the export
-folder it is given.
+separately and exits 0, `status` counts it, and the next run fills it in. `import-backup` fetches
+nothing from anywhere but the backup folder on this machine, `add transcript` reads nothing but the
+export folder it is given, and `immich-previews` asks nothing of anyone but the Immich server you
+configured, and only when you run it.
