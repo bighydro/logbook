@@ -2,7 +2,7 @@
 
 Status: draft · 2026-12-03 · comment period: two weeks
 
-One document a service holds for the owner or about the owner, as an export of that service gave it: its bytes stored once under their digest (SPEC §1.1), its kind, its title and its own times. The first writer is the `claude` adapter (`logbook add claude-export`, the Claude apps' data export), for what Claude keeps about the owner: each memory file, the memory of the conversations, and each periodic reflection. Its second pull request adds the artifacts' stored data and the artifacts themselves.
+One document a service holds for the owner or about the owner, as an export of that service gave it: its bytes stored once under their digest (SPEC §1.1), its kind, its title and its own times. The first writer is the `claude` adapter (`logbook add claude-export`, the Claude apps' data export), for what Claude keeps for and about the owner: each memory file, the memory of the conversations, each periodic reflection (`memory`, `reflection`, marked as machine text), each artifact Claude made for the owner (`artifact`: its active version's files stored by digest and listed under `extra.files`, a manifest of them as `content`, marked as machine text), and what each artifact stored (`artifact-data`, kept verbatim and not marked: whoever typed it, it is not Claude's text about the owner).
 
 `document/v1` is a new profile, not one of the RFC 0031 freezes: its schema may change while this RFC is a draft.
 
@@ -27,7 +27,7 @@ One profile with a `type`, as `social/v1` has an `action`: a memory, a reflectio
 |---|---|---|---|
 | `schema` | `"document/v1"` | MUST | |
 | `raw_id` | string | MUST | the source's stable id for the document, prefixed by the adapter's name and the document's type (`claude:memory:/topics/sailing.md`, `claude:reflection:2026-03`); a later version of it is `<raw_id>:v<n>` (rule 2) |
-| `type` | string | MUST | what kind of document it is, in the source's terms: `memory`, `reflection`, … |
+| `type` | string | MUST | what kind of document it is, in the source's terms: `memory`, `reflection`, `artifact`, `artifact-data`, … |
 | `title` | string | SHOULD | the document's own title or file name |
 | `path` | string | MAY | the document's path in the service, verbatim (`/topics/sailing.md`) |
 | `content` | object | MUST | the document's bytes, an attachment reference per SPEC §1.1, `{ sha256, path, bytes, media_type }`; never inline |

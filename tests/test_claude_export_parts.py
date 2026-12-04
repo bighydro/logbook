@@ -93,17 +93,14 @@ def test_a_conversation_names_its_project_through_projects_uuid_json(split: Path
 
 def test_a_part_in_two_zips_is_read_from_both(split: Path):
     lines, _stored, report = _run(split)
-    assert set(_of(lines, "note")) == {f"claude:project:{cc.PROJECT}", f"claude:project:{cs.FLAT}"}
+    projects = {raw_id for raw_id in _of(lines, "note") if raw_id.startswith("claude:project:")}
+    assert projects == {f"claude:project:{cc.PROJECT}", f"claude:project:{cs.FLAT}"}
     assert _said(report, "projects").startswith("projects: 3 found, 2 lines, 1 skipped (1 starter project)")
 
 
-def test_a_part_this_version_does_not_read_is_named_never_an_error(split: Path):
+def test_a_part_this_version_does_not_know_is_named_never_an_error(split: Path):
     _lines, _stored, report = _run(split)
-    unread = report[-1]
-    assert unread.startswith("not read: ")
-    for name in ("artifact_data-000.zip", "claude_code_cloud-000.zip", "frames-000.zip"):
-        assert name in unread
-    assert f"{cs.TELEMETRY} (not a part this version knows)" in unread
+    assert report[-1] == f"not read: {cs.TELEMETRY} (not a part this version knows)"
 
 
 def test_a_part_zip_that_does_not_open_is_named_and_the_others_read(split: Path):
@@ -154,7 +151,7 @@ def test_a_project_is_a_note_in_the_owners_words_its_documents_stored_once(split
 
 def test_the_starter_project_and_the_creator_never_reach_the_record(split: Path):
     lines, stored, _report = _run(split)
-    text = json.dumps(lines, ensure_ascii=False) + b"".join(stored).decode("utf-8")
+    text = json.dumps(lines, ensure_ascii=False) + b"".join(stored).decode("utf-8", errors="replace")
     assert cs.STARTER_TEXT not in text and cs.STARTER not in text and cc.OWNER_NAME not in text
 
 
@@ -224,7 +221,10 @@ def test_feedback_items_are_counted_and_named_never_read(tmp_path: Path):
 
 def test_a_sign_in_is_an_event_that_happened_on_a_screen(split: Path):
     lines, _stored, report = _run(split)
-    events = sorted(_of(lines, "event").values(), key=lambda e: e["at"])
+    events = sorted(
+        (e for e in _of(lines, "event").values() if e["payload"]["calendar"]["id"] == "claude-sign-ins"),
+        key=lambda e: e["at"],
+    )
     assert [e["at"] for e in events] == [cc.at(-600), cc.at(86000)]
     first = events[0]["payload"]
     assert first["schema"] == "event/v1" and first["title"] == "Claude sign-in" and first["all_day"] is False
@@ -264,7 +264,7 @@ def test_the_accounts_profile_is_never_opened(split: Path, opened: list[str]):
     lines, stored, report = _run(split)
     _run(split / "light_metadata-000.zip")
     assert cs.LOGIN_HISTORY in opened and cs.USERS not in opened
-    said = json.dumps(lines, ensure_ascii=False) + b"".join(stored).decode("utf-8")
+    said = json.dumps(lines, ensure_ascii=False) + b"".join(stored).decode("utf-8", errors="replace")
     for canary in (cs.PROFILE_CANARY, cc.OWNER_EMAIL, cc.OWNER_PHONE, cc.ACCOUNT):
         assert canary not in said, canary
     assert "the account's profile (users.json) never opened" in _said(report, "sign-ins")
@@ -333,7 +333,7 @@ def test_dry_run_says_each_part_and_writes_nothing(
 ):
     seq = int(lb.meta["seq"])
     code, out = _cli(capsys, "add", "claude-export", str(split), "--dry-run")
-    assert code == 0 and "claude: 10 lines would be added, 0 already in the record (dry run" in out
+    assert code == 0 and "claude: 19 lines would be added, 0 already in the record (dry run" in out
     assert "  conversations: 3 found, 2 new, 1 skipped (1 with no words)" in out
     assert "  projects: 3 found, 2 new, 1 skipped (1 starter project)" in out
     assert "  memories: 3 found, 3 new" in out
@@ -342,7 +342,7 @@ def test_dry_run_says_each_part_and_writes_nothing(
         in out
     )
     assert "  reflections: 1 found, 1 new" in out
-    assert "  not read: artifact_data-000.zip" in out and cs.TELEMETRY in out
+    assert f"  not read: {cs.TELEMETRY} (not a part this version knows)" in out
     assert int(Logbook.find().meta["seq"]) == seq
 
 
@@ -350,14 +350,14 @@ def test_add_writes_every_part_once_and_a_second_run_nothing(
     lb: Logbook, split: Path, capsys: pytest.CaptureFixture[str]
 ):
     code, out = _cli(capsys, "add", "claude-export", str(split))
-    assert code == 0 and "added 10 lines from claude" in out
+    assert code == 0 and "added 19 lines from claude" in out
     seq = int(lb.meta["seq"])
     code, out = _cli(capsys, "add", "claude-export", str(split))
-    assert code == 0 and "added 0 lines from claude" in out and "10 already in the record" in out
+    assert code == 0 and "added 0 lines from claude" in out and "19 already in the record" in out
     assert "  memories: 3 found, 3 unchanged" in out
     assert int(Logbook.find().meta["seq"]) == seq
     seq, _head, errors = lb.verify()
-    assert not errors and seq == 10
+    assert not errors and seq == 19
 
 
 def test_a_project_name_learnt_later_is_no_new_version_of_its_conversation(
@@ -405,3 +405,212 @@ def test_a_changed_memory_and_project_supersede_and_an_older_export_writes_nothi
     # each item's text is a version the record holds already: the same line, nothing written back
     assert "  memories: 3 found, 3 unchanged" in out and "  projects: 3 found, 2 unchanged" in out
     assert int(Logbook.find().meta["seq"]) == seq
+
+
+# -- routines and their runs -------------------------------------------------------------------------
+
+
+def test_a_routine_is_a_note_of_the_owners_prompt_and_a_withheld_prompt_is_never_read(split: Path):
+    lines, stored, _report = _run(split)
+    notes = _of(lines, "note")
+    tides = notes[f"claude:routine:{cs.TIDES}"]
+    assert (tides["kind"], tides["tier"], tides["at"]) == ("note", 2, cc.at(1000))
+    payload = tides["payload"]
+    assert payload["text"] == cs.TIDES_PROMPT and payload["title"] == cs.TIDES_NAME
+    assert payload["extra"]["schedule"] == {"cron": "0 6 * * 6"} and payload["extra"]["enabled"] is True
+    budget = notes[f"claude:routine:{cs.BUDGET}"]["payload"]
+    assert budget["text"] == cs.BUDGET_NAME and budget["extra"]["prompt_withheld"] is True
+    assert budget["extra"]["schedule"] == {"run_once_at": cc.at(9000)} and budget["extra"][
+        "ended_at"
+    ] == cc.at(9500)
+    assert cs.WITHHELD not in json.dumps(lines) + repr(stored)
+
+
+def test_a_run_is_an_event_linked_to_its_routines_line(split: Path):
+    lines, _stored, report = _run(split)
+    runs = {
+        r["payload"]["extra"]["session_id"]: r
+        for r in _of(lines, "event").values()
+        if "routine" in r["payload"]["extra"]
+    }
+    one, two = runs[cs.SESSION_ONE], runs[cs.SESSION_TWO]
+    assert (one["at"], one["end"]) == (cc.at(3605), cc.at(3700))
+    assert one["payload"]["title"] == cs.TIDES_NAME and one["payload"]["calendar"]["id"] == "claude-routines"
+    assert one["payload"]["extra"]["routine"] == f"claude:routine:{cs.TIDES}"
+    assert one["payload"]["extra"]["status"] == "completed" and "location" not in one["payload"]
+    assert (two["at"], two["end"]) == (cc.at(9000), None)  # never started: when it was due
+    assert two["payload"]["extra"]["status"] == "failed"
+    assert _said(report, "runs") == "runs: 3 found, 2 lines, 1 skipped (1 no time)"
+
+
+# -- artifact data -----------------------------------------------------------------------------------
+
+
+def test_an_artifacts_stored_data_is_a_snapshot_kept_verbatim_never_interpreted(split: Path):
+    lines, stored, _report = _run(split)
+    dinner = _of(lines, "document")[f"claude:artifact_data:{cs.DINNER}"]
+    payload = dinner["payload"]
+    assert payload["type"] == "artifact-data" and dinner["at"] == cc.at(600)
+    assert (
+        payload["extra"]["collections"] == {"dinners": 1, "settings": 1}
+        and payload["extra"]["documents"] == 2
+    )
+    assert (payload["extra"]["first_updated_at"], payload["extra"]["last_updated_at"]) == (
+        cc.at(550),
+        cc.at(600),
+    )
+    verbatim = cs.parts()["artifact_data-000.zip"][f"{cs.DINNER}.json"]
+    assert payload["content"]["sha256"] == digest(verbatim) and verbatim in stored
+    assert "machine" not in payload["extra"]  # what the artifact stored, whoever typed it
+    assert "kari-nordmann" not in json.dumps(dinner)  # its data is stored, never read into the line
+
+
+def test_a_changed_snapshot_supersedes_and_the_same_one_writes_nothing(
+    lb: Logbook, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    first = cs.split(tmp_path / "first")
+    assert _cli(capsys, "add", "claude-export", str(first))[0] == 0
+    later = tmp_path / "later"
+    later.mkdir()
+    data = cs.artifact_data()
+    data[cs.PASSAGES]["documents"][1]["updated_at"] = cc.stamp(5000)
+    with zipfile.ZipFile(later / "artifact_data-000.zip", "w") as z:
+        for name, value in data.items():
+            z.writestr(f"{name}.json", json.dumps(value, ensure_ascii=False, indent=2))
+    code, out = _cli(capsys, "add", "claude-export", str(later))
+    assert code == 0 and "added 1 lines from claude" in out
+    assert "  artifact data: 2 found, 1 grown, 1 unchanged" in out
+    old, new = _lines(lb, f"claude:artifact_data:{cs.PASSAGES}")
+    assert new["payload"]["supersedes"] == old["id"] and new["at"] == cc.at(5000)
+
+
+# -- artifacts (frames) ------------------------------------------------------------------------------
+
+
+def _names(files: list[dict[str, Any]]) -> list[str]:
+    return [f["name"] for f in files]
+
+
+def test_an_artifact_is_a_document_of_its_active_version_own_content_apart_from_its_types(split: Path):
+    lines, stored, _report = _run(split)
+    documents = _of(lines, "document")
+    planner = documents[f"claude:artifact:{cs.PLANNER}"]
+    payload = planner["payload"]
+    assert (
+        payload["type"] == "artifact"
+        and payload["title"] == "Passage planner"
+        and planner["at"] == cc.at(700)
+    )
+    extra = payload["extra"]
+    assert machine.is_machine(payload) and extra["kind"] == "html" and extra["visibility"] == "private"
+    assert extra["description"] == "Tides and times" and extra["version"] == cs.PLANNER_NOW
+    assert extra["versions"] == 2 and extra["older_version_files"] == 2
+    now = f"versions/{cs.PLANNER_NOW}"
+    assert _names(extra["files"]) == [  # its own content first: the .md beside it, its project/
+        "notes.md",
+        f"{now}/project/components/tides/tides.html",
+        f"{now}/project/planner.html",
+        f"{now}/project/planner.json",
+    ]
+    kit = f"{now}/passage-planner"
+    assert _names(extra["type_files"]) == [  # what its type provides
+        f"{kit}/app.js",
+        f"{kit}/fonts/inter.woff2",
+        f"{kit}/i18n/nb.js",
+        f"{kit}/reference/guide.md",
+        f"{kit}/style.css",
+        f"{kit}/thumbnail/thumb.json",
+    ]
+    assert _names(extra["version_files"]) == [f"{now}/brief.md", f"{now}/index.html"]
+    assert _names(extra["metadata_files"]) == ["versions/versions.json"]
+    page = extra["files"][2]
+    assert page["sha256"] == digest(cs.PLANNER_PAGE) and page["media_type"] == "text/html"
+    assert page["path"] == f"attachments/{digest(cs.PLANNER_PAGE)}"
+    assert extra["type_files"][1]["media_type"] == "font/woff2"
+    for kept in (cs.PLANNER_PAGE, cs.PLANNER_NOTES, cs.APP, cs.SHELL, cs.THUMB):
+        assert kept in stored
+    assert (
+        cs.OLD_PAGE not in stored and stored.count(cs.FONT) == 1
+    )  # the older version counted; the font once
+    manifest = json.loads(next(b for b in stored if digest(b) == payload["content"]["sha256"]))
+    assert manifest["artifact"]["id"] == cs.PLANNER and "owner_account" not in manifest["artifact"]
+    assert [f["name"] for f in manifest["files"]] == _names(extra["files"])
+    assert [f["name"] for f in manifest["type_files"]] == _names(extra["type_files"])
+    assert cc.ACCOUNT not in json.dumps(lines)
+
+
+def test_a_version_that_is_one_page_is_one_file_of_its_own_content(split: Path):
+    lines, stored, _report = _run(split)
+    letter = _of(lines, "document")[f"claude:artifact:{cs.LETTER}"]["payload"]
+    extra = letter["extra"]
+    assert _names(extra["files"]) == ["letter.md", f"versions/{cs.LETTER_NOW}.html"]
+    assert "type_files" not in extra and "version_files" not in extra and "description" not in extra
+    assert extra["older_version_files"] == 1 and extra["version"] == cs.LETTER_NOW
+    assert cs.LETTER_PAGE in stored and cs.LETTER_DRAFT not in stored
+    packing = _of(lines, "document")[f"claude:artifact:{cs.PACKING}"]["payload"]["extra"]
+    assert _names(packing["files"]) == [f"versions/{cs.PACKING_NOW}/project/packing.md"]
+    assert _names(packing["type_files"]) == [f"versions/{cs.PACKING_NOW}/checklist/fonts/inter.woff2"]
+    assert "older_version_files" not in packing
+
+
+def test_what_no_artifact_places_is_counted_by_its_shape_never_read(split: Path):
+    _lines, stored, report = _run(split)
+    assert cs.PHOTO not in stored
+    assert _said(report, "artifacts") == (
+        "artifacts: 4 found, 3 lines, 1 skipped (1 empty), 3 files of older versions counted, not kept,"
+        " 2 files no artifact places, not read (1 artifacts/<name>/<name>.jpg, 1 artifacts/<uuid>/<name>.png)"
+    )
+
+
+def test_an_artifacts_files_without_its_entry_are_counted_never_read(tmp_path: Path):
+    members = {k: v for k, v in cs.frames().items() if k != f"artifacts/{cs.LETTER}/metadata.json"}
+    members[f"artifacts/{cs.PACKING}/metadata.json"] = b"{ not json"
+    alone = tmp_path / "frames-000.zip"
+    with zipfile.ZipFile(alone, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    lines, stored, report = _run(alone)
+    assert sorted(line["payload"]["raw_id"] for line in lines) == [f"claude:artifact:{cs.PLANNER}"]
+    assert cs.LETTER_PAGE not in stored and cs.PACKING_PAGE not in stored
+    said = _said(report, "artifacts")
+    assert said.startswith("artifacts: 2 found, 1 lines, 2 skipped (1 a file that does not parse, 1 empty)")
+    assert "5 files of artifacts with no entry counted, not read" in said
+
+
+def test_the_artifacts_part_is_sniffed_by_an_artifacts_metadata_whatever_comes_first(tmp_path: Path):
+    alone = tmp_path / "frames-000.zip"
+    kit = f"artifacts/{cs.PLANNER}/versions/{cs.PLANNER_NOW}/passage-planner/reference"
+    with zipfile.ZipFile(alone, "w") as z:
+        for n in range(12):  # the type's reference files come first, as many as the export has
+            z.writestr(f"{kit}/page-{n}.json", json.dumps({"page": n}))
+        for name, data in cs.frames().items():
+            z.writestr(name, data)
+    assert claude_export.sniff(alone) and adapters.find(alone) is claude_export
+    other = tmp_path / "other" / "frames-000.zip"
+    other.parent.mkdir()
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr(f"artifacts/{cs.PLANNER}/metadata.json", json.dumps({"slides": []}))
+    assert not claude_export.sniff(other)
+
+
+def test_a_changed_page_is_a_new_version_of_its_artifact(
+    lb: Logbook, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert _cli(capsys, "add", "claude-export", str(cs.split(tmp_path / "first")))[0] == 0
+    later = tmp_path / "later"
+    later.mkdir()
+    members = cs.frames()
+    members[f"artifacts/{cs.PACKING}/versions/{cs.PACKING_NOW}/project/packing.md"] = (
+        b"# Packing\n- a spare line\n"
+    )
+    with zipfile.ZipFile(later / "frames-000.zip", "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    code, out = _cli(capsys, "add", "claude-export", str(later))
+    assert (
+        code == 0
+        and "added 1 lines from claude" in out
+        and "  artifacts: 4 found, 1 grown, 2 unchanged" in out
+    )
+    old, new = _lines(lb, f"claude:artifact:{cs.PACKING}")
+    assert new["payload"]["supersedes"] == old["id"]
