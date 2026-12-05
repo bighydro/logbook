@@ -1,5 +1,67 @@
 # Changelog
 
+## 1.3.0 — 2026-12-05
+
+### Adapters
+- `add claude-export` reads the rest of the Claude apps' export: every routine of Claude Code in the
+  cloud is a `note/v1` line of your prompt (its name when the export withholds the prompt), every run of
+  one an `event/v1` line linked to its routine, every file of artifact data a `document/v1` snapshot kept
+  verbatim, and every artifact a `document/v1` line with its active version's files stored once by
+  digest (older versions counted), the artifact's own content listed apart from the files its type
+  provides. Each file is placed by its path in the export's `artifacts/<uuid>/versions/<id>/` layout; a
+  path of no known shape is counted by its shape, never read.
+- `add claude-export` reads the Claude apps' export as it comes now, one zip per part
+  (`conversations-000.zip`, `projects-000.zip`, …, a big part going on in `-001`): the folder they are
+  downloaded to, any one of them alone, and the older single zip, its folder and `conversations.json` as
+  before. Every project is a `note/v1` line in your words (its description, your instructions, its
+  documents stored once by digest; the starter project skipped), every memory file and Claude's memory of
+  your conversations a `document/v1` line marked as machine text, every reflection one too, and every
+  sign-in an `event/v1` line that makes no stay. A conversation names its project from
+  `projects/<uuid>.json`. A changed project, memory or reflection supersedes its line; the same export
+  added again writes nothing. A run says per part what it found, what is new, grown, unchanged and older,
+  what it skipped and why, and names the parts it does not read yet (artifacts, their data, routines)
+  and any it does not know. Sign-ins are read from `login_history.json` by its name; the account's
+  profile (`users.json`) is never opened, and any other file beside them is counted and named.
+
+### Profiles and spec
+- RFC 0050 (draft): `document/v1`, a document a service keeps for or about the owner, stored by digest,
+  with the machine mark when an agent wrote it.
+
+### Fixed
+- Held mail answers only at its gate: the door's `held_mail` answers only when the `mcp` entry says `"held_mail": true`, a mail above its ceiling is absent (no `above_ceiling`, nothing withheld in the log), and `export crossing --mail all-except-junk` below tier 3 reads no portfolio, no person and no earlier mail above its tiers.
+- No count beside a destination's key: `day sign` says `the mail_junk rule for per-hansen holds back 7 mails (3 from a first-time sender)`, judged at the tiers that destination's entry lets cross; `export crossing` names "the destination" with words between its key and every figure; a bundle's default folder is now `export/crossing/<destination>/at-<stamp>`.
+- A `policy/owner.json` that is there but unreadable or malformed refuses before anything is written or sent: `day sign`, `day reflect --sign`, the Library's Sign and the door's `sign_day` sign nothing (no signature, no note, no reflection), and `export crossing` (its dry run too), `export trip-bundle` and `export share day` send nothing, each exiting non-zero in one sentence that says what is wrong with the file and how to mend it, never a byte of it.
+- A missing `policy/owner.json` is no fault: the day signs as before, and `day sign` says in one line that the junk filter is off and how to add the file; a crossing that asked for more than people's mail sends people's mail only (no alias read, persons named at its own tiers alone) and says so, and the door's `held_mail` is refused. The file is not written back.
+
+### Added
+- `logbook import attachments immich-previews [--since DAY] [--dry-run] [--json]`: one preview of each Immich
+  photo whose pixels the record lacks, fetched from your own Immich server (`GET
+  /api/assets/{id}/thumbnail?size=preview`, never the original; at most four a second, in resumable pages of
+  100), stored in the attachment store under its SHA-256 and named by a `preview/v1` line beside the photo
+  line (RFC 0049, draft), at the photo's tier and day. The photo line is never rewritten. The Day page's photo
+  strips and photo review now draw those photos instead of their file names, still without opening a socket.
+  The API key needs `asset.view` as well as `asset.read`; a 401 or 403 stops the run with one line naming it.
+- A preview crosses only where its photo line crosses: at its tier, and in a crossing package or a shared
+  page only beside the photo it shows.
+- `import attachments status` and `logbook doctor` count Immich previews apart from originals: a row
+  `immich previews`, and a line (a `previews` check in the doctor) saying how many Immich photos have a
+  preview here, how many none yet, and how many a preview file that has gone; an original in Immich is never
+  counted missing. `doctor --attachments` lists a missing preview under `immich previews`.
+- `export crossing --mail people|all|all-except-junk`: a third mail mode, every mail but a received one your
+  own rule calls junk, written as `mail_junk` in the destination's entry of `policy/crossing.json`
+  (`categories`, `labels`, `never_labels`; RFC 0045, amended). A person of the record, a never-label, an
+  invitation platform, an org in a portfolio and a sender Hold keeps spare a mail; a sender let go is always
+  held. Refused, with nothing exported, without a `mail_junk` rule. The package counts what was held by
+  reason and how many were from a first-time sender, counts only. `--all-mail` stays, the same as
+  `--mail all`.
+- `logbook day sign` says, per destination with a `mail_junk` rule, how many of the day's mails would be
+  held back and how many of those from a first-time sender; the MCP server gains `held_mail(day,
+  destination?)`, read through the ceiling like every tool.
+
+### Documentation
+- A page for the Immich adapter (`docs/adapters/immich.md`): the key's permissions, previews, tiers and
+  crossings, and what `status` and `doctor` say.
+
 ## 1.2.0 — 2026-11-21
 
 ### Documentation
