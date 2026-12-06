@@ -18,7 +18,9 @@ The destination is a heading, with no number beside it. Everything is read throu
 (`tiers`, `reading.crossing`): the day's mail, the resolutions the rule asks, the earlier mail that decides
 a first time, and an org's portfolio only where the gate reads tier 3. Nothing is fetched and nothing is
 written. A policy file that cannot be read (`policy/crossing.json`, `policy/owner.json`) fails closed: the
-reading carries the sentence that says why and offers nothing.
+reading carries the sentence that says why and offers nothing. With no `policy/owner.json` at all the junk
+filter is off, as the crossing has it (it falls back to people's mail), so nothing is offered either and the
+file is not written.
 
 **The keep** (`checked`, `write`). A sender ticked is kept: one `keep` fate (`sender_fates.write`), so
 that day's mail from them crosses with the day's bundle under all except junk, and their later mail too.
@@ -138,6 +140,10 @@ def read(lb: Logbook, day: str, tiers: Sequence[int] | None = None) -> Reading:
             continue
         if rule is not None:  # what its entry lets cross, within what this page reads
             rules[destination] = (rule, tuple(t for t in range(1, ceiling + 1) if gate is None or t in gate))
+    owner = _owner_problem(lb)
+    if owner is not None:  # no alias of the owner read and no mail judged, as `day sign` and the door
+        unreadable = tuple(Held(d, problem=unread[d]) for d in destinations if d in unread)
+        return Reading(day, unreadable, owner)
     days = day_start.of(lb.meta)
     verdicts: dict[str, list[peoples_mail.Verdict]] = {}
     by_id: dict[str, Line] = {}
@@ -174,6 +180,21 @@ def read(lb: Logbook, day: str, tiers: Sequence[int] | None = None) -> Reading:
         elif destination in verdicts:
             held.append(_grouped(destination, verdicts[destination], by_id))
     return Reading(day, tuple(h for h in held if h.any))
+
+
+def _owner_problem(lb: Logbook) -> str | None:
+    """Why the held mail is not offered when `policy/owner.json` cannot be trusted, as `day sign`'s
+    count and the door's `held_mail` say it: missing, the junk filter is off (no crossing holds junk
+    then, and the file is never written here); there and bad, it fails closed. None when it reads."""
+    if policy.owner_missing(lb.root):
+        return (
+            "the mail held back is not offered: the junk filter is off, since there is no"
+            f" {policy.OWNER_FILE.as_posix()}; {policy.OWNER_ADD}"
+        )
+    problem = policy.owner_problem(lb.root)
+    if problem is not None:
+        return f"the mail held back is not offered, since {problem}; {policy.OWNER_FIX}"
+    return None
 
 
 def _portfolio(lb: Logbook, at: Sequence[int]) -> frozenset[Ref]:

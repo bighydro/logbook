@@ -171,6 +171,17 @@ def test_a_policy_that_cannot_be_read_fails_closed(held: Logbook) -> None:
     assert found.held[0].problem is not None and found.offered == frozenset()
 
 
+def test_no_owner_file_offers_nothing_and_writes_none(held: Logbook) -> None:
+    """With no policy/owner.json the crossing falls back to people's mail, so no junk is held to offer;
+    the reading says so in one sentence and never writes the file it found missing."""
+    owner = held.root / "policy" / "owner.json"
+    owner.unlink()
+    found = held_mail.read(held, DAY)
+    assert found.problem is not None and "junk filter is off" in found.problem
+    assert found.held == () and found.offered == frozenset() and found.shown
+    assert not owner.exists()
+
+
 def test_a_sender_let_go_is_not_offered_again(held: Logbook) -> None:
     sender_fates.write(held, SHOP, sender_fates.LET_GO, "too many offers")
     assert ("email", SHOP) not in held_mail.read(held, DAY).offered
