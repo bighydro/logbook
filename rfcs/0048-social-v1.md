@@ -1,10 +1,10 @@
 # RFC 0048 — payload profile `social/v1`: an act on a social network
 
-Status: draft · 2026-10-30 · comment period: two weeks
+Status: **adopted** · 2026-12-06 · written 2026-10-30 as a draft; its two weeks of comment ended 2026-11-13 with no comment, and the captain adopted it as written
 
 One act between the owner and an account on a social network, as the network's own export recorded it: the owner followed an account or was followed by one, marked it a close friend, blocked or restricted it, asked to follow it or was asked, stopped following it; liked a post, commented on one, liked a story, searched for a profile. The first writer is the `instagram` adapter (Meta's "Export your information" archive); an export of another network that keeps the same acts writes the same profile with its own `network`.
 
-`social/v1` is a new profile, not one of the RFC 0031 freezes: its schema may change while this RFC is a draft.
+`social/v1` is a new profile, not one of the RFC 0031 freezes. Adopted on 2026-12-06: its schema changes from now on only by an amendment here.
 
 ## Why a new profile
 
