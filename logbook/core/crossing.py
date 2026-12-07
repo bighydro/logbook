@@ -34,7 +34,19 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import __version__
-from . import attachments, day_start, drafts, heard, peoples_mail, policy, previews, sealing, signing, stars
+from . import (
+    attachments,
+    day_start,
+    drafts,
+    heard,
+    peoples_mail,
+    policy,
+    previews,
+    sealing,
+    sender_fates,
+    signing,
+    stars,
+)
 from .chain import Line, is_sealed
 from .index import Index
 from .resolve import Ref, standing, walk
@@ -118,7 +130,7 @@ class Request:
     signed_only: bool = True  # RFC 0034: only the lines of signed days cross; `--unsigned` lifts it
     mail_mode: str = MAIL_PEOPLE  # RFC 0045: `--mail people|all|all-except-junk` (`--all-mail` is `all`)
     junk: peoples_mail.Junk | None = None  # the destination's `mail_junk` rule, under all-except-junk
-    kept: frozenset[Ref] = frozenset()  # the senders Hold keeps (RFC 0042 §4): empty until Hold writes fates
+    kept: frozenset[Ref] = frozenset()  # senders kept beside Hold's own fates, which `select` reads itself
     portfolio: frozenset[Ref] = frozenset()  # refs bound to an org in a portfolio; never written anywhere
     # why policy/owner.json cannot be trusted, when a mode that asked for more fell back to people's mail
     owner_problem: str | None = None
@@ -355,6 +367,7 @@ def select(lb: Logbook, req: Request) -> Selection:
             wanted = kept
         raw = idx.read(((p.file, p.offset) for p in wanted), opened=False)
         raw_resolutions = idx.resolutions(opened=False)
+        fates = peoples_mail.fates(lb, idx, retraction_lines)
     sealed = {str(line["id"]): line for line in [*raw, *raw_resolutions] if is_sealed(line)}
     if sealed:
         if not lb.identities:
@@ -376,12 +389,12 @@ def select(lb: Logbook, req: Request) -> Selection:
     mail_junk: dict[str, Any] | None = None
     if req.mail_mode == MAIL_PEOPLE:
         if req.owner_problem is None:
-            lines, mail_held = peoples_mail_only(lb, retraction_lines, resolution_lines, lines)
+            lines, mail_held = peoples_mail_only(lb, retraction_lines, resolution_lines, lines, fates)
         else:  # a bad owner file: no alias read, and no person named above the tiers, never looser
             at_tiers = [line for line in resolution_lines if int(line.get("tier") or 0) in req.tiers]
-            lines, mail_held = peoples_mail_only(lb, retraction_lines, at_tiers, lines, {})
+            lines, mail_held = peoples_mail_only(lb, retraction_lines, at_tiers, lines, fates, {})
     elif req.mail_mode == MAIL_EXCEPT_JUNK:
-        lines, mail_junk = all_except_junk(lb, req, retraction_lines, resolution_lines, lines)
+        lines, mail_junk = all_except_junk(lb, req, retraction_lines, resolution_lines, lines, fates)
         mail_held = None if mail_junk is None else int(mail_junk["held"])
     # a draft follows the entry it was written under, not the head (RFC 0036 amendment 1): once its
     # entry (the `relationship` entry's for a person, the `dream` entry's for every other unit) no
@@ -447,16 +460,18 @@ def peoples_mail_only(
     marks: Iterable[Line],
     resolutions: Iterable[Line],
     lines: list[Line],
+    fates: sender_fates.Fates,
     aliases: Mapping[str, Iterable[str]] | None = None,
 ) -> tuple[list[Line], int | None]:
     """RFC 0045's rule, the one `select` and `share day` both apply: `lines` (opened) with every mail
-    no person is on left out (`peoples_mail.Rule`), and how many were; None when there was no mail to
-    read, so a package with none is what it was. `CrossingError` names `policy/owner.json` when that
-    file is not what it should be; `aliases` stands in for the file (`{}`: a fallback reads none)."""
+    no person is on left out (`peoples_mail.Rule`), a sender the owner let go in Hold among them
+    (`fates`, `peoples_mail.fates`), and how many were; None when there was no mail to read, so a
+    package with none is what it was. `CrossingError` names `policy/owner.json` when that file is not
+    what it should be; `aliases` stands in for the file (`{}`: a fallback reads none)."""
     if not any(line.get("kind") == peoples_mail.KIND for line in lines):
         return lines, None
     try:
-        rule = peoples_mail.Rule.of(lb, marks, resolutions, aliases=aliases)
+        rule = peoples_mail.Rule.of(lb, marks, resolutions, fates.let_go, fates.kept, aliases=aliases)
     except policy.PolicyError as e:
         raise CrossingError(str(e)) from e
     persons = [line for line in lines if line.get("kind") != peoples_mail.KIND or rule.classify(line).person]
@@ -464,7 +479,12 @@ def peoples_mail_only(
 
 
 def all_except_junk(
-    lb: Logbook, req: Request, marks: Iterable[Line], resolutions: Iterable[Line], lines: list[Line]
+    lb: Logbook,
+    req: Request,
+    marks: Iterable[Line],
+    resolutions: Iterable[Line],
+    lines: list[Line],
+    fates: sender_fates.Fates,
 ) -> tuple[list[Line], dict[str, Any] | None]:
     """RFC 0045's third mode: `lines` (opened) with every mail the destination's `mail_junk` rule holds
     left out (`peoples_mail.Rule.junk`), and the counts (`peoples_mail.held_counts`: held, by reason,
@@ -472,12 +492,16 @@ def all_except_junk(
     subject, no name, and nothing of the portfolio the rule read to decide. Held mail answers only at
     the request's tiers, like every other line: a resolution above them names no person here, and a mail
     above them makes no sender a known one (`Rule.first_times`), so nothing above the tiers moves a mail
-    or a count (the portfolio the caller read at the same tiers, `orgs.portfolio_refs`)."""
+    or a count (the portfolio the caller read at the same tiers, `orgs.portfolio_refs`). The standing
+    sender fates (`fates`, `peoples_mail.fates`) are the rule's: a sender let go is held, one kept
+    spared, beside the request's own `kept`."""
     if req.junk is None or not any(line.get("kind") == peoples_mail.KIND for line in lines):
         return lines, None
     at_tiers = [line for line in resolutions if int(line.get("tier") or 0) in req.tiers]
     try:
-        rule = peoples_mail.Rule.of(lb, marks, at_tiers, kept=req.kept, portfolio=req.portfolio)
+        rule = peoples_mail.Rule.of(
+            lb, marks, at_tiers, let_go=fates.let_go, kept=req.kept | fates.kept, portfolio=req.portfolio
+        )
     except policy.PolicyError as e:
         raise CrossingError(str(e)) from e
     with lb.index() as idx:
