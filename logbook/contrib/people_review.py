@@ -1287,11 +1287,13 @@ def read_review(path: Path) -> Marks:
     except OSError as e:
         raise ReviewError(f"{path}: {e.strerror or e}") from e
     header = text.splitlines()[0] if text else ""
-    delimiter = next(
-        (d for d in DELIMITERS if {"decision", "id"} <= {c.strip() for c in header.split(d)}), None
-    )
+
+    def columns(delimiter: str) -> set[str]:
+        return {c.strip() for c in next(csv.reader([header], delimiter=delimiter), [])}
+
+    delimiter = next((d for d in DELIMITERS if {"decision", "id"} <= columns(d)), None)
     if delimiter is None:
-        missing = [c for c in ("decision", "id") if c not in {c.strip() for c in header.split(",")}]
+        missing = [c for c in ("decision", "id") if c not in columns(",")]
         raise ReviewError(f"{path}: not a review file; no {' or '.join(missing)} column")
     marked: list[Marked] = []
     unmarked = 0

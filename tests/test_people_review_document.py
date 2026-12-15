@@ -404,6 +404,15 @@ def test_a_file_saved_back_with_semicolons_applies_the_same(
     seq = lb.meta["seq"]
     out = _run(capsys, "people", "review", "--apply-review", str(path))
     assert "1 accepted" in out and len(_new_lines(lb, seq)) == 1
+    quoted = tmp_path / "quoted.csv"  # every cell quoted, header too, no byte order mark
+    with quoted.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=COLUMNS, quoting=csv.QUOTE_ALL)
+        writer.writeheader()
+        with path.open(encoding="utf-8-sig", newline="") as saved:
+            rows = list(csv.DictReader(saved, delimiter=";"))
+        writer.writerows({**row, "decision": "yes" if row["id"] == astrid else ""} for row in rows)
+    out = _run(capsys, "people", "review", "--apply-review", str(quoted))
+    assert "0 accepted, 0 rejected, 1 skipped" in out, "read, and Astrid already placed: skipped"
 
 
 # -- what goes with what ---------------------------------------------------------------------------------
