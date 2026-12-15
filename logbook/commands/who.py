@@ -251,6 +251,7 @@ def review_with(a: argparse.Namespace) -> None:
 
     others = (
         *(tell for tell in review.TELLS if tell[0] != "--accept"),
+        *review.DOCUMENT_FLAGS,
         *review.TOP_FLAGS,
         *review.PLACE_FLAGS,
         *review.VIDEO_FLAGS,
