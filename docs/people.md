@@ -265,7 +265,8 @@ A pair you rejected is never proposed again. An observed person with no identifi
 line can carry (a spoken name alone, matching nobody exactly) is listed under `observed.unplaced`
 in `--json` and proposed nothing: there is nothing to write for it; name the speaker with
 `logbook add` instead. The numbers are the queue's at this head and change when the record does;
-`--json` carries a stable `id` per pair beside them.
+`--json` carries a stable `id` per pair beside them, and [the queue as a
+document](#review-as-a-document) is applied by it.
 
 **Your say.** Nothing is promoted on its own; the owner decides, and only `Logbook.append` writes.
 
@@ -295,6 +296,55 @@ A second `people review` after accepting is shorter by what was accepted, number
 `people` rows of the people already placed do not change: a review adds refs to a person, never a
 person to the list. `logbook review person` is this sitting under the name every kind shares
 ([review](review.md)); the two print the same, byte for byte.
+
+
+### Review as a document
+
+The queue's numbers are the queue's at this head; they change whenever the record grows, so a list
+marked by number today cannot be applied by number tomorrow. On a slow machine, where every run
+takes minutes, export the queue once, mark it in a spreadsheet at your own pace, and apply it in one
+go:
+
+```bash
+logbook people review --export-review queue.csv   # one row per proposal; nothing written to the record
+# open queue.csv in Numbers or Excel, write yes or no in `decision`, save it as CSV
+logbook people review --apply-review queue.csv    # the yeses accepted, the noes rejected, by id
+```
+
+`--export-review FILE` writes one row per proposal, in the queue's order, with a header row:
+`decision` (empty), `id` (the pair's stable id, the one `--json` carries), `score`, `observed` (the
+identifiers as the lines wrote them), `names` (the display names seen, the most shown first),
+`sources` (each source and its lines), `canonical` (the person's label, or a contact's name as a new
+person) and `evidence` (as the terminal row prints it). The file is UTF-8 with its byte order mark,
+so Excel shows `Ø` as Numbers does; a name with commas or quotes is one quoted cell, and a cell a
+spreadsheet would read as a formula (`=…`, `@…`, a `+` or `-` before anything but a number) gets an
+apostrophe before it. It says how many rows it wrote, and nothing is written to the record.
+
+`--apply-review FILE` reads the file back (comma- or semicolon-separated, as a spreadsheet in your
+locale saves it) and reads the queue at the current head. A `decision` of `yes` or `accept` writes
+what `--accept` writes; `no` or `reject` what `--reject` writes; empty leaves the pair, case and
+spaces aside. Each row is matched by its `id`, never by its position or a number: a record that grew
+since the export, its numbers shifted, still gets exactly the pairs you marked. A marked id the queue
+no longer has, because the observed person was placed or the pair rejected since, or the observed
+person is gone, is skipped and listed, never guessed; the same file applied twice writes nothing the
+second time. Every row is checked before the first line is written: a decision that is none of
+these, a decided row with no id or an id a spreadsheet turned into a number, an id decided twice, two
+yeses that place one observed person with two people, or a file with no `decision` or `id` column
+exits 2 with one sentence naming the row, and writes nothing. It prints the lines written and the
+count, accepted, rejected, skipped and left unmarked, then the skipped ids:
+
+```
+accepted +447700900115 → Astrid Bakke: 1 line (seq 131)
+rejected hanna.foss@example.org ≠ Hanna Foss: 1 line (seq 132)
+queue.csv: 1 accepted, 1 rejected, 1 skipped, 12 left unmarked
+skipped, not in the queue at this head (placed, rejected or gone): 3f0c9a1d2b7e4c55
+```
+
+`--json` prints `{"exported": N, "file": …}`, or the lines written with the skipped ids and the
+unmarked count. The two go with `--from-google` (export and apply with it, so the contacts' pairs are
+in the queue both times) and `--json`, and with neither `--accept`, `--reject` nor `--all-above`,
+which take one listing's numbers. `logbook review person --export-review FILE` and
+`--apply-review FILE` are the same sitting, the same file byte for byte.
 
 ## Names from Google contacts
 
