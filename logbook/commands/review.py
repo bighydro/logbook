@@ -36,6 +36,7 @@ import argparse
 import json
 import sys
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any, NoReturn
 
 from ..core.store import Logbook
@@ -65,6 +66,8 @@ VIDEO_FLAGS = (
 WITH = "with"  # RFC 0043 §11: the review-with queue of a stretch (`commands.who`), not a kind of thing
 GOAL_FLAGS = (("--say", "say"), ("--note", "note"))  # a goal's answers: its verdict, and your words on it
 TELLS = (("--accept", "accept"), ("--reject", "reject"), ("--name", "name"), ("--all-above", "all_above"))
+# a person's queue as a document: written to a CSV, marked by the owner, applied by each pair's id
+DOCUMENT_FLAGS = (("--export-review", "export_review"), ("--apply-review", "apply_review"))
 NOTHING_ABOVE = "nothing to write: no proposal at or above that score"
 
 
@@ -129,6 +132,15 @@ class Queue:
         """Ask for each proposal shown when on a terminal; True when it did."""
         return False
 
+    def export_review(self, report: Any, path: Path) -> int:
+        """The queue written to `path` as a document to mark; the rows written (the person's)."""
+        raise self.error("--export-review and --apply-review go with `review person`")
+
+    def decide(self, report: Any, path: Path) -> Any:
+        """A marked document read back and set against the queue at this head, by id: an object with
+        `accepted`, `rejected`, `skipped` (rows with `id`) and `unmarked` (the person's)."""
+        raise self.error("--export-review and --apply-review go with `review person`")
+
 
 def sitting(queue: Queue, lb: Logbook, a: argparse.Namespace) -> None:
     """One review sitting over `queue`: the numbers told (`--accept`, `--name`, `--reject`,
@@ -136,7 +148,23 @@ def sitting(queue: Queue, lb: Logbook, a: argparse.Namespace) -> None:
     said; or, told nothing, the queue listed (as JSON, asked on a terminal, or printed). Raises
     `queue.error` for anything the record cannot act on."""
     queue.check(a)
+    document = [(flag, dest) for flag, dest in DOCUMENT_FLAGS if getattr(a, dest, None) is not None]
+    if document:
+        given = [
+            flag
+            for flag, dest in TELLS
+            if (queue.named(a) if dest == "name" else getattr(a, dest, None)) not in (None, False, [])
+        ]
+        if given:
+            raise queue.error(
+                f"{document[0][0]} takes the whole queue as a file, marked by each pair's id;"
+                f" {', '.join(given)} {'takes' if len(given) == 1 else 'take'} the numbers of one listing:"
+                " give one or the other"
+            )
     report = queue.read(lb, a)
+    if document:
+        _document(queue, lb, report, document[0][1], Path(getattr(a, document[0][1])), a)
+        return
     accepted = queue.numbers(getattr(a, "accept", None))
     rejected = queue.numbers(getattr(a, "reject", None))
     named: list[tuple[int, str]] = []
@@ -184,6 +212,40 @@ def sitting(queue: Queue, lb: Logbook, a: argparse.Namespace) -> None:
         return
     for text in queue.rows(report, shown, a):
         print(text)
+
+
+def _document(queue: Queue, lb: Logbook, report: Any, dest: str, path: Path, a: argparse.Namespace) -> None:
+    """`--export-review FILE`: the queue written as a document, nothing to the record. `--apply-review
+    FILE`: the document read back, every row checked and set against the queue at this head by its id
+    before the first line is written, then the yeses and the noes written as `--accept` and `--reject`
+    write them; the ids the queue no longer has skipped and listed."""
+    as_json = getattr(a, "json", False)
+    if dest == "export_review":
+        n = queue.export_review(report, path)
+        if as_json:
+            print(json.dumps({"exported": n, "file": str(path)}, indent=2, ensure_ascii=False))
+            return
+        rows = f"{n} row" if n == 1 else f"{n} rows"
+        print(
+            f"wrote {rows} to {path}, nothing to the record; write yes or no in `decision` on the rows"
+            f" you decide, leave the rest empty, and run `people review --apply-review {path}`"
+        )
+        return
+    decided = queue.decide(report, path)
+    written = queue.write(lb, report, [(p, None) for p in decided.accepted], decided.rejected)
+    skipped = [m.id for m in decided.skipped]
+    if as_json:
+        data = {"written": [w.to_json() for w in written], "skipped": skipped, "unmarked": decided.unmarked}
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    for text in queue.written_rows(written):
+        print(text)
+    print(
+        f"{path}: {len(decided.accepted)} accepted, {len(decided.rejected)} rejected,"
+        f" {len(skipped)} skipped, {decided.unmarked} left unmarked"
+    )
+    if skipped:
+        print(f"skipped, not in the queue at this head (placed, rejected or gone): {', '.join(skipped)}")
 
 
 # -- org, idea, asset ------------------------------------------------------------------------------------
@@ -388,6 +450,18 @@ def review_arguments(sub: Subparsers) -> None:
     )
     s.add_argument("--all-above", metavar="SCORE", help="accept every proposal at or above this score")
     s.add_argument("--json", action="store_true", help="the queue, or what was written, as one JSON object")
+    person = s.add_argument_group("person", "with `review person`, as `people review` takes them")
+    d = person.add_mutually_exclusive_group()
+    d.add_argument(
+        "--export-review",
+        metavar="FILE",
+        help="the queue as a CSV, one row per proposal with its stable id, `decision` empty; nothing written",
+    )
+    d.add_argument(
+        "--apply-review",
+        metavar="FILE",
+        help="the marked CSV applied by each pair's id at this head: yes accepts, no rejects, empty skips",
+    )
     g = s.add_argument_group("place", "with `review place`, as `setup places review` takes them")
     g.add_argument("--top", type=int, metavar="N", help="only the first N")
     g.add_argument("--near", metavar="PLACE", help="only those within 5 km of a named place, or of lat,lon")
@@ -481,6 +555,10 @@ def cmd_review(a: argparse.Namespace) -> None:
             if len(given) > 1
             else "--top goes with `review place` or `review video`",
         )
+    if a.kind != "person":
+        given = [flag for flag, dest in DOCUMENT_FLAGS if getattr(a, dest) is not None]
+        if given:
+            _refuse(f"review {a.kind}", f"{', '.join(given)} goes with `review person`")
     if a.kind != "place":
         given = [flag for flag, dest in PLACE_FLAGS if getattr(a, dest) not in (None, False)]
         if given:
@@ -572,6 +650,7 @@ def _every_queue(lb: Logbook, a: argparse.Namespace) -> None:
         flag
         for flag, dest in (
             *TELLS,
+            *DOCUMENT_FLAGS,
             *TOP_FLAGS,
             *PLACE_FLAGS,
             *VIDEO_FLAGS,

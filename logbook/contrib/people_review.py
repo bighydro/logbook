@@ -50,6 +50,13 @@ person and the canonical person are not the same, with the identifiers, so the p
 back; retract it and the proposal returns. `--all-above SCORE` accepts every proposal at
 or above the score. Only `Logbook.append` writes.
 
+**The queue as a document.** `--export-review FILE` writes the queue as a CSV, one row per proposal in
+the queue's order, `decision` empty for the owner to mark; `--apply-review FILE` reads it back and
+matches every marked row by the pair's stable `id` against the queue read at the current head, never
+by number or position: `yes`/`accept` writes what `--accept` writes, `no`/`reject` what `--reject`
+writes, an empty decision is left. A marked id the queue no longer has is skipped and listed, never
+guessed; a malformed row stops the run before the first line.
+
 **Priority.** `people --priority` ranks the canonical people heard in the last year by a plain
 sum: 3 per day together, 1 per message exchanged (the smaller of the two directions, up to 50),
 2 per meeting (a timed calendar entry attended, a transcript spoken in), and 10 when the last real
@@ -57,6 +64,7 @@ contact is within 30 days, 5 within 90. Printed with the score, so the owner can
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -66,6 +74,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..core import day_start, kept, machine, people, policy, present, reading, resolve, stays
@@ -1194,6 +1203,152 @@ def reject(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[W
         )
         written.append(Written(p, "rejected", [line]))
     return written
+
+
+# -- the queue as a document ---------------------------------------------------------------------------------
+
+DOCUMENT = ("decision", "id", "score", "observed", "names", "sources", "canonical", "evidence")
+YES = frozenset({"yes", "accept"})
+NO = frozenset({"no", "reject"})
+PAIR_ID = re.compile(r"[0-9a-f]{16}")  # `proposal_id`, `naming_id`: a digest's first 16 hex digits
+FORMULA = ("=", "@", "\t", "\r")  # how a spreadsheet tells a cell it is a formula, with + and -
+DELIMITERS = (",", ";", "\t")  # a spreadsheet saves CSV with its locale's separator
+
+
+def export_review(report: Report, path: Path) -> int:
+    """The queue as a CSV for the owner to mark: one row per proposal in the queue's order, the
+    columns `DOCUMENT`, `decision` empty; UTF-8 with its byte order mark, so Excel reads the names as
+    Numbers does. The rows written. Writes nothing to the record."""
+    with Path(path).open("w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(DOCUMENT)
+        for p in report.proposals:
+            o = p.observed
+            writer.writerow(
+                [
+                    "",
+                    p.id,
+                    p.score,
+                    _cell("; ".join(value for _kind, value in o.writable)),
+                    _cell("; ".join(label for label, _n in o.labels.most_common())),
+                    _cell("; ".join(f"{source} {n}" for source, n in sorted(o.sources.items()))),
+                    _cell(_target(p)),
+                    _cell(" \u00b7 ".join(p.evidence)),
+                ]
+            )
+    return len(report.proposals)
+
+
+def _cell(text: str) -> str:
+    """A cell a spreadsheet shows as text: one that would start a formula gets an apostrophe before it.
+    A number as a phone writes it (`+447700900115`) stays as it is."""
+    if text.startswith(FORMULA) or (text[:1] in ("+", "-") and not re.fullmatch(r"[+-][\d ]+", text)):
+        return f"'{text}"
+    return text
+
+
+@dataclass(frozen=True)
+class Marked:
+    """A row of a review file the owner decided: its line in the file (the header being 1), the pair's
+    id and `accept` or `reject`."""
+
+    line: int
+    id: str
+    verdict: str
+
+
+@dataclass(frozen=True)
+class Marks:
+    """What a review file says: the rows decided, in the file's order, and how many were left empty."""
+
+    marked: list[Marked]
+    unmarked: int
+
+
+@dataclass(frozen=True)
+class Decided:
+    """A review file set against the queue at this head: the proposals to accept and to reject, the
+    marked rows whose id the queue does not have (skipped), and how many rows were left empty."""
+
+    accepted: list[Proposal]
+    rejected: list[Proposal]
+    skipped: list[Marked]
+    unmarked: int
+
+
+def read_review(path: Path) -> Marks:
+    """Every row of a review file, checked: a `decision` of yes or accept, no or reject (case and
+    spaces aside), or empty; a decided row's `id` one a review file holds, and given once. `ReviewError`
+    naming the row on anything else, or when the file is no review file or cannot be read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise ReviewError(f"{path}: not UTF-8; save it as CSV UTF-8") from e
+    except OSError as e:
+        raise ReviewError(f"{path}: {e.strerror or e}") from e
+    header = text.splitlines()[0] if text else ""
+
+    def columns(delimiter: str) -> set[str]:
+        return {c.strip() for c in next(csv.reader([header], delimiter=delimiter), [])}
+
+    delimiter = next((d for d in DELIMITERS if {"decision", "id"} <= columns(d)), None)
+    if delimiter is None:
+        missing = [c for c in ("decision", "id") if c not in columns(",")]
+        raise ReviewError(f"{path}: not a review file; no {' or '.join(missing)} column")
+    marked: list[Marked] = []
+    unmarked = 0
+    seen: dict[str, int] = {}
+    try:
+        reader = csv.DictReader(text.splitlines(keepends=True), delimiter=delimiter)
+        reader.fieldnames = [c.strip() for c in reader.fieldnames or ()]
+        for n, row in enumerate(reader, start=2):
+            decision = (row.get("decision") or "").strip().casefold()
+            pair = (row.get("id") or "").strip().casefold()
+            if not decision:
+                unmarked += 1
+                continue
+            if decision not in YES | NO:
+                raise ReviewError(f"row {n}: decision {decision!r} is not yes, accept, no, reject or empty")
+            if not PAIR_ID.fullmatch(pair):
+                shown = repr(pair) if pair else "no id"
+                raise ReviewError(
+                    f"row {n}: {shown} is not a pair id (16 letters and digits as exported);"
+                    " a spreadsheet may have read it as a number"
+                )
+            if pair in seen:
+                raise ReviewError(f"row {n}: {pair} is decided twice, on rows {seen[pair]} and {n}; say once")
+            seen[pair] = n
+            marked.append(Marked(n, pair, "accept" if decision in YES else "reject"))
+    except csv.Error as e:
+        raise ReviewError(f"{path}: not a CSV file ({e})") from e
+    return Marks(marked, unmarked)
+
+
+def decide(report: Report, marks: Marks) -> Decided:
+    """The marked rows set against the queue at this head, by id: a row whose id the queue has is that
+    proposal, accepted or rejected; any other is skipped. `ReviewError` when two accepted rows place one
+    observed person with two people; nothing is then written."""
+    by_id = {p.id: p for p in report.proposals}
+    accepted: list[Proposal] = []
+    rejected: list[Proposal] = []
+    skipped: list[Marked] = []
+    placing: dict[Ref, Marked] = {}
+    for m in marks.marked:
+        p = by_id.get(m.id)
+        if p is None:
+            skipped.append(m)
+            continue
+        if m.verdict == "reject":
+            rejected.append(p)
+            continue
+        other = placing.setdefault(p.observed.key, m)
+        if other is not m:
+            raise ReviewError(
+                f"rows {other.line} and {m.line} place {p.observed.name} with two people;"
+                " accept one, and reject the other or leave it"
+            )
+        accepted.append(p)
+    return Decided(accepted, rejected, skipped, marks.unmarked)
 
 
 # -- priority ------------------------------------------------------------------------------------------------

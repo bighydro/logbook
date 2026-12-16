@@ -32,6 +32,7 @@ INGEST = "ingest"  # `people ingest NAME --window FROM TO`: the relationship rea
 ASK = "ask"  # `people ask NAME QUESTION`: the same
 GIFTS = "gifts"  # `people gifts [NAME]`: the gifts `add gift` writes (RFC 0043)
 MERGE_FLAGS = ("propose", "apply", "export_review", "apply_review")
+DOCUMENT_FLAGS = ("export_review", "apply_review")  # merge's file, and review's: the queue as a document
 REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google")
 DRIFT_FLAGS = ("min_days", "quiet_days", "show")
 NEARBY_FLAGS = ("journey", "days", "radius")
@@ -189,10 +190,14 @@ def people_arguments(sub: Subparsers) -> None:
     g.add_argument(
         "--export-review",
         metavar="FILE",
-        help="merge: write the proposals as a CSV to mark, one row per secondary",
+        help="merge: write the proposals as a CSV to mark, one row per secondary; review: the queue as a"
+        " CSV, one row per proposal with its stable id, `decision` empty; nothing written to the record",
     )
     g.add_argument(
-        "--apply-review", metavar="FILE", help="merge: merge the rows marked `yes` in a review file"
+        "--apply-review",
+        metavar="FILE",
+        help="merge: merge the rows marked `yes` in a review file; review: apply the marked CSV by each"
+        " pair's id at this head, `yes` or `accept` accepts, `no` or `reject` rejects, empty skips",
     )
     s.set_defaults(fn=cmd_people)
 
@@ -254,7 +259,8 @@ def cmd_people(a: argparse.Namespace) -> None:
         sys.exit(2)
     if any(getattr(a, flag) for flag in MERGE_FLAGS):
         print(
-            "people: --propose, --apply, --export-review and --apply-review go with `people merge`",
+            "people: --propose and --apply go with `people merge`, --export-review and --apply-review with"
+            " `people merge` or `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -344,23 +350,23 @@ def _say_merged(applied: list[people_merge.Applied], as_json: bool) -> None:
 
 
 def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
-    """`people review [--from-google] [--accept N[,N]] [--reject N[,N]] [--all-above SCORE] [--json]`:
+    """`people review [--from-google] [--accept N[,N]] [--reject N[,N]] [--all-above SCORE]
+    | --export-review FILE | --apply-review FILE] [--json]`:
     the observed people the record has not placed, proposed against the canonical ones, ranked by the
     evidence and numbered (`logbook.contrib.people_review`); nothing is written unless told. `--accept`
     and `--all-above` append the alias lines `people merge` writes, `--reject` one `entity-review/v1`
     line of type person per pair, all through `Logbook.append`; every number is checked before the
     first line. With `--from-google` the owner's Google contacts are a name source too
     (`logbook.contrib.google_contacts`): read on the one Google key, or from the cache in state/ within
-    its TTL, never a line of them. The sitting is `review person`'s (`logbook.commands.review.sitting`),
-    the book handed to `PersonQueue`."""
+    its TTL, never a line of them. `--export-review FILE` writes the queue as a CSV to mark and
+    `--apply-review FILE` applies it, every row matched by its pair's id at this head, checked before
+    the first line (`people_review.read_review`, `decide`). The sitting is `review person`'s
+    (`logbook.commands.review.sitting`), the book handed to `PersonQueue`."""
     from ..contrib import people_review
     from .review import sitting
 
-    if any(getattr(a, flag) for flag in MERGE_FLAGS):
-        print(
-            "people review: --propose, --apply, --export-review and --apply-review go with `people merge`",
-            file=sys.stderr,
-        )
+    if any(getattr(a, flag) for flag in MERGE_FLAGS if flag not in DOCUMENT_FLAGS):
+        print("people review: --propose and --apply go with `people merge`", file=sys.stderr)
         sys.exit(2)
     book = _google_contacts(lb) if a.from_google else None
     try:
@@ -419,6 +425,12 @@ class PersonQueue(Queue):
 
     def written_rows(self, written: Sequence[Any]) -> Iterable[str]:
         return self.module.written_rows(written)
+
+    def export_review(self, report: Any, path: Path) -> int:
+        return self.module.export_review(report, path)
+
+    def decide(self, report: Any, path: Path) -> Any:
+        return self.module.decide(report, self.module.read_review(path))
 
 
 def _google_contacts(lb: Logbook) -> google_contacts.Book:

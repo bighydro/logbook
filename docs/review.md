@@ -21,7 +21,9 @@ logbook review video --accept 1 --date 2 "summer 1994" --ask 3   # a scene's own
 
 `review person` is [`people review`](people.md#review) and `review place` is
 [`setup places review`](places.md#review): the same sitting, the same numbers, the same output byte
-for byte, under one name. `review speakers` is the voices of your recordings not yet named (RFC 0038
+for byte, under one name; `review person --export-review FILE` and `--apply-review FILE` are the
+queue as a document, marked in a spreadsheet and applied by each pair's id
+([review as a document](people.md#review-as-a-document)). `review speakers` is the voices of your recordings not yet named (RFC 0038
 §4), in the same shape with answers of its own (`--unnamed`, `--same-as`, `--consent`, `--play`,
 `--named`): [who they are](speakers.md#who-they-are). `review goal` is your goals, each asked once a
 week ([below](#goals-once-a-week)). `review` alone lists every queue, the videos', the goals' and the
