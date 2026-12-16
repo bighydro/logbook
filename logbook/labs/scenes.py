@@ -105,6 +105,13 @@ RULES = "video-rules/1"
 offline = transcribe.offline  # the hub told it is offline, around the engines' import and every read
 SOURCE = videos.DRAFT_SOURCE  # `model:video-rules/1`
 PROMPT_NAME = "video-frames/1"
+SHORT_PROMPT_NAME = "video-frames-short/1"  # asked once more of a frame whose first answer gave nothing
+# a frame's answer is longer than a photo's (every text in it, a dozen things): 200 tokens cut one in
+# three short on a real tape (issue #501); this many leave room for a frame full of signs
+FRAME_TOKENS = 512
+FRAME_KEYS = ("description", "setting", "season", "signs", "stamp", "things")
+# the shape of each answer that gave nothing, none of its words: bookkeeping beside `videos.json`
+FAILED_LOG = Path("state", "videos-frames.jsonl")
 TRANSCRIPT_SOURCE = "video-transcription"  # heard here, as a memo is; no call: synthesis leaves it out
 TRANSCRIPT_MEDIA = "text/vtt"
 TIER = videos.TIER
@@ -130,6 +137,15 @@ PROMPT = (
     ' copied exactly, or null, "things": a short list of the visible things}. Never name or identify a'
     ' person: write "a person", "two children". Never guess where the picture was taken: copy text you'
     " can read, and nothing else. Describe only what is visible."
+)
+
+
+SHORT_PROMPT = (
+    "This is one frame of a family's home video. Answer with one short JSON object and nothing else:"
+    ' {"description": one factual sentence saying what is in the picture, "season": "winter", "spring",'
+    ' "summer", "autumn" or "unknown", "signs": the text visible on signs or boats, copied exactly, at'
+    ' most five, "stamp": the date or time burned into a corner of the picture, or null}. Never name or'
+    " identify a person, and never guess where the picture was taken."
 )
 
 
@@ -336,12 +352,50 @@ class Frame:
         }
 
 
-def parse_frame(text: str, offset_s: float) -> Frame | None:
-    """The frame's description in the model's answer (the first JSON object in it), or None when it
-    holds none."""
+@dataclass(frozen=True)
+class Read:
+    """How a frame's answer read: `why` is `described`, `cut_short` (cut at the token limit, its
+    complete fields kept), `no_json` (no object could be read), `no_description` (an object without a
+    description) or `empty_description`; `shape` says what the answer looked like, none of its words:
+    its length, whether it opened and closed an object, which of the expected keys it had and how many
+    others."""
+
+    why: str
+    shape: dict[str, Any]
+
+
+def read_frame(text: str, offset_s: float) -> tuple[Frame | None, Read]:
+    """The frame in the model's answer and how the answer read. A whole object is read as it is; an
+    object the token limit cut short is closed after its last complete field (`describe.salvage`), so
+    a description written before the cut is kept."""
     data = describe.parse(text)
-    if data is None or not isinstance(data.get("description"), str):
-        return None
+    closed = data is not None
+    if data is None:
+        data = describe.salvage(text)
+    keys = sorted(k for k in (data or {}) if k in FRAME_KEYS)
+    shape: dict[str, Any] = {
+        "chars": len(text),
+        "brace": "{" in text,
+        "closed": closed,
+        "keys": keys,
+        "other_keys": len(data or {}) - len(keys),
+    }
+    if data is None:
+        return None, Read("no_json", shape)
+    if not isinstance(data.get("description"), str):
+        return None, Read("no_description", shape)
+    frame = _frame(data, offset_s)
+    if frame is None:
+        return None, Read("empty_description", shape)
+    return frame, Read("described" if closed else "cut_short", shape)
+
+
+def parse_frame(text: str, offset_s: float) -> Frame | None:
+    """The frame's description in the model's answer, or None when it holds none (`read_frame`)."""
+    return read_frame(text, offset_s)[0]
+
+
+def _frame(data: dict[str, Any], offset_s: float) -> Frame | None:
     sentence = _words(data["description"], DESCRIPTION_CHARS * 2)
     if not sentence:
         return None
@@ -889,20 +943,28 @@ def _quote(text: str, limit: int = QUOTE_CHARS) -> str:
 
 
 def key(speech: transcribe.Engine, vision: describe.Engine, settings: Settings = SETTINGS) -> str:
-    """What a file is inferred under: the rules, the prompt, the two models, the scene settings and how
-    ffmpeg's picture pass reads the file (`media.CUTS`). A file whose drafts carry this key is not
-    inferred again."""
-    what = {
+    """What a file is inferred under: the rules, the prompts and the frames' token limit, the two
+    models, the scene settings and how ffmpeg's picture pass reads the file (`media.CUTS`). A file
+    whose drafts carry this key is not inferred again."""
+    text = json.dumps(key_parts(speech, vision, settings), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def key_parts(
+    speech: transcribe.Engine, vision: describe.Engine, settings: Settings = SETTINGS
+) -> dict[str, Any]:
+    """What `key` hashes."""
+    return {
         "rules": RULES,
         "prompt": PROMPT_NAME,
         "prompt_sha256": hashlib.sha256(PROMPT.encode("utf-8")).hexdigest(),
+        "short_prompt_sha256": hashlib.sha256(SHORT_PROMPT.encode("utf-8")).hexdigest(),
+        "frame_tokens": FRAME_TOKENS,
         "speech": {"engine": speech.name, "model": speech.model},
         "vision": {"engine": vision.name, "model": vision.model},
         "settings": settings.to_json(),
         "cuts": media_module.CUTS,
     }
-    text = json.dumps(what, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def keys_of(lines: Iterable[Line]) -> dict[str, set[str]]:
@@ -1046,13 +1108,31 @@ def _infer(
     levels = media.levels(job.file, settings.window_s) if probe.audio else []
     scenes = find_scenes(probe.duration_s, cuts, levels, settings)
     scratch = job.file.parent / f".infer-{job.file.stem}"
+
+    def failed(offset: float, prompt: str, read: Read, tokens: int | None) -> None:
+        """One answer that gave nothing, by its shape, into the bookkeeping: never its words."""
+        row = {
+            "at": now_utc(),
+            "video": job.video.id,
+            "offset_s": offset,
+            "prompt": prompt,
+            "why": read.why,
+            **read.shape,
+            "tokens": tokens,
+            "limit": FRAME_TOKENS,
+        }
+        path = lb.root / FAILED_LOG
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
+
     scratch.mkdir(parents=True, exist_ok=True)
     read: list[tuple[Scene, list[Frame], list[Speech]]] = []
     languages: Counter[str] = Counter()
     try:
         for scene in scenes:
             try:
-                frames = _frames(job.file, scene, media, vision, scratch, settings, report)
+                frames = _frames(job.file, scene, media, vision, scratch, settings, report, failed)
                 said: list[Speech] = []
                 if probe.audio:
                     said, language = _speech(job.file, scene, media, speech, scratch)
@@ -1129,24 +1209,58 @@ def _frames(
     scratch: Path,
     settings: Settings,
     report: Report,
+    failed: Callable[[float, str, Read, int | None], None] | None = None,
 ) -> list[Frame]:
-    """The scene's frames, each read by the vision model and deleted at once."""
+    """The scene's frames, each read by the vision model within `FRAME_TOKENS` and deleted at once. A
+    frame whose answer gives nothing is asked once more with `SHORT_PROMPT`; each way an answer gives
+    nothing is counted apart (`frames_no_json`, `frames_no_description`, `frames_empty_description`, by
+    the second answer's reason), an answer cut at the limit whose description was whole is kept and
+    counted (`frames_cut_short`), as is every answer that reached the limit (`frames_at_token_limit`),
+    and `failed` is told the shape of each answer that gave nothing."""
     found: list[Frame] = []
     for offset in frame_times(scene, settings):
         image = scratch / f"frame-{scene.n}-{offset:.2f}.jpg"
         try:
             media.frame(file, offset, image)
-            frame = parse_frame(vision.describe(image, PROMPT), offset)
+            frame = _read(vision, image, PROMPT, PROMPT_NAME, offset, report, failed)
+            if frame is None:
+                frame = _read(vision, image, SHORT_PROMPT, SHORT_PROMPT_NAME, offset, report, failed)
+                if frame is not None:
+                    _count(report.counts, "frames_described_on_retry")
         except media_module.MediaError:
             _count(report.counts, "frames_unreadable")
             continue
         finally:
             image.unlink(missing_ok=True)
-        if frame is None:
-            _count(report.counts, "frames_not_described")
-            continue
-        found.append(frame)
+        if frame is not None:
+            found.append(frame)
     return found
+
+
+def _read(
+    vision: describe.Engine,
+    image: Path,
+    prompt: str,
+    name: str,
+    offset: float,
+    report: Report,
+    failed: Callable[[float, str, Read, int | None], None] | None,
+) -> Frame | None:
+    """One answer of the vision model on one frame, counted by how it read."""
+    text = vision.describe(image, prompt, max_tokens=FRAME_TOKENS)
+    tokens = getattr(vision, "last_tokens", None)
+    tokens = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None
+    if tokens is not None and tokens >= FRAME_TOKENS:
+        _count(report.counts, "frames_at_token_limit")
+    frame, read = read_frame(text, offset)
+    if read.why == "cut_short":
+        _count(report.counts, "frames_cut_short")
+    if frame is None:
+        if failed is not None:
+            failed(offset, name, read, tokens)
+        if prompt == SHORT_PROMPT:  # the last answer's reason is the frame's
+            _count(report.counts, f"frames_{read.why}")
+    return frame
 
 
 def _speech(
@@ -1358,6 +1472,10 @@ def summary(report: Report) -> str:
     skipped = [f"{n:,} {k.replace('_', ' ')}" for k, n in report.counts.items() if n]
     if skipped:
         lines.append(f"  {', '.join(skipped)}")
+    if any(report.counts.get(f"frames_{why}") for why in ("no_json", "no_description", "empty_description")):
+        lines.append(
+            f"  the shape of each answer that gave nothing, none of its words: {FAILED_LOG.as_posix()}"
+        )
     return "\n".join(lines)
 
 
@@ -1403,6 +1521,7 @@ __all__ = [
     "key",
     "parse_frame",
     "propose",
+    "read_frame",
     "run",
     "stamp_when",
     "summary",
