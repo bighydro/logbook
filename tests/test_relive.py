@@ -19,8 +19,8 @@ from typing import Any
 
 import oslo_map
 import pytest
-from library_record import BERGEN_WINTER, PHOTO_A, PHOTO_B, library_record
-from persona import utc
+from library_record import BERGEN, BERGEN_WINTER, PHOTO_A, PHOTO_B, library_record
+from persona import photo, utc
 
 from logbook import cli
 from logbook.contrib import day_photos, library_build, relive, serve
@@ -252,13 +252,22 @@ def test_the_map_is_an_image_of_this_machine_loaded_with_its_day(lb: Logbook, tm
     assert _get(site, f"{PAGE}/map/2022-06-01.svg").status == 404
 
 
+def _face(name: str) -> dict[str, Any]:
+    """A photo on the first day with `name`'s face in it: the person proposed, never confirmed."""
+    line = photo(utc(FIRST, "15:00"), BERGEN)
+    line["payload"].setdefault("extra", {})["faces"] = [name]
+    return line
+
+
 def test_people_proposed_are_grey_and_the_draft_is_in_pencil(lb: Logbook) -> None:
-    lb.append_many([_day_draft(lb, FIRST, "A grey first day by the harbour.")])
+    lb.append_many([_day_draft(lb, FIRST, "A grey first day by the harbour."), _face("Camilla Strand")])
+    people = relive.read(Logbook(lb.root), BERGEN_WINTER)["day"]["people"]
+    assert [p["name"] for p in people["proposed"]] == ["Camilla Strand"]
     page = _get(serve.Site(Logbook(lb.root)), PAGE).body.decode("utf-8")
     assert '<div class="draft pencil">' in page and "A grey first day by the harbour." in page
     assert "draft" in page[page.index('<div class="draft pencil">') - 300 :].lower()
-    for m in re.finditer(r'<li class="proposed[^"]*">', page):
-        assert "mute" in m.group(0)
+    assert '<li class="proposed mute">Camilla Strand <small>proposed</small></li>' in page
+    assert ">Astrid Bakke</a></li>" in page, "a confirmed person in ink, a link to their page"
 
 
 def test_the_json_twin_is_the_reader_s_answer(lb: Logbook) -> None:
