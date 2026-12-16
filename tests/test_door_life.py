@@ -713,36 +713,3 @@ def test_every_target_on_every_view_is_44_px(tmp_path: Path, monkeypatch: pytest
         for wanted in sized:
             if list(phone._styled(page, wanted)):
                 assert phone._wide(page, wanted) == [], query
-
-
-# -- the progress line ---------------------------------------------------------------------------------------
-
-
-def test_one_muted_line_counts_the_days_signed_the_journeys_and_the_promises_open(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The progress count (`logbook show progress`) as one line near the foot of the page, after the
-    timeline and before the Volumes, in the muted style; each count links to the page of its moments
-    (RFC 0047 §3.1), and none is a percentage (RULES 7)."""
-    site = _site(life_record(tmp_path, monkeypatch))
-    for query in STATES:
-        text = _page(site, query)
-        found = re.search(r'<p class="progress prov">.*?</p>', text, re.S)
-        assert found is not None, query
-        words = _read(found.group(0))[0]
-        assert "2 of " in words and "days signed" in words, words
-        assert "1 of 2 journeys named" in words, words
-        assert "open" in words and "%" not in words, words
-        assert text.index('class="progress prov"') > text.index('class="timeline'), "never the first thing"
-        assert text.index('class="progress prov"') < text.index('class="volumes"')
-        assert {"/days", "/journeys", "/promises"} <= {h.split("?")[0] for h in _links(found.group(0))}
-
-
-def test_the_progress_line_through_a_gate_counts_only_what_the_gate_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    site = _site(life_record(tmp_path, monkeypatch), tiers=(1,))
-    found = re.search(r'<p class="progress prov">.*?</p>', _page(site), re.S)
-    assert found is not None
-    words = _read(found.group(0))[0]
-    assert "0 of 2 journeys named" in words, "the name is a tier-2 note"

@@ -133,7 +133,6 @@ def test_the_twin_says_what_the_text_says(lb: Logbook) -> None:
     assert data["days"]["signed"] == found.signed and data["days"]["total"] == found.days
     assert data["journeys"]["derived"] == found.journeys
     assert data["promises"]["open"] == found.promises.promises
-    assert progress.line(found).startswith("0 of 1,459 days signed")
 
 
 def test_the_count_answers_in_under_200_ms_on_the_four_years(lb: Logbook) -> None:

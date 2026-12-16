@@ -1,4 +1,4 @@
-"""The progress count: `logbook show progress [--json]`, and one line on the Life door.
+"""The progress count: `logbook show progress [--json]`.
 
 How far the owner has come through the record, as counts the record holds and never as a score (RULES 7:
 no percentage, no streak, no bar). Four things, read from the index and what is kept beside it, nothing
@@ -22,7 +22,7 @@ from the files but the lines the index hands out by kind:
 
 Through a gate (`tiers`, the Library's page gate) every part reads only the lines at its tiers: a
 promise read in a tier-2 note is not counted at tier 1, and neither is a name or a draft. The count is
-never written, and it names nobody."""
+never written, and it names nobody. No page of the Library shows it: the doors show no counts."""
 
 from __future__ import annotations
 
@@ -257,20 +257,6 @@ def _days_before(day: str, n: int) -> str:
 
 
 # -- the text ----------------------------------------------------------------------------------------------
-
-
-def line(found: Progress) -> str:
-    """The count in one line, as the Life door sets it: `12 of 1,459 days signed · 1 of 3 journeys
-    named, 1 with a draft · 4 promises and 1 request open, 1 fewer than a week ago`."""
-    parts = [f"{found.signed:,} of {found.days:,} days signed"]
-    parts.append(f"{found.named:,} of {found.journeys:,} journeys named, {found.drafted:,} with a draft")
-    p = found.promises
-    open_ = f"{_n(p.promises, 'promise')} and {_n(p.requests, 'request')} open"
-    moved = sum(p.moved_7)
-    if moved:
-        open_ += f", {abs(moved):,} {'more' if moved > 0 else 'fewer'} than a week ago"
-    parts.append(open_)
-    return " · ".join(parts)
 
 
 def rows(found: Progress) -> list[str]:
