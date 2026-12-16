@@ -7,6 +7,9 @@ and nothing else. `videos infer` reads only what the cache holds, on this machin
 scenes of each file, what is said and shown in each, and one draft per scene proposing where and when
 (`logbook.labs.scenes`).
 
+`videos index` lists every recording in the order of time, its date and place confirmed or proposed
+(`logbook.contrib.video_index`); it writes nothing.
+
 `VideoQueue` is the video's queue as `review` drives it (RFC 0040, RFC 0037 §5): the sixth queue of the
 one sitting, `review video`, declared here beside the commands whose drafts it answers."""
 
@@ -30,7 +33,7 @@ GB = 1_000_000_000
 
 
 def videos_arguments(sub: Subparsers) -> None:
-    """`logbook videos fetch|infer`."""
+    """`logbook videos fetch|infer|index`."""
     s = sub.add_parser(
         "videos",
         help="family videos: fetch to a bounded cache; infer scenes, locally",
@@ -114,14 +117,46 @@ def videos_arguments(sub: Subparsers) -> None:
         help=f"the vision model (default {DESCRIBE_DEFAULT_MODEL})",
     )
     v.set_defaults(fn=cmd_videos)
+    v = verbs.add_parser(
+        "index",
+        help="every recording of every tape in the order of time, its date and place confirmed or proposed",
+        description="Every recording `videos infer` found on every tape, oldest first: its tape, its start"
+        " and end on the tape, its date and its place, each marked confirmed (your answer in `review"
+        " video`) or proposed (the draft's), and the intro card that opened it. Recordings with no date"
+        " come last, by tape. Writes nothing.",
+    )
+    v.add_argument("--json", action="store_true", help="the index as JSON")
+    v.set_defaults(fn=cmd_videos)
 
 
 def cmd_videos(a: argparse.Namespace) -> None:
-    """`videos fetch` (`_fetch`) and `videos infer` (`_infer`)."""
+    """`videos fetch` (`_fetch`), `videos infer` (`_infer`) and `videos index` (`_index`)."""
     if a.verb == "fetch":
         _fetch(a)
     elif a.verb == "infer":
         _infer(a)
+    elif a.verb == "index":
+        _index(a)
+
+
+def _index(a: argparse.Namespace) -> None:
+    """`videos index [--json]`: every recording in the order of time (`contrib.video_index`)."""
+    import json
+
+    from ..contrib import video_index
+    from ..core import sealing
+
+    lb = Logbook.find()
+    try:
+        entries = video_index.read(lb)
+    except sealing.IdentityRequired as e:
+        print(f"videos index: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        print(json.dumps(video_index.to_json(entries), ensure_ascii=False, indent=2))
+        return
+    for text in video_index.lines(entries):
+        print(text)
 
 
 def _infer(a: argparse.Namespace) -> None:

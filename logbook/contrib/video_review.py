@@ -70,6 +70,7 @@ SEASONS = {
     "høst": (9, 11),
 }
 NONE = "none"
+WRITTEN = "written"  # a place by its name alone: a card's as written, or the owner's not in the registries
 
 
 class ReviewError(ValueError):
@@ -360,7 +361,8 @@ def find_place(
     name: str, known: Sequence[places.Place], owned: Sequence[asset_registry.Asset]
 ) -> dict[str, Any] | None:
     """The owner's place by name: a `places.json` name, else an asset's id or name, case aside; None
-    for `none`. ReviewError naming the registries when it is neither."""
+    for `none`; else the name as the owner wrote it, a `written` place with no coordinate (RFC 0040,
+    amendment of 2026-12-16), which a map places only once the owner names it in `places.json`."""
     wanted = " ".join(name.split()).casefold()
     if wanted == NONE:
         return None
@@ -370,10 +372,10 @@ def find_place(
     for a in owned:
         if wanted in (a.id.casefold(), a.name.casefold()):
             return {"type": "asset", "id": a.id, "registry": "logbook", "label": a.name}
-    raise ReviewError(
-        f"{name!r} is not a place of places.json or an asset of assets.json; add it with `logbook setup"
-        " places add` or `logbook setup assets add` first"
-    )
+    written = " ".join(name.split())
+    if not written:
+        raise ReviewError("a place's name is empty; give a name, or none")
+    return {"type": WRITTEN, "label": written, "source": "owner"}
 
 
 @dataclass
@@ -751,6 +753,15 @@ def row_lines(lb: Logbook | None, n: int, row: Row) -> Iterator[str]:
             cites.append("speech " + ", ".join(videos.span(float(a), float(b)) for a, b in detail["speech"]))
         tail = f"  [{'; '.join(cites)}]" if cites else ""
         yield f"        {segment.get('text')}{tail}"
+    card = row.extra.get("card")
+    if isinstance(card, dict):
+        image = card.get("image")
+        path = image.get("path") if isinstance(image, dict) else None
+        kept = f"; still {path}" if isinstance(path, str) else ""
+        yield (
+            f"        card {videos.clock(float(card.get('frame_s') or 0))}:"
+            f" {' / '.join(str(x) for x in card.get('lines') or [])}{kept}"
+        )
     for frame in row.extra.get("frames") or []:
         if isinstance(frame, dict):
             signs = f"; text: {', '.join(frame.get('signs') or [])}" if frame.get("signs") else ""
@@ -795,6 +806,8 @@ def to_json(queue: Queue) -> dict[str, Any]:
                 "draft": str(row.draft["id"]),
                 "segments": row.payload.get("segments"),
                 "frames": row.extra.get("frames"),
+                "card": row.extra.get("card"),
+                "spoken_year": row.extra.get("spoken_year"),
             }
             for n, row in enumerate(queue.rows, 1)
         ],
