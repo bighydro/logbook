@@ -24,6 +24,10 @@ From the top:
   window of days, a fortnight by default, `?from=&to=` as `/days` takes it). `?trip=FIRST/LAST` is one
   trip's days. Earlier and later are two links beside the zoom tabs.
 - **Not yet placed**: chapter lines with no first day, and the one command that dates one.
+- **Progress**: one muted line, the count `logbook show progress` prints (`progress.line`): the days
+  signed of the record's days, the journeys named and with a draft, the promises and requests open and
+  how that moved over the week. Each count links to the page of its moments (/days, /journeys,
+  /promises); none is a percentage, a streak or a score (RULES 7).
 - **Volumes**: the years of the record as spines, each a link to its days (the printed edition has no
   route in the Library yet).
 
@@ -35,7 +39,7 @@ trips of the years in view (`journeys.shelf`, the reading the Journeys door shar
 and the days the record holds a line on (`gaps.activity_of`, kept beside the index; through a gate, the
 index's own days at those tiers). Nothing is read over the whole record but kinds the index hands out
 whole and what is kept beside it. No number is ever set beside a person's name: a trip's dates follow
-its name after a word ("from"), and no count is shown at all."""
+its name after a word ("from"), and the one line of counts (Progress) names nobody."""
 
 from __future__ import annotations
 
@@ -52,7 +56,7 @@ from ..core import day_start, drafts, goals, notes, reading, signing, stars, tri
 from ..core.export import parse_day
 from ..core.index import Index
 from ..core.store import retractions
-from . import doors, entities, gaps, ideas, journeys, shelf_goals
+from . import doors, entities, gaps, ideas, journeys, progress, shelf_goals
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from .serve import Site
@@ -93,6 +97,8 @@ letter-spacing:.13em;color:var(--pencil, #62666D);margin:0 0 12px}
 .door-life .pencil{color:var(--pencil, #62666D);text-decoration:underline dotted var(--pencil-rule, #8C8F95);
 text-underline-offset:4px}
 .door-life .prov{font-size:13px;color:var(--pencil, #62666D);margin:4px 0 0}
+.door-life p.progress{margin:0 0 20px}
+.door-life p.progress a{display:inline-flex;align-items:center;min-height:44px;color:var(--pencil, #62666D)}
 .door-life .empty{color:var(--pencil, #62666D);margin:0}
 .door-life .empty code{display:block;width:max-content;max-width:100%;margin:6px 0}
 .door-life code{font:13px var(--mono, ui-monospace, monospace);background:var(--tint, #EDE8DE);
@@ -823,6 +829,7 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         "</div>\n",
         _timeline_html(site, rec, b, v),
         _unplaced_html(rec),
+        _progress_html(site, rec),
         _volumes_html(site, rec),
         "</div>\n",
     ]
@@ -1633,6 +1640,21 @@ def _unplaced_html(rec: Record) -> str:
         f" <code>{escape(CHAPTER_COMMAND)}</code>.</p>\n"
         "</section>\n"
     )
+
+
+def _progress_html(site: Site, rec: Record) -> str:
+    """The progress count in one muted line, through the page's gate, read once per head and day
+    (`Site.shared`); each count a link to the page of its moments."""
+    found = site.shared(
+        ("progress", rec.today), lambda: progress.read(site.lb, rec.today, site.tiers, site.airports)
+    )
+    days, trips_, promised = progress.line(found).split(" \u00b7 ")
+    parts = [
+        _a(site, escape(days), "/days"),
+        _a(site, escape(trips_), "/journeys"),
+        _a(site, escape(promised), "/promises"),
+    ]
+    return f'<p class="progress prov">{" &middot; ".join(parts)}</p>\n'
 
 
 def _volumes_html(site: Site, rec: Record) -> str:
