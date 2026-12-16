@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — 2026-12-05
+## 1.3.0 — 2026-12-16
 
 ### Adapters
 - `add claude-export` reads the rest of the Claude apps' export: every routine of Claude Code in the
@@ -32,6 +32,12 @@
 - No count beside a destination's key: `day sign` says `the mail_junk rule for per-hansen holds back 7 mails (3 from a first-time sender)`, judged at the tiers that destination's entry lets cross; `export crossing` names "the destination" with words between its key and every figure; a bundle's default folder is now `export/crossing/<destination>/at-<stamp>`.
 - A `policy/owner.json` that is there but unreadable or malformed refuses before anything is written or sent: `day sign`, `day reflect --sign`, the Library's Sign and the door's `sign_day` sign nothing (no signature, no note, no reflection), and `export crossing` (its dry run too), `export trip-bundle` and `export share day` send nothing, each exiting non-zero in one sentence that says what is wrong with the file and how to mend it, never a byte of it.
 - A missing `policy/owner.json` is no fault: the day signs as before, and `day sign` says in one line that the junk filter is off and how to add the file; a crossing that asked for more than people's mail sends people's mail only (no alias read, persons named at its own tiers alone) and says so, and the door's `held_mail` is refused. The file is not written back.
+- `videos infer` no longer loses a frame whose answer ran past the vision model's token limit (about one
+  in three on a real tape, #501): a video frame's answer may run to 512 tokens, an answer cut off keeps
+  its complete fields, and a frame that still gives nothing is asked once more with a shorter prompt.
+  Each way a frame gives nothing is counted apart, and the shape of each such answer, none of its words,
+  is kept in `state/videos-frames.jsonl`. The inference key changes, so a file is read again only when
+  it is fetched again (`videos fetch --again`).
 
 ### Added
 - `logbook import attachments immich-previews [--since DAY] [--dry-run] [--json]`: one preview of each Immich
@@ -57,10 +63,28 @@
 - `logbook day sign` says, per destination with a `mail_junk` rule, how many of the day's mails would be
   held back and how many of those from a first-time sender; the MCP server gains `held_mail(day,
   destination?)`, read through the ceiling like every tool.
+- `videos infer` finds a tape's intro cards (a few seconds of flat colour with the year and the place),
+  cuts the tape into recordings at them, and proposes the card's year and its place as written; a year
+  said in the recording's first 30 seconds, in English or German, digits or words, is second evidence,
+  and when the two disagree the card is proposed and both are shown. One small still per card is kept
+  (tier 2). RFC 0040's amendment of 2026-12-16; the rules are `video-rules/2`.
+- `logbook videos index [--json]`: every recording of every tape, oldest first, its date and place marked
+  confirmed or proposed; the recordings with no date last, by tape.
 
 ### Documentation
 - A page for the Immich adapter (`docs/adapters/immich.md`): the key's permissions, previews, tiers and
   crossings, and what `status` and `doctor` say.
+
+### Changed
+- `social/v1` is adopted ([RFC 0048](rfcs/0048-social-v1.md)): its comment period ended with no comment,
+  and its schema now changes only by an amendment to the RFC.
+- `logbook serve` answers from the pages built ahead by default (15 s limit); `--live` renders every page
+  as it is asked for, and `--built` is still accepted. The server's rebuild renders in processes of its
+  own, never in the server's. Today, `/today` and a Day are read in a slot of their own, never behind
+  the doors that read the whole record. A built page's footer says when it was built as it is served,
+  with the day once it is another day, and when the record changed after the build.
+- `review video --place N NAME` takes a name that is in neither `places.json` nor `assets.json` as a
+  `written` place, with no coordinate, where it refused it before.
 
 ## 1.2.0 — 2026-11-21
 
