@@ -66,6 +66,7 @@ READERS = ("year", "trip", "trips", "days", "keepers", "stats")  # commands of t
 ORGS = ("org", "orgs")  # RFC 0037: one org's page, and the orgs (the Manifest's text)
 IDEAS = ("idea", "ideas")  # RFC 0037: one idea's page, and the ideas (the Ideas shelf's text)
 PLAN = "plan"  # RFC 0043 §9: the plan `sync notion` wrote, read and never run (`commands.plan`)
+PROGRESS = "progress"  # days signed, journeys named and drafted, promises open (`contrib.progress`)
 
 
 def show_arguments(sub: Subparsers) -> None:
@@ -81,6 +82,8 @@ def show_arguments(sub: Subparsers) -> None:
         " recent touch first, stale ones said; the passed with their reasons; the people with more than one"
         " org), ideas (the ideas you named by stage, the most recent touch first, each with its reason),"
         " plan (today's tasks, the sprint and the next trip, from `sync notion`'s tier-1 lines),"
+        " progress (days signed of the record's days per year, journeys named and with a draft, promises"
+        " and requests open and how they moved over 7 and 30 days),"
         " timeline (the moments of a day, a week, a month, a year or all years: --day, --week, --month,"
         " --year, --life)",
     )
@@ -89,7 +92,7 @@ def show_arguments(sub: Subparsers) -> None:
         nargs="?",
         metavar="WHAT",
         help="YYYY-MM-DD or today; person|asset|place|org|idea NAME; year YYYY; trip ID-OR-DAY; trips; days;"
-        " keepers; stats; orgs; ideas; plan [DAY]; timeline",
+        " keepers; stats; orgs; ideas; plan [DAY]; progress; timeline",
     )
     s.add_argument(
         "name",
@@ -284,6 +287,29 @@ def _show_ideas(a: argparse.Namespace) -> None:
         print(text)
 
 
+def _show_progress(a: argparse.Namespace) -> None:
+    """`show progress [--json]`: how far the owner has come through the record, as counts
+    (`logbook.contrib.progress`): the days signed of the record's days per year, the journeys named and
+    those with a dream draft, the promises and requests open and how they moved over 7 and 30 days.
+    Every tier is read, as the owner's own terminal reads it. Nothing is written."""
+    from ..contrib import progress
+
+    if a.name is not None:
+        print("show progress: takes no name", file=sys.stderr)
+        sys.exit(2)
+    lb = Logbook.find()
+    try:
+        found = progress.read(lb)
+    except stays.SettingsError as e:
+        print(f"show progress: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        print(json.dumps(found.to_json(), indent=2, ensure_ascii=False))
+        return
+    for text in progress.rows(found):
+        print(text)
+
+
 def cmd_show(a: argparse.Namespace) -> None:
     """One local day (the owner's timezone), located through the index, read from the files,
     in time order (then chain order for the same instant). Senders, organizers and attendees
@@ -310,6 +336,9 @@ def cmd_show(a: argparse.Namespace) -> None:
         from .plan import cmd_plan
 
         cmd_plan(a)
+        return
+    if a.day == PROGRESS:
+        _show_progress(a)
         return
     lb = Logbook.find()
     if a.day in pages.PAGES:
