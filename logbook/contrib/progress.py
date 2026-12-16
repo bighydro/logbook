@@ -26,7 +26,6 @@ never written, and it names nobody."""
 
 from __future__ import annotations
 
-import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -35,7 +34,7 @@ from typing import Any
 from ..core import day_start, drafts, kept, notes, reading, signing, trips
 from ..core.flights import Airports
 from ..core.store import Logbook, retractions
-from . import journeys
+from . import journeys, shelf_promises
 from . import promises as promise_reader
 
 SCHEMA = "progress/v1"  # the JSON twin's shape; a reader's own, never a line
@@ -221,21 +220,17 @@ def _promises(lb: Logbook, today: str, tiers: Sequence[int] | None, days: day_st
     """The promises and requests open on `today`, and on the days `WINDOWS` before it, as `logbook
     promises` lists them (the judge's verdicts kept beside the record applied as the command applies
     them); through the gate, only those read in a line at its tiers."""
-    from ..labs import judge
-
-    report = promise_reader.extract(lb)
-    with contextlib.suppress(judge.CacheError):  # the command says what is wrong with the file
-        report = promise_reader.with_judgements(report, judge.read_cache(lb.root))
+    if tiers is None:
+        report = promise_reader.extract(lb)  # the whole record by the rules, kept beside the index
+    else:  # every line read for a proposal, and every name, at the gate's tiers (`extract`'s `admit`)
+        gate = {int(t) for t in tiers}
+        report = promise_reader.extract(lb, admit=lambda line: int(line.get("tier") or 0) in gate)
+    report = promise_reader.with_judgements(report, shelf_promises.read_judgements(lb.root))
     listed = [
         p for p in report.proposals if p.shows and p.role in (promise_reader.PROMISE, promise_reader.ASKED)
     ]
     closers = {c for p in listed for c in (p.closed_by, p.disposition and p.disposition.line) if c}
     with lb.index() as idx:
-        if tiers is not None:
-            gate = {int(t) for t in tiers}
-            origins = idx.by_ids({p.line for p in listed}).values()
-            tier_of = {str(line["id"]): int(line.get("tier") or 0) for line in origins}
-            listed = [p for p in listed if tier_of.get(p.line) in gate]
         closed_on = {i: days.day_of(str(line["at"])) for i, line in idx.by_ids(closers).items()}
 
     def open_on(day: str) -> tuple[int, int]:
