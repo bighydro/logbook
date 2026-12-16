@@ -65,10 +65,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..core import day_start, kept, sealing
+from ..core import day_start, kept, sealing, stays
 from ..core.store import Logbook, _alive
 
 if TYPE_CHECKING:
+    from ..core.flights import Airports
     from ..core.index import Index
     from .serve import Response, Site
 
@@ -115,6 +116,7 @@ HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
 LIVE_PREFIXES = ("/photo/",)  # pixels from the attachment store: cheap, and not a page
 LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
+NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins
 REPLACE_TRIES = 40  # Windows: a file held open by a reader is replaced again for up to two seconds
 WORKERS_ENV, WORKERS_MOST = "LOGBOOK_BUILD_WORKERS", 4  # a build's processes from the command line
 WORKERS_FROM = 100_000  # lines: a smaller record builds in one process
@@ -220,6 +222,23 @@ def stamped(body: bytes, when: str) -> bytes:
     note = f' · <span class="built">built {html.escape(when)}</span>'.encode()
     head, _, tail = body.rpartition(marker)
     return head + note + marker + tail
+
+
+def restamp(body: bytes, when: str, changed: str | None = None) -> bytes:
+    """A built page's footer note said again as it is served: `built 06:02` as of the moment it is
+    served (`built 9 Dec 06:02` once that is another day), and when the record has lines the build
+    has not read (`changed`, the moment the record last changed), a second sentence saying so, so a
+    page older than the last sync shows it. The page as it was written when the note is the same."""
+    marker = FOOTER.encode("utf-8")
+    head, found, tail = body.rpartition(marker)
+    start = head.rfind(NOTE_START)
+    if not found or start < 0:
+        return body
+    note = f' · <span class="built">built {html.escape(when)}</span>'
+    if changed is not None:
+        said = f"the record changed at {html.escape(changed)}, after this build"
+        note += f' · <span class="built stale">{said}</span>'
+    return head[:start] + note.encode("utf-8") + marker + tail
 
 
 @dataclass
@@ -482,6 +501,20 @@ class Library:
                 elif gone:
                     self._save(pages, self._built)
         return gone
+
+    def said(self, page: Page, head: str, record: Path) -> tuple[str, str | None]:
+        """How a built page's note reads now (`restamp`): when it was built, in the footer's words as of
+        now, and, when the last build read up to another head than the record's `head`, the moment the
+        record last changed (`record`, its `logbook.json`, written at every append), else None."""
+        at = stays.instant(page.at)
+        when = self._local(at) if at is not None else page.at
+        if str(self.built().get("head") or "") in ("", head):
+            return when, None
+        try:
+            changed = datetime.fromtimestamp(record.stat().st_mtime, UTC)
+        except OSError:
+            return when, None
+        return when, self._local(changed)
 
     def _local(self, when: datetime) -> str:
         """`06:02` today, `21 Oct 06:02` on another day, in the record's zone, as the footer shows it."""
@@ -783,6 +816,7 @@ def build(
     say: Callable[[str], None] | None = None,
     full: bool = False,
     workers: int = 1,
+    apart: bool = False,
 ) -> Result:
     """Build the Library: what the lines appended since the last build touched (`days_touched`,
     `_wanted_since`) and every door, or, when the last build was under other settings, when one of
@@ -791,7 +825,9 @@ def build(
     200 or a redirect; a page that fails is named in `failed` and the build goes on. A full build
     removes the pages it no longer names. `Busy` when another process is building. With `workers`
     more than one, the pages are rendered in that many processes (`_rendered`), each with a site of
-    its own on the clock as the build began, and written here, the doors first. `site` renders every
+    its own on the clock as the build began, and written here, the doors first; with `apart`, in
+    processes even when `workers` is one, so nothing is rendered in this one (the server's rebuild,
+    `Rebuilder`: its readings never share the process that answers the phone). `site` renders every
     page (a site with a build of its own answers from it: `Rebuilder` builds on one without). `Sealed`
     on a record that may not keep its pages here (`allowed`), checked before each page is kept: a
     record sealed while it builds keeps none of what was built."""
@@ -803,7 +839,7 @@ def build(
         raise Sealed(SEALED)
     library = library or Library(lb)
     try:
-        return _build(lb, site, library, only, say, full, workers)
+        return _build(lb, site, library, only, say, full, workers, apart)
     except Sealed:
         clear(lb)
         raise
@@ -817,6 +853,7 @@ def _build(
     say: Callable[[str], None] | None,
     full: bool,
     workers: int,
+    apart: bool = False,
 ) -> Result:
     """`build`, its record allowed to keep pages here."""
     started = time.monotonic()
@@ -834,8 +871,8 @@ def _build(
             touched = days_touched(lb, int(last["seq"]))
         incremental = touched is not None
         asked = sorted((t for t, p in before.items() if p.asked), key=lambda t: before[t].at)[-ASKED:]
-        apart = workers > 1 and not site.static and site.voice is None
-        with _Renderer(site, workers if apart else 1) as render:
+        apart = (workers > 1 or apart) and not site.static
+        with _Renderer(site, max(1, workers), apart) as render:
             doors = render.doors() if only is None else {}
             wanted = list(only) if only is not None else targets(site, today, asked, doors)
             if touched is not None and only is None:
@@ -890,7 +927,8 @@ def _build(
                 "rendered": len(wanted),
                 "full": only is None and not incremental,
                 "slowest": [[t, s] for t, s in slowest],
-                "workers": workers if apart else 1,
+                "workers": max(1, workers) if apart else 1,
+                "apart": apart,
                 "years": years if only is None else last.get("years"),
                 "tiers": tiers if only is None else last.get("tiers"),
             }
@@ -920,12 +958,14 @@ class _Renderer:
     run side by side and are kept beside the index for the pages after them; then the rest in runs of
     one kind, so a process reads what they share once. A pool that breaks renders the rest here."""
 
-    def __init__(self, site: Site, workers: int):
+    def __init__(self, site: Site, workers: int, apart: bool | None = None):
         self.site, self.workers = site, workers
+        self.apart = workers > 1 if apart is None else apart
         self.pool: concurrent.futures.ProcessPoolExecutor | None = None
 
     def __enter__(self) -> _Renderer:
-        if self.workers > 1:
+        if self.apart:
+            voice = self.site.voice
             self.pool = concurrent.futures.ProcessPoolExecutor(
                 self.workers,
                 mp_context=multiprocessing.get_context("spawn"),
@@ -935,6 +975,8 @@ class _Renderer:
                     self.site.now().isoformat(),
                     None if self.site.tiers is None else tuple(self.site.tiers),
                     self.site.with_drafts,
+                    self.site.airports,
+                    None if voice is None else (voice.hear is not None, voice.missing),
                 ),
             )
         return self
@@ -998,13 +1040,30 @@ def _render_one(site: Site, target: str) -> Rendered:
 _WORKER_SITE: Site | None = None  # a build worker's own site (`_start_worker`)
 
 
-def _start_worker(root: str, now: str, tiers: tuple[int, ...] | None, with_drafts: bool) -> None:
-    """A build worker's site: the record at `root`, on the clock as the build began, through its gate."""
+def _start_worker(
+    root: str,
+    now: str,
+    tiers: tuple[int, ...] | None,
+    with_drafts: bool,
+    airports: Airports | None = None,
+    voice: tuple[bool, str | None] | None = None,
+) -> None:
+    """A build worker's site: the record at `root`, on the clock as the build began, through its gate,
+    with the server's airports table and its voice as a page shows it (`voice`: whether a Day hears a
+    recording, and why not; a page never hears one, so the worker's form only says it can)."""
     global _WORKER_SITE
     from . import serve
 
     at = datetime.fromisoformat(now)
-    _WORKER_SITE = serve.Site(Logbook(Path(root)), now=lambda: at, tiers=tiers, with_drafts=with_drafts)
+    heard = None if voice is None else serve.Voice(_never_heard if voice[0] else None, voice[1])
+    _WORKER_SITE = serve.Site(
+        Logbook(Path(root)), airports, now=lambda: at, tiers=tiers, with_drafts=with_drafts, voice=heard
+    )
+
+
+def _never_heard(_path: Path) -> Any:
+    """A build worker renders pages and never answers a form: a recording is heard by the server."""
+    raise RuntimeError("a build worker hears no recording")
 
 
 def _render(targets: list[str]) -> list[Rendered]:
@@ -1014,7 +1073,9 @@ def _render(targets: list[str]) -> list[Rendered]:
 
 
 class Rebuilder:
-    """The server's own build, on one thread of its own: asked for after every act (`kick`), it builds
+    """The server's own build, on one thread of its own that renders in processes of their own
+    (`build(apart=True)`: the pages read there, the thread only writes them), so a rebuild never slows
+    the server's answers: asked for after every act (`kick`), it builds
     the Library once for however many acts came in while it built, and waits again; asked for one page
     (`ask`: a reading the server stopped at its limit), it builds the pages asked for, without a limit;
     told of a built page older than the record's head (`stale`: a CLI act or a sync moved it), it
@@ -1109,7 +1170,14 @@ class Rebuilder:
                 if full:
                     self._at, self._queued = head, None
             try:
-                result = build(self.lb, self.builder(), self.library, only=None if full else wanted)
+                result = build(
+                    self.lb,
+                    self.builder(),
+                    self.library,
+                    only=None if full else wanted,
+                    workers=workers_default(self.lb),
+                    apart=True,  # never in the server's process: its readings would slow every answer
+                )
             except Busy:
                 with self._wanted_lock:
                     self._at = before if self._at == head else self._at

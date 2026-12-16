@@ -264,3 +264,24 @@ def test_an_idle_connection_is_closed(lb: Logbook, monkeypatch: pytest.MonkeyPat
             began = time.monotonic()
             assert conn.recv(1) == b"", "closed by the server, not left waiting"
             assert time.monotonic() - began < within(4)
+
+
+def test_today_and_the_days_are_read_in_a_slot_of_their_own(lb: Logbook, slow: Slow) -> None:
+    """The heavy doors fill the pool (and one more waits its turn): Today, `/today` and a Day are still
+    answered at once, in their own slot, never behind them past the limit (session 05: on a record of
+    millions of lines the Days waited behind Life, People and Places and were stopped at 15 s)."""
+    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=within(60))
+    for port in _start(server):
+        for _ in range(serve.RENDERS + 1):
+            _asking(port, SLOW)
+        assert _until(lambda: slow.now == serve.RENDERS)
+        for path in ("/day/2026-06-17", "/", "/today"):
+            status, _body, took = _get(port, path)
+            assert status in (200, 302) and took < within(5), (path, status, took)
+        assert slow.now == serve.RENDERS, "the doors were still being read"
+
+
+def test_which_pages_have_a_slot_of_their_own() -> None:
+    assert serve.own_slot("/") and serve.own_slot("/today") and serve.own_slot("/day/2026-06-17")
+    for path in ("/life", "/people", "/places", "/day/2026-06-17/reflect", "/days", "/ask", "/gear"):
+        assert not serve.own_slot(path), path

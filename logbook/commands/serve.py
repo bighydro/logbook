@@ -50,8 +50,8 @@ def serve_arguments(sub: Subparsers) -> None:
     s.add_argument(
         "--build",
         action="store_true",
-        help="build the Library's pages now and exit: what `serve --built` answers from (labs); once built,"
-        " the 06:00 close and every act on a page build them too",
+        help="build the Library's pages now and exit: what `serve` answers from; once built, the 06:00 close"
+        " and every act on a page build them too",
     )
     s.add_argument(
         "--full",
@@ -64,20 +64,20 @@ def serve_arguments(sub: Subparsers) -> None:
         type=float,
         default=None,
         metavar="SECONDS",
-        help=f"stop reading a page after this long and say so; 0 is no limit (default: none when live,"
-        f" {serve.LIMIT_S:g} with --built, where the page is built in the background instead)",
+        help="stop reading a page after this long and say so; 0 is no limit (default:"
+        f" {serve.LIMIT_S:g}, where the page is built in the background instead; none with --live)",
     )
     answer = s.add_mutually_exclusive_group()
     answer.add_argument(
         "--live",
         action="store_true",
-        help="render every page as it is asked for, never from the pages built ahead (the default)",
+        help="render every page as it is asked for, never from the pages built ahead",
     )
     answer.add_argument(
         "--built",
         action="store_true",
-        help="answer from pages built ahead (labs): built at the 06:00 close and after every act, once"
-        " turned on by this or --build",
+        help="answer from pages built ahead (the default): built at the 06:00 close, after every act and"
+        " after a sync, in processes of their own",
     )
     s.add_argument(
         "--status",
@@ -97,8 +97,8 @@ def cmd_serve(a: argparse.Namespace) -> None:
     quiet — at http://127.0.0.1:8765/. Any other host is refused before a socket is opened; no page
     references a URL outside itself; nothing is written but what the owner names on the Places page
     and reflects and signs on a Day, each through the CLI's own function, from this machine only; a
-    Day hears a recording when this machine can (`day.voice`). Every page is rendered as it is asked
-    for; `--built` (labs) answers from the pages built ahead instead, under a limit (`_limit`).
+    Day hears a recording when this machine can (`day.voice`). Pages are answered from those built
+    ahead (`library_build`), under a limit (`_limit`); `--live` renders every page as it is asked for.
     `--install-service`, `--uninstall-service` and `--status`: the same server kept running by the
     machine's service manager (`_service`)."""
     if a.host != serve.HOST:
@@ -117,7 +117,7 @@ def cmd_serve(a: argparse.Namespace) -> None:
     from .day import voice  # whether a Day can hear a recording: asked once, now (labs, so here)
 
     lb = Logbook.find()
-    built = a.built
+    built = not a.live  # built ahead unless --live (`--built`, the default now, is still accepted)
     if built and not library_build.allowed(lb):  # a sealed record: live, and read to the end as live is
         library_build.clear(lb)
         print(f"serve: built pages are off; {library_build.SEALED}", file=sys.stderr)
