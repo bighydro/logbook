@@ -1,0 +1,11 @@
+{"route": "/", "mode": "built", "cold_s": 0.002, "status": 200, "bytes": 14115, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.7}
+{"route": "/life", "mode": "built", "cold_s": 0.002, "status": 200, "bytes": 31211, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.7}
+{"route": "/life?zoom=life", "mode": "built", "cold_s": 0.003, "status": 200, "bytes": 38035, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.7}
+{"route": "/people", "mode": "built", "cold_s": 0.006, "status": 200, "bytes": 3312909, "warm_s": 0.002, "same": true, "later_wait_s": 0.0, "third_s": 0.002, "third_same_as_first": true, "peak_mb": 51.7}
+{"route": "/places", "mode": "built", "cold_s": 0.002, "status": 200, "bytes": 44963, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.7}
+{"route": "/ask", "mode": "built", "cold_s": 0.003, "status": 200, "bytes": 11127, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.7}
+{"route": "/ask?q=boat", "mode": "built", "cold_s": 2.041, "status": 200, "bytes": 35268, "warm_s": 0.003, "same": false, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": false, "peak_mb": 68.8}
+{"route": "/gear", "mode": "built", "cold_s": 2.501, "status": 200, "bytes": 13655, "warm_s": 0.232, "same": true, "later_wait_s": 0.0, "third_s": 0.231, "third_same_as_first": true, "peak_mb": 284.0}
+{"route": "/day/2026-10-14", "mode": "built", "cold_s": 0.004, "status": 200, "bytes": 1213221, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.001, "third_same_as_first": true, "peak_mb": 45.7}
+{"route": "/day/2026-10-18", "mode": "built", "cold_s": 1.739, "status": 200, "bytes": 864315, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 85.5}
+{"route": "/day/2026-10-17", "mode": "built", "cold_s": 0.004, "status": 200, "bytes": 861389, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.001, "third_same_as_first": true, "peak_mb": 44.7}

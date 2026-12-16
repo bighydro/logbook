@@ -1,0 +1,147 @@
+         24247648 function calls (24247435 primitive calls) in 25.775 seconds
+
+   Ordered by: cumulative time
+   List reduced from 757 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000   25.870   25.870 measure.py:56(ask)
+        1    0.000    0.000   25.870   25.870 logbook/contrib/serve.py:796(respond)
+        1    0.000    0.000   25.866   25.866 logbook/contrib/serve.py:1942(_page)
+        1    0.000    0.000   25.866   25.866 logbook/contrib/serve.py:2010(page_life)
+        1    0.001    0.001   25.866   25.866 logbook/contrib/door_life.py:812(page)
+        3    0.000    0.000   23.429    7.810 logbook/contrib/serve.py:1659(shared)
+        1    0.012    0.012   16.364   16.364 logbook/contrib/door_life.py:555(read)
+        1    0.000    0.000   13.934   13.934 logbook/contrib/door_life.py:593(_ideas)
+        1    0.000    0.000   13.931   13.931 logbook/contrib/door_life.py:599(<lambda>)
+        1    0.000    0.000   13.931   13.931 logbook/contrib/ideas.py:119(read)
+        1    0.073    0.073   13.930   13.930 logbook/contrib/ideas.py:127(_read)
+   234826    0.316    0.000   10.643    0.000 logbook/core/store.py:1703(read_line_at)
+   140057    0.133    0.000   10.410    0.000 logbook/core/index.py:937(of_kind)
+        1    0.000    0.000    9.501    9.501 logbook/contrib/door_life.py:958(_timeline_html)
+        1    0.000    0.000    9.501    9.501 logbook/contrib/door_life.py:1209(_year_html)
+        1    0.000    0.000    9.283    9.283 logbook/contrib/door_life.py:742(trips_of)
+        1    0.094    0.094    9.282    9.282 logbook/contrib/door_life.py:764(<lambda>)
+        1    0.017    0.017    9.187    9.187 logbook/contrib/journeys.py:142(shelf)
+        1    0.365    0.365    8.613    8.613 logbook/contrib/entity_review.py:762(notion_tree)
+    51590    0.054    0.000    7.732    0.000 logbook/contrib/entity_review.py:338(standing)
+        1    0.215    0.215    6.122    6.122 logbook/core/reading.py:276(read)
+   234826    0.154    0.000    5.802    0.000 logbook/core/chain.py:29(parse_line)
+   234877    0.663    0.000    5.669    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+       77    5.516    0.072    5.516    0.072 {method 'execute' of 'sqlite3.Connection' objects}
+        1    0.153    0.153    5.187    5.187 logbook/contrib/ideas.py:182(_touches)
+       32    0.121    0.004    4.564    0.143 logbook/core/index.py:1329(_read)
+   234826    4.207    0.000    4.207    0.000 {method 'readline' of '_io.BufferedReader' objects}
+   234877    0.473    0.000    3.980    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+        1    0.107    0.107    3.818    3.818 logbook/contrib/entity_review.py:909(idea_lines)
+   234877    1.653    0.000    3.171    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+        1    0.215    0.215    2.924    2.924 logbook/core/reading.py:516(_tracked)
+       13    0.021    0.002    2.790    0.215 logbook/core/reading.py:268(crossing)
+        8    0.001    0.000    2.780    0.347 logbook/core/index.py:726(read)
+       13    0.005    0.000    2.466    0.190 logbook/core/index.py:788(by_kind)
+        1    0.000    0.000    2.324    2.324 logbook/core/trips.py:108(trips)
+      312    0.000    0.000    2.320    0.007 logbook/core/trips.py:125(_trips_of)
+        3    0.003    0.001    2.320    0.773 logbook/core/trips.py:134(_trip)
+    75368    0.028    0.000    2.163    0.000 logbook/core/reading.py:310(<genexpr>)
+        3    0.059    0.020    2.048    0.683 logbook/core/trips.py:314(companions)
+        3    0.746    0.249    1.767    0.589 logbook/core/present.py:531(__init__)
+
+
+
+         13897024 function calls (13896776 primitive calls) in 15.569 seconds
+
+   Ordered by: cumulative time
+   List reduced from 853 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000   15.626   15.626 measure.py:56(ask)
+        1    0.000    0.000   15.626   15.626 logbook/contrib/serve.py:796(respond)
+        1    0.000    0.000   15.622   15.622 logbook/contrib/serve.py:1942(_page)
+        1    0.000    0.000   15.622   15.622 logbook/contrib/serve.py:3459(page_places)
+        1    0.000    0.000   15.616   15.616 logbook/contrib/door_places.py:1111(door)
+        1    0.000    0.000   15.608   15.608 logbook/contrib/door_places.py:353(read)
+      4/1    0.000    0.000   15.608   15.608 logbook/contrib/serve.py:1659(shared)
+        1    0.000    0.000   15.607   15.607 logbook/contrib/door_places.py:357(<lambda>)
+        1    0.000    0.000   15.607   15.607 logbook/contrib/door_places.py:360(_read)
+        1    0.000    0.000   15.417   15.417 logbook/contrib/door_places.py:400(_bundle)
+        1    0.039    0.039   13.825   13.825 logbook/contrib/door_places.py:407(<lambda>)
+        1    0.069    0.069   13.786   13.786 logbook/contrib/world.py:1110(build)
+        1    0.011    0.011   10.313   10.313 logbook/contrib/world.py:549(read)
+      143    6.203    0.043    6.203    0.043 {method 'execute' of 'sqlite3.Connection' objects}
+        1    0.000    0.000    4.988    4.988 logbook/contrib/world.py:722(_count)
+        1    0.000    0.000    4.988    4.988 logbook/core/index.py:699(window_tally)
+        1    0.129    0.129    3.283    3.283 logbook/core/reading.py:276(read)
+        9    0.072    0.008    3.220    0.358 logbook/contrib/world.py:753(bundle)
+        9    0.588    0.065    1.729    0.192 logbook/contrib/world.py:829(_kept)
+        1    0.000    0.000    1.591    1.591 logbook/contrib/world.py:167(request)
+        1    0.000    0.000    1.591    1.591 logbook/core/reading.py:217(record_span)
+       16    0.000    0.000    1.590    0.099 logbook/core/reading.py:242(_span)
+        9    0.000    0.000    1.589    0.177 logbook/core/reading.py:256(edge)
+        1    0.178    0.178    1.555    1.555 logbook/core/reading.py:516(_tracked)
+        4    0.026    0.007    1.401    0.350 logbook/core/reading.py:268(crossing)
+    51374    0.047    0.000    1.351    0.000 logbook/core/index.py:937(of_kind)
+    52781    0.060    0.000    1.164    0.000 logbook/core/store.py:1703(read_line_at)
+    52894    0.116    0.000    1.139    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+        1    0.178    0.178    1.071    1.071 logbook/contrib/world.py:570(_take)
+    39516    0.014    0.000    1.021    0.000 logbook/core/reading.py:310(<genexpr>)
+       25    0.993    0.040    0.993    0.040 {method 'fetchall' of 'sqlite3.Cursor' objects}
+    52781    0.027    0.000    0.968    0.000 logbook/core/chain.py:29(parse_line)
+    83043    0.160    0.000    0.904    0.000 logbook/contrib/world.py:871(_stay_json)
+   416647    0.544    0.000    0.846    0.000 logbook/core/flights.py:237(distance_km)
+    52894    0.102    0.000    0.828    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+   323089    0.103    0.000    0.763    0.000 logbook/core/places.py:171(distance_m)
+        1    0.052    0.052    0.753    0.753 logbook/core/reading.py:487(_somewhere)
+    74091    0.221    0.000    0.721    0.000 logbook/contrib/world.py:654(_fix)
+    52894    0.492    0.000    0.658    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+        1    0.008    0.008    0.431    0.431 logbook/core/stays.py:907(derive_tracks)
+
+
+
+         2502632 function calls (2498265 primitive calls) in 3.136 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1084 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    3.312    3.312 measure.py:56(ask)
+        1    0.000    0.000    3.312    3.312 logbook/contrib/serve.py:796(respond)
+        1    0.000    0.000    3.310    3.310 logbook/contrib/serve.py:1942(_page)
+        1    0.000    0.000    3.310    3.310 logbook/contrib/serve.py:2019(page_gear)
+        1    0.000    0.000    3.310    3.310 logbook/contrib/door_gear.py:196(page)
+        1    0.000    0.000    3.310    3.310 logbook/contrib/door_gear.py:231(page_gear)
+      5/4    0.000    0.000    2.383    0.596 logbook/contrib/serve.py:1659(shared)
+        1    0.000    0.000    1.759    1.759 logbook/contrib/door_gear.py:620(_orgs_named)
+        1    0.000    0.000    1.759    1.759 logbook/contrib/serve.py:3945(_org_record)
+        1    0.000    0.000    1.758    1.758 logbook/contrib/serve.py:3948(<lambda>)
+        1    0.000    0.000    1.758    1.758 logbook/contrib/orgs.py:174(read)
+        1    0.016    0.016    1.757    1.757 logbook/contrib/orgs.py:180(_read)
+        1    0.078    0.078    1.656    1.656 logbook/contrib/orgs.py:239(_touches)
+        1    0.000    0.000    1.170    1.170 logbook/contrib/door_gear.py:294(sources_of)
+       14    0.000    0.000    0.920    0.066 logbook/contrib/door_gear.py:363(adapter_of)
+       31    0.004    0.000    0.888    0.029 logbook/contrib/adapters/__init__.py:260(all_adapters)
+       31    0.003    0.000    0.701    0.023 /usr/local/lib/python3.13/importlib/metadata/__init__.py:999(entry_points)
+     5239    0.004    0.000    0.684    0.000 /usr/local/lib/python3.13/importlib/metadata/__init__.py:1008(<genexpr>)
+       74    0.677    0.009    0.677    0.009 {method 'execute' of 'sqlite3.Connection' objects}
+       17    0.000    0.000    0.567    0.033 logbook/contrib/adapters/__init__.py:352(live)
+       17    0.000    0.000    0.567    0.033 logbook/contrib/adapters/__init__.py:287(live_adapters)
+   128893    0.380    0.000    0.551    0.000 logbook/contrib/orgs.py:336(_touch_from)
+        3    0.000    0.000    0.503    0.168 logbook/core/kept.py:179(read_on)
+        3    0.000    0.000    0.503    0.168 logbook/core/index.py:996(appended_files)
+   128893    0.393    0.000    0.393    0.000 logbook/contrib/orgs.py:332(_touch_json)
+        1    0.001    0.001    0.378    0.378 logbook/contrib/door_gear.py:611(_last_session)
+        1    0.000    0.000    0.376    0.376 logbook/contrib/door_gear.py:612(<lambda>)
+        1    0.000    0.000    0.376    0.376 logbook/contrib/shelf_agents.py:170(standing)
+     5239    0.015    0.000    0.367    0.000 /usr/local/lib/python3.13/importlib/metadata/_itertools.py:4(unique_everseen)
+       14    0.000    0.000    0.352    0.025 logbook/contrib/adapters/__init__.py:337(named)
+       14    0.000    0.000    0.352    0.025 logbook/contrib/adapters/__init__.py:283(file_adapters)
+     5208    0.005    0.000    0.313    0.000 /usr/local/lib/python3.13/importlib/metadata/__init__.py:488(entry_points)
+     6763    0.016    0.000    0.300    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+     6763    0.012    0.000    0.248    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+        1    0.000    0.000    0.243    0.243 logbook/contrib/door_gear.py:300(<lambda>)
+        1    0.000    0.000    0.243    0.243 logbook/contrib/door_gear.py:327(_activity)
+        1    0.000    0.000    0.243    0.243 logbook/contrib/gaps.py:46(report)
+     6763    0.196    0.000    0.228    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+       25    0.008    0.000    0.222    0.009 logbook/core/index.py:1329(_read)
+     6014    0.119    0.000    0.211    0.000 /usr/local/lib/python3.13/importlib/metadata/__init__.py:334(__new__)
+
+
+

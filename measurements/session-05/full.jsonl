@@ -1,0 +1,4 @@
+{"route": "/", "mode": "full", "cold_s": 3.697, "status": 200, "bytes": 14073, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.001, "third_same_as_first": true, "peak_mb": 91.3}
+{"route": "/day/2026-10-14", "mode": "full", "cold_s": 1.983, "status": 200, "bytes": 1213179, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 92.0}
+{"route": "/day/2026-10-18", "mode": "full", "cold_s": 1.864, "status": 200, "bytes": 864315, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 85.0}
+{"route": "/day/2026-10-17", "mode": "full", "cold_s": 2.911, "status": 200, "bytes": 861347, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.001, "third_same_as_first": true, "peak_mb": 84.7}

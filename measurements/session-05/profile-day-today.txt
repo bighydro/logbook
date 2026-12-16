@@ -1,0 +1,98 @@
+         7053625 function calls (7051699 primitive calls) in 4.249 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1125 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    4.281    4.281 measure.py:60(ask)
+        1    0.000    0.000    4.281    4.281 logbook/contrib/serve.py:796(respond)
+        1    0.002    0.002    4.272    4.272 logbook/contrib/serve.py:1942(_page)
+        1    0.002    0.002    4.270    4.270 logbook/contrib/serve.py:2224(page_day)
+        5    0.000    0.000    4.019    0.804 logbook/contrib/serve.py:1686(_day_reading)
+        1    0.000    0.000    2.410    2.410 logbook/contrib/serve.py:2293(<lambda>)
+        1    0.000    0.000    2.410    2.410 logbook/contrib/day_rhythm.py:618(promises_near)
+        1    0.001    0.001    2.410    2.410 logbook/contrib/promises.py:690(extract)
+        1    0.210    0.210    2.409    2.409 logbook/contrib/promises.py:710(_extract)
+       78    0.056    0.001    1.235    0.016 logbook/core/index.py:1329(_read)
+        1    0.001    0.001    1.124    1.124 logbook/contrib/serve.py:2525(_day_folds)
+        1    0.003    0.003    1.039    1.039 logbook/contrib/serve.py:2663(<lambda>)
+        1    0.020    0.020    1.036    1.036 logbook/contrib/day_rhythm.py:911(looking_back)
+    52971    0.056    0.000    1.031    0.000 logbook/core/store.py:1703(read_line_at)
+    52971    0.025    0.000    0.896    0.000 logbook/core/chain.py:29(parse_line)
+    53079    0.111    0.000    0.872    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+    14586    0.014    0.000    0.784    0.000 logbook/contrib/promises.py:296(__call__)
+        5    0.033    0.007    0.730    0.146 logbook/core/reading.py:276(read)
+    14586    0.076    0.000    0.707    0.000 logbook/contrib/promises.py:304(sentence)
+    53079    0.083    0.000    0.583    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+   459845    0.569    0.000    0.569    0.000 {method 'search' of 're.Pattern' objects}
+        1    0.005    0.005    0.530    0.530 logbook/contrib/serve.py:2241(<lambda>)
+        1    0.002    0.002    0.525    0.525 logbook/core/day.py:174(read)
+    18633    0.021    0.000    0.492    0.000 logbook/contrib/promises.py:891(_words)
+    18636    0.026    0.000    0.467    0.000 logbook/core/index.py:799(stream)
+        5    0.002    0.000    0.465    0.093 logbook/core/day.py:257(of_reading)
+    53079    0.278    0.000    0.440    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+        5    0.006    0.001    0.439    0.088 logbook/core/index.py:674(between)
+       21    0.000    0.000    0.415    0.020 logbook/core/index.py:726(read)
+       37    0.001    0.000    0.307    0.008 logbook/core/day.py:787(_finish)
+    11026    0.006    0.000    0.299    0.000 logbook/contrib/promises.py:417(due_phrase)
+  1608613    0.295    0.000    0.295    0.000 {method 'get' of 'dict' objects}
+    11035    0.044    0.000    0.292    0.000 logbook/contrib/promises.py:423(_due_match)
+        7    0.000    0.000    0.267    0.038 logbook/core/index.py:667(day)
+   849694    0.144    0.000    0.211    0.000 {built-in method builtins.isinstance}
+    43758    0.091    0.000    0.208    0.000 logbook/contrib/promises.py:273(sentences)
+    14450    0.102    0.000    0.206    0.000 logbook/contrib/promises.py:1126(_message_parties)
+       37    0.033    0.001    0.180    0.005 logbook/core/day.py:928(_attached)
+   187486    0.162    0.000    0.162    0.000 logbook/core/chain.py:36(_no_duplicate_keys)
+    57832    0.048    0.000    0.154    0.000 logbook/core/day.py:918(_inside)
+
+
+
+         15386358 function calls (15386086 primitive calls) in 9.049 seconds
+
+   Ordered by: cumulative time
+   List reduced from 756 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    9.159    9.159 measure.py:60(ask)
+        1    0.000    0.000    9.159    9.159 logbook/contrib/serve.py:796(respond)
+        1    0.000    0.000    9.156    9.156 logbook/contrib/serve.py:1942(_page)
+        1    0.001    0.001    9.156    9.156 logbook/contrib/door_today.py:140(page_today)
+        1    0.000    0.000    8.436    8.436 logbook/contrib/door_today.py:314(open_html)
+        2    0.000    0.000    5.902    2.951 logbook/contrib/serve.py:1706(_day_later)
+        1    0.000    0.000    5.902    5.902 logbook/contrib/door_today.py:326(<lambda>)
+        1    0.011    0.011    5.902    5.902 logbook/contrib/day_rhythm.py:1410(replies_owed)
+        1    0.063    0.063    5.891    5.891 logbook/core/peoples_mail.py:614(replies_owed)
+        1    0.481    0.481    4.008    4.008 logbook/core/peoples_mail.py:667(_messages)
+   110759    0.048    0.000    3.335    0.000 logbook/core/peoples_mail.py:629(<genexpr>)
+   110759    0.236    0.000    3.288    0.000 logbook/core/peoples_mail.py:579(_standing)
+        5    0.000    0.000    3.195    0.639 logbook/contrib/serve.py:1686(_day_reading)
+   149659    0.181    0.000    2.957    0.000 logbook/core/store.py:1703(read_line_at)
+   110759    0.108    0.000    2.557    0.000 logbook/core/index.py:937(of_kind)
+        1    0.000    0.000    2.502    2.502 logbook/contrib/door_today.py:322(<lambda>)
+   149659    0.081    0.000    2.502    0.000 logbook/core/chain.py:29(parse_line)
+        1    0.000    0.000    2.502    2.502 logbook/contrib/day_rhythm.py:618(promises_near)
+        1    0.001    0.001    2.502    2.502 logbook/contrib/promises.py:690(extract)
+        1    0.222    0.222    2.501    2.501 logbook/contrib/promises.py:710(_extract)
+   149729    0.352    0.000    2.421    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+   149729    0.303    0.000    1.533    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+   149729    0.751    0.000    1.044    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+       53    0.042    0.001    0.934    0.018 logbook/core/index.py:1329(_read)
+    14290    0.014    0.000    0.809    0.000 logbook/contrib/promises.py:296(__call__)
+    23334    0.123    0.000    0.792    0.000 logbook/core/peoples_mail.py:325(classify)
+  2110699    0.439    0.000    0.766    0.000 {built-in method builtins.isinstance}
+    14290    0.079    0.000    0.730    0.000 logbook/contrib/promises.py:304(sentence)
+   264319    0.188    0.000    0.681    0.000 logbook/core/machine.py:33(_extra)
+   498902    0.609    0.000    0.609    0.000 {method 'search' of 're.Pattern' objects}
+   141285    0.113    0.000    0.598    0.000 logbook/core/machine.py:43(agent_of)
+   123034    0.045    0.000    0.557    0.000 logbook/core/machine.py:51(with_agent)
+    18252    0.022    0.000    0.518    0.000 logbook/contrib/promises.py:891(_words)
+    18255    0.027    0.000    0.491    0.000 logbook/core/index.py:799(stream)
+        1    0.000    0.000    0.476    0.476 logbook/contrib/door_today.py:456(memory_html)
+        1    0.012    0.012    0.475    0.475 logbook/contrib/door_today.py:458(<lambda>)
+  2830058    0.470    0.000    0.470    0.000 {method 'get' of 'dict' objects}
+        1    0.003    0.003    0.463    0.463 logbook/contrib/door_today.py:387(memory)
+       21    0.000    0.000    0.435    0.021 logbook/core/index.py:726(read)
+   123034    0.075    0.000    0.419    0.000 logbook/core/machine.py:38(is_machine)
+
+
+

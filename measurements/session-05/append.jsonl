@@ -1,0 +1,11 @@
+{"route": "/", "mode": "append", "cold_s": 1.32, "status": 200, "bytes": 14654, "warm_s": 0.001, "same": true, "later_wait_s": 1.914, "third_s": 0.028, "third_same_as_first": false, "peak_mb": 89.4}
+{"route": "/life", "mode": "append", "cold_s": 26.39, "status": 200, "bytes": 31169, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 473.1}
+{"route": "/life?zoom=life", "mode": "append", "cold_s": 21.45, "status": 200, "bytes": 37993, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 324.3}
+{"route": "/people", "mode": "append", "cold_s": 117.416, "status": 200, "bytes": 3312867, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 2909.2}
+{"route": "/places", "mode": "append", "cold_s": 14.425, "status": 200, "bytes": 44921, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 513.6}
+{"route": "/ask", "mode": "append", "cold_s": 0.001, "status": 200, "bytes": 11085, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 43.4}
+{"route": "/ask?q=boat", "mode": "append", "cold_s": 1.807, "status": 200, "bytes": 35268, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 69.1}
+{"route": "/gear", "mode": "append", "cold_s": 21.038, "status": 200, "bytes": 13655, "warm_s": 0.235, "same": true, "later_wait_s": 0.0, "third_s": 0.223, "third_same_as_first": true, "peak_mb": 285.1}
+{"route": "/day/2026-10-14", "mode": "append", "cold_s": 1.836, "status": 200, "bytes": 1213179, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 93.4}
+{"route": "/day/2026-10-18", "mode": "append", "cold_s": 1.631, "status": 200, "bytes": 872169, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 86.7}
+{"route": "/day/2026-10-17", "mode": "append", "cold_s": 1.698, "status": 200, "bytes": 861347, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 86.6}

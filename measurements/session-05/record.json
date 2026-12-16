@@ -1,0 +1,30 @@
+{
+  "asked": 4300000,
+  "seed": 7,
+  "people": 300,
+  "open_flights": 0,
+  "reflections": 60,
+  "lines": 4300265,
+  "bulk_lines": 4300095,
+  "counts": {
+    "resolution": 662,
+    "location": 644869,
+    "mail": 644869,
+    "message": 2364519,
+    "event": 210656,
+    "photo": 343930,
+    "call": 51589,
+    "transcript": 17196,
+    "note": 21495,
+    "entity": 70,
+    "status": 140,
+    "flight": 100
+  },
+  "build_s": 555.8,
+  "bulk_s": 553.6,
+  "record_bytes": 2783488760,
+  "index_bytes": 2210648064,
+  "busiest_person": "019cadd3-6bc0-7dcd-9133-000000000001",
+  "org": "019cadd3-6bc0-7dcd-0a10-000000000001",
+  "idea": "019cadd3-6bc0-7dcd-1dea-000000000001"
+}

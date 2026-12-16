@@ -1,0 +1,11 @@
+{"route": "/", "mode": "live", "cold_s": 1.42, "status": 200, "bytes": 14654, "warm_s": 0.001, "same": true, "later_wait_s": 2.148, "third_s": 0.039, "third_same_as_first": false, "peak_mb": 88.9}
+{"route": "/life", "mode": "live", "cold_s": 15.231, "status": 200, "bytes": 31169, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 471.8}
+{"route": "/life?zoom=life", "mode": "live", "cold_s": 3.343, "status": 200, "bytes": 37993, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 324.0}
+{"route": "/people", "mode": "live", "cold_s": 8.11, "status": 200, "bytes": 3312867, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 1089.1}
+{"route": "/places", "mode": "live", "cold_s": 10.716, "status": 200, "bytes": 44921, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 519.4}
+{"route": "/ask", "mode": "live", "cold_s": 0.002, "status": 200, "bytes": 11085, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 42.5}
+{"route": "/ask?q=boat", "mode": "live", "cold_s": 1.832, "status": 200, "bytes": 35268, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 69.3}
+{"route": "/gear", "mode": "live", "cold_s": 2.227, "status": 200, "bytes": 13655, "warm_s": 0.218, "same": true, "later_wait_s": 0.0, "third_s": 0.219, "third_same_as_first": true, "peak_mb": 284.3}
+{"route": "/day/2026-10-14", "mode": "live", "cold_s": 1.734, "status": 200, "bytes": 1213179, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 93.3}
+{"route": "/day/2026-10-18", "mode": "live", "cold_s": 1.653, "status": 200, "bytes": 864315, "warm_s": 0.001, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 86.7}
+{"route": "/day/2026-10-17", "mode": "live", "cold_s": 1.695, "status": 200, "bytes": 861347, "warm_s": 0.0, "same": true, "later_wait_s": 0.0, "third_s": 0.0, "third_same_as_first": true, "peak_mb": 88.0}

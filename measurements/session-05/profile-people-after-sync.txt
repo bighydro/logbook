@@ -1,0 +1,49 @@
+         468813730 function calls (468777499 primitive calls) in 282.027 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1024 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000  292.241  292.241 measure.py:60(ask)
+        1    0.000    0.000  292.241  292.241 logbook/contrib/serve.py:796(respond)
+        1    0.000    0.000  292.236  292.236 logbook/contrib/serve.py:1942(_page)
+        1    0.000    0.000  292.236  292.236 logbook/contrib/serve.py:3818(page_people)
+        1    0.001    0.001  292.235  292.235 logbook/contrib/door_people.py:1002(page)
+        2    0.000    0.000  291.486  145.743 logbook/contrib/serve.py:1659(shared)
+        1    0.002    0.002  288.130  288.130 logbook/contrib/door_people.py:243(circle)
+        1    0.000    0.000  288.080  288.080 logbook/contrib/door_people.py:215(everyone)
+        1    0.000    0.000  288.079  288.079 logbook/contrib/door_people.py:220(<lambda>)
+        1    0.001    0.001  288.079  288.079 logbook/contrib/person_page.py:153(everyone)
+        2    0.328    0.164  283.903  141.952 logbook/core/people.py:856(read_whole)
+        2    0.339    0.170  283.574  141.787 logbook/core/people.py:885(_kept_reading)
+        1    0.166    0.166  279.284  279.284 logbook/core/people.py:939(_whole)
+        7    9.924    1.418  213.310   30.473 logbook/core/people.py:429(stream)
+  3776524    3.766    0.000  102.983    0.000 logbook/core/index.py:937(of_kind)
+  3654357    2.581    0.000  102.562    0.000 logbook/core/people.py:936(<genexpr>)
+  3654357    3.196    0.000   99.461    0.000 logbook/core/people.py:344(_standing)
+  3779263    4.896    0.000   84.780    0.000 logbook/core/store.py:1703(read_line_at)
+  3632755    7.626    0.000   83.102    0.000 logbook/core/people.py:445(_count)
+  3779263    2.233    0.000   70.255    0.000 logbook/core/chain.py:29(parse_line)
+  3825523    9.630    0.000   69.362    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+  3632755    7.842    0.000   62.085    0.000 logbook/core/people.py:456(_who)
+  3825523    8.895    0.000   44.929    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+  2364519   10.214    0.000   38.820    0.000 logbook/core/people.py:508(_message)
+        1    0.189    0.189   35.903   35.903 logbook/core/reading.py:373(owner_track)
+  3825523   21.204    0.000   31.207    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+        1    0.903    0.903   26.259   26.259 logbook/core/people.py:613(_together)
+     9275    0.065    0.000   19.927    0.002 logbook/core/present.py:433(present)
+    35710    4.059    0.000   18.395    0.001 logbook/core/present.py:634(_by_name)
+ 50697402    9.755    0.000   15.624    0.000 {built-in method builtins.isinstance}
+      192   15.332    0.080   15.332    0.080 {method 'execute' of 'sqlite3.Connection' objects}
+ 84840900   14.375    0.000   14.375    0.000 {method 'get' of 'dict' objects}
+        1    1.008    1.008   13.499   13.499 logbook/core/reading.py:487(_somewhere)
+  2535019    2.319    0.000   12.767    0.000 logbook/core/people.py:164(saw)
+  4762986    3.366    0.000   12.388    0.000 logbook/core/machine.py:33(_extra)
+        1    4.345    4.345   11.102   11.102 logbook/core/reading.py:471(_evidence)
+     9275    0.381    0.000   11.001    0.001 logbook/core/present.py:254(from_transcript)
+  2381489    0.897    0.000   10.932    0.000 logbook/core/machine.py:51(with_agent)
+    35710    5.721    0.000   10.827    0.000 logbook/core/present.py:649(_by_label)
+  2381497    1.913    0.000   10.035    0.000 logbook/core/machine.py:43(agent_of)
+
+
+
