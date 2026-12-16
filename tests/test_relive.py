@@ -21,6 +21,7 @@ import oslo_map
 import pytest
 from library_record import BERGEN, BERGEN_WINTER, PHOTO_A, PHOTO_B, library_record
 from persona import photo, utc
+from timing import within
 
 from logbook import cli
 from logbook.contrib import day_photos, library_build, relive, serve
@@ -33,7 +34,8 @@ PAGE = f"/journeys/{FIRST}/{LAST}/relive"
 TWIN = f"{PAGE}.json"
 DAYS = 89  # the third of January to the return day, the first of April
 
-# the budgets, on the four years (the numbers the pull request reports, measured by these tests)
+# the budgets, on the four years (the numbers the pull request reports, measured by these tests); a time is
+# what a quiet machine takes, asserted `within` it as every wall-clock limit of the suite is (`timing.py`)
 PAGE_BYTES = 40_000  # one day's page, HTML
 TWIN_BYTES = 20_000  # one day's JSON twin
 FIRST_PAINT_S = 2.0  # the first day, cold: the journey read and its track simplified and kept
@@ -310,7 +312,7 @@ def test_every_day_of_the_longest_journey_is_within_the_budgets(lb: Logbook) -> 
     first = _get(site, PAGE)
     cold = time.perf_counter() - start
     assert first.status == 200
-    assert cold <= FIRST_PAINT_S, f"the first day took {cold:.2f} s"
+    assert cold <= within(FIRST_PAINT_S), f"the first day took {cold:.2f} s"
     slowest, largest, largest_twin = 0.0, len(first.body), 0
     for day in relive.read(lb, BERGEN_WINTER)["days"]:
         start = time.perf_counter()
@@ -323,6 +325,6 @@ def test_every_day_of_the_longest_journey_is_within_the_budgets(lb: Logbook) -> 
         f"relive budgets: cold {cold:.3f} s, slowest day {slowest:.3f} s,"
         f" page {largest} B, twin {largest_twin} B"
     )
-    assert slowest <= NEXT_DAY_S, f"the slowest day took {slowest:.2f} s"
+    assert slowest <= within(NEXT_DAY_S), f"the slowest day took {slowest:.2f} s"
     assert largest <= PAGE_BYTES, f"a day's page is {largest} bytes"
     assert largest_twin <= TWIN_BYTES, f"a day's twin is {largest_twin} bytes"
