@@ -138,8 +138,20 @@ class FakeMedia:
             t += window_s
         return found
 
+    def detail(self, path: Path, rate: float) -> list[tuple[float, float]]:
+        """The detail pass: a recording's `detail` from its look (an intro card's is low), else footage's."""
+        found, t = [], 0.0
+        total = sum(r.length for r in self.tapes[path.stem])
+        while t < total:
+            found.append((round(t, 2), float(self._at(path, t).look.get("detail", 0.8))))
+            t += 1 / rate
+        return found
+
     def frame(self, path: Path, at_s: float, out: Path) -> None:
         out.write_text(json.dumps({**self._at(path, at_s).look, "at": at_s}), encoding="utf-8")
+
+    def still(self, path: Path, at_s: float, out: Path, width: int) -> None:
+        out.write_bytes(b"\xff\xd8 synthetic still at %.2f \xff\xd9" % at_s)
 
     def audio(self, path: Path, start_s: float, end_s: float, out: Path) -> None:
         said = [
@@ -302,7 +314,7 @@ def test_one_draft_per_scene_where_the_recordings_join(inferred: Any) -> None:
         [f"{video['id']}#t=130.00,170.00"],
     ]
     for d in found:
-        assert d["source"] == "model:video-rules/1" and d["payload"]["unit"] == "event"
+        assert d["source"] == "model:video-rules/2" and d["payload"]["unit"] == "event"
         assert drafts.validate(d["payload"]) == []
 
 

@@ -19,8 +19,15 @@ there. The two signals `videos infer` cuts scenes by (`logbook.labs.scenes`) are
 - **the soundtrack**: its RMS level in dB over windows of a fixed length, after resampling to 16 kHz
   (`asetnsamples` then `astats`, `ametadata=print`); digital silence reads as `-inf`, kept as `SILENT_DB`.
 
-Both are parsed from what ffmpeg prints (`parse_cuts`, `parse_levels`), which the tests hold to
-captured output so the parsing is checked without the program."""
+A third pass finds a tape's intro cards (RFC 0040, amendment of 2026-12-16): **the picture's detail**,
+the normalised entropy of each frame's luma at a few frames a second, made small with a median between
+so a tape's grain is averaged away (`fps=R,…,median,…,entropy`), from 0 (one flat colour) to 1 (noise). A
+card, flat colour with large text, read 0.04 to 0.15 on synthetic cards; footage 0.4 and more; a frame
+of one colour and nothing on it reads 0. Like the cuts pass it keeps one graph and the first
+frame's size. `still` writes one small JPEG of a frame, the card's picture the record keeps.
+
+All three are parsed from what ffmpeg prints (`parse_cuts`, `parse_levels`, `parse_detail`), which the
+tests hold to captured output so the parsing is checked without the program."""
 
 from __future__ import annotations
 
@@ -48,6 +55,8 @@ INSTALL = (
 FRAME = re.compile(r"pts_time:(?P<t>-?\d+(?:\.\d+)?)")
 SCORE = re.compile(r"lavfi\.scene_score=(?P<v>-?\d+(?:\.\d+)?(?:e-?\d+)?)")
 LEVEL = re.compile(r"lavfi\.astats\.Overall\.RMS_level=(?P<v>-?inf|-?\d+(?:\.\d+)?)")
+DETAIL_KEY = "lavfi.entropy.normalized_entropy.normal.Y"
+DETAIL = re.compile(r"lavfi\.entropy\.normalized_entropy\.normal\.Y=(?P<v>-?\d+(?:\.\d+)?(?:e-?\d+)?|nan)")
 
 
 class MediaMissing(Exception):
@@ -69,15 +78,19 @@ class Probe:
 
 class Media(Protocol):
     """A decoder on this machine. `cuts` is (seconds, score) for every frame whose picture changed by
-    `floor` or more; `levels` (seconds, dB) per window of `window_s`; `frame` writes one JPEG of the
-    picture at `at_s`; `audio` writes `start_s` to `end_s` of the sound as 16 kHz mono WAV."""
+    `floor` or more; `levels` (seconds, dB) per window of `window_s`; `detail` (seconds, the luma's
+    normalised entropy) at `rate` frames a second; `frame` writes one JPEG of the picture at `at_s` and
+    `still` one at most `width` pixels wide; `audio` writes `start_s` to `end_s` of the sound as 16 kHz
+    mono WAV."""
 
     name: str
 
     def probe(self, path: Path) -> Probe: ...
     def cuts(self, path: Path, floor: float) -> list[tuple[float, float]]: ...
     def levels(self, path: Path, window_s: float) -> list[tuple[float, float]]: ...
+    def detail(self, path: Path, rate: float) -> list[tuple[float, float]]: ...
     def frame(self, path: Path, at_s: float, out: Path) -> None: ...
+    def still(self, path: Path, at_s: float, out: Path, width: int) -> None: ...
     def audio(self, path: Path, start_s: float, end_s: float, out: Path) -> None: ...
 
 
@@ -171,6 +184,52 @@ class Ffmpeg:
         )
         return parse_levels(text)
 
+    def detail(self, path: Path, rate: float) -> list[tuple[float, float]]:
+        found = self.probe(path)
+        text = self._call(
+            [
+                self.ffmpeg,
+                *QUIET,
+                *LOCAL,
+                *ONE_GRAPH,
+                *AS_STORED,
+                "-i",
+                str(path),
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                detail_graph(rate, found.width, found.height),
+                "-f",
+                "null",
+                "-",
+            ]
+        )
+        return parse_detail(text)
+
+    def still(self, path: Path, at_s: float, out: Path, width: int) -> None:
+        self._call(
+            [
+                self.ffmpeg,
+                *QUIET,
+                *LOCAL,
+                "-ss",
+                f"{at_s:.3f}",
+                "-i",
+                str(path),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale='min({width},iw)':-2",
+                "-q:v",
+                "4",
+                "-y",
+                str(out),
+            ]
+        )
+        if not out.is_file():
+            raise MediaError(f"no frame at {at_s:.2f} s")
+
     def frame(self, path: Path, at_s: float, out: Path) -> None:
         self._call(
             [
@@ -222,6 +281,17 @@ def cut_graph(floor: float, width: int | None, height: int | None) -> str:
     the video stream's as ffprobe reads it), then its scene score, printed when it is `floor` or more."""
     same = f"scale={width}:{height}," if width and height else ""
     return f"{same}select='gte(scene,{floor:.3f})',metadata=print:key=lavfi.scene_score:file=-"
+
+
+def detail_graph(rate: float, width: int | None, height: int | None) -> str:
+    """The detail pass's filters: every frame at the first one's size, `rate` frames a second, made
+    small with a median between (a tape's grain averaged away, a card's large letters kept), as grey,
+    then the normalised entropy of each, printed."""
+    same = f"scale={width}:{height}," if width and height else ""
+    return (
+        f"{same}fps={rate:g},scale=180:144:flags=area,median=radius=2,scale=90:72:flags=area,format=gray,"
+        f"entropy,metadata=print:key={DETAIL_KEY}:file=-"
+    )
 
 
 def parse_probe(text: str) -> Probe:
@@ -285,5 +355,23 @@ def parse_levels(text: str) -> list[tuple[float, float]]:
             value = level["v"]
             db = SILENT_DB if value.endswith("inf") else max(SILENT_DB, float(value))
             found.append((at, db))
+            at = None
+    return sorted(found)
+
+
+def parse_detail(text: str) -> list[tuple[float, float]]:
+    """(seconds, normalised entropy of the luma) per frame `metadata=print` printed, in time order."""
+    found: list[tuple[float, float]] = []
+    at: float | None = None
+    for line in text.splitlines():
+        frame = FRAME.search(line)
+        if frame is not None:
+            at = float(frame["t"])
+            continue
+        value = DETAIL.search(line)
+        if value is not None and at is not None:
+            number = float(value["v"])
+            if math.isfinite(number):
+                found.append((at, number))
             at = None
     return sorted(found)
