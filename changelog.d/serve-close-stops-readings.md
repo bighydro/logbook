@@ -5,3 +5,5 @@
   that ended just then, and writes nothing: a form that arrives as it closes is refused unread, and one
   already being written is finished before the close ends, never answered. No access line is logged
   after the close.
+- A closing `serve` shuts every connection still open, so one kept alive between requests or still
+  sending a form ends at the close instead of at the 60 s idle limit.
