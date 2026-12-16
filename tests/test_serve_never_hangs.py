@@ -17,8 +17,10 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
+import test_library_walk as walk
 from persona import persona_record
 from timing import within
 
@@ -318,3 +320,274 @@ def test_which_pages_have_a_slot_of_their_own() -> None:
     assert serve.own_slot("/") and serve.own_slot("/today") and serve.own_slot("/day/2026-06-17")
     for path in ("/life", "/people", "/places", "/day/2026-06-17/reflect", "/days", "/ask", "/gear"):
         assert not serve.own_slot(path), path
+
+
+# -- a closing server answers nothing and writes nothing after the close -----------------------------
+# The owner's rule: "a closing serve answers nothing after the close and writes nothing; no request is
+# left waiting". Each test holds a request at one step with an event, closes the server there, then
+# lets it go on: the close lands between two lines of the handler every time, never by timing.
+
+DAY = "/day/2026-06-17"  # a Day of the fortnight, read in the pool (`own_slot`)
+
+
+def _handlers(monkeypatch: pytest.MonkeyPatch) -> threading.Semaphore:
+    """Released once for every connection whose handler has finished."""
+    handled = threading.Semaphore(0)
+    real = serve.Server.process_request_thread
+
+    def process_request_thread(self: serve.Server, *args: Any) -> None:
+        try:
+            real(self, *args)
+        finally:
+            handled.release()
+
+    monkeypatch.setattr(serve.Server, "process_request_thread", process_request_thread)
+    return handled
+
+
+def _serving(lb: Logbook) -> serve.Server:
+    """A server over the persona's record whose limit is never what ends a request here."""
+    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=within(60))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _close(server: serve.Server) -> None:
+    server.shutdown()
+    server.server_close()
+
+
+def _held(
+    monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, then: Any = None
+) -> tuple[threading.Event, threading.Event]:
+    """`owner.name` held at its first line until `go` is set (`entered` says it got there); then the
+    real one runs, or `then`, when given, answers in its place."""
+    entered, go = threading.Event(), threading.Event()
+    real = getattr(owner, name)
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        go.wait(within(10))
+        return then(*args, **kwargs) if then is not None else real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, held)
+    return entered, go
+
+
+def _received(sock: socket.socket) -> bytes:
+    """Every byte the server sent on `sock` until it closed it (or reset it, or stopped sending)."""
+    got = b""
+    try:
+        while chunk := sock.recv(65536):
+            got += chunk
+    except (ConnectionResetError, ConnectionAbortedError, TimeoutError):
+        pass
+    return got
+
+
+def _get_line(port: int, path: str) -> bytes:
+    return f"GET {path} HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\nConnection: close\r\n\r\n".encode()
+
+
+@pytest.mark.parametrize("door", ["moved", "quick"])
+def test_an_answer_that_reads_nothing_is_not_sent_once_the_server_closed(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """`Site.moved` (an old address's door) and `Site.quick` (a built page) answer on the request's
+    own thread, without a reading: a server that closes while either is found sends nothing, and logs
+    nothing."""
+    answers = {
+        "moved": lambda *_a, **_k: serve.Response(301, b"", location="/life"),
+        "quick": lambda *_a, **_k: serve.Response(200, b"<p>built</p>"),
+    }
+    entered, go = _held(monkeypatch, serve.Site, door, then=answers[door])
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    with socket.create_connection((LOOPBACK, port), timeout=within(5)) as sock:
+        sock.sendall(_get_line(port, "/days" if door == "moved" else "/people"))
+        assert entered.wait(within(5)), f"the request reached Site.{door}"
+        logged = stderr.getvalue()
+        _close(server)
+        go.set()
+        got = _received(sock)
+        assert handled.acquire(timeout=within(5)), "the request's handler finished"
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+@pytest.mark.parametrize("at", ["finished", "send_response"])
+def test_a_reading_that_ends_as_the_server_closes_is_not_answered(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    """A page read to its end, the close coming after the reading's last look at `closing`: at the
+    reading's end (`Server.finished`), or at the very first line of the answer (`send_response`). The
+    page is never sent and its access line never written."""
+    owner = serve.Server if at == "finished" else serve.Handler
+    entered, go = _held(monkeypatch, owner, at)
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    with socket.create_connection((LOOPBACK, port), timeout=within(5)) as sock:
+        sock.sendall(_get_line(port, DAY))
+        assert entered.wait(within(10)), f"the Day was read and reached {at}"
+        logged = stderr.getvalue()
+        _close(server)
+        go.set()
+        got = _received(sock)
+        assert handled.acquire(timeout=within(5)), "the request's handler finished"
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+def _star(port: int) -> tuple[str, bytes]:
+    """The Day's Star form as its page posts it: a body the Library acts on, a line written."""
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(30))
+    try:
+        connection.request("GET", f"/day/{walk.WEDNESDAY}", headers={"Host": f"{LOOPBACK}:{port}"})
+        reply = connection.getresponse()
+        page = reply.read().decode("utf-8")
+    finally:
+        connection.close()
+    assert reply.status == 200
+    star = walk._forms(page, "star")[0]
+    return star.action, urlencode({**star.fields, "act": "star"}).encode("utf-8")
+
+
+def _post(port: int, path: str, body: bytes, *extra: str) -> bytes:
+    headers = [
+        f"Host: {LOOPBACK}:{port}",
+        f"Origin: http://{LOOPBACK}:{port}",
+        "Content-Type: application/x-www-form-urlencoded",
+        f"Content-Length: {len(body)}",
+        "Connection: close",
+        *extra,
+    ]
+    return f"POST {path} HTTP/1.1\r\n{''.join(h + chr(13) + chr(10) for h in headers)}\r\n".encode() + body
+
+
+def test_a_form_that_arrives_as_the_server_closes_writes_nothing(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Star posted to a server that closes before the form is read: refused before its body is read
+    or anything written (`Site.write` is never called, the record's head stays where it was), with no
+    answer and no line in the log."""
+    writes: list[str] = []
+    real_write = serve.Site.write
+
+    def write(self: serve.Site, path: str, *args: Any, **kwargs: Any) -> serve.Response:
+        writes.append(path)
+        return real_write(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(serve.Site, "write", write)
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    path, body = _star(port)
+    assert handled.acquire(timeout=within(5)), "the Day's GET finished"
+    real_gate = serve.Site.gate
+    entered, go = threading.Event(), threading.Event()
+
+    def gate(self: serve.Site, asked: Any, port: int, post: bool = False) -> serve.Response | None:
+        if post:  # the POST held at its first look, before its body is read
+            entered.set()
+            go.wait(within(10))
+        return real_gate(self, asked, port, post=post)
+
+    monkeypatch.setattr(serve.Site, "gate", gate)
+    head = str(lb.meta["head"])
+    with socket.create_connection((LOOPBACK, port), timeout=within(5)) as sock:
+        sock.sendall(_post(port, path, body))
+        assert entered.wait(within(5)), "the form reached the gate"
+        logged = stderr.getvalue()
+        _close(server)
+        go.set()
+        got = _received(sock)
+        assert handled.acquire(timeout=within(5)), "the form's handler finished"
+    assert writes == [], "Site.write was reached after the close"
+    assert str(lb.meta["head"]) == head, "a line was written after the close"
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+def test_a_form_written_as_the_server_closes_is_done_before_the_close_ends_and_is_not_answered(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Star already being written when the close comes is let finish, never cut halfway, and
+    `server_close` returns only once it has: nothing is written after the close. Its answer is never
+    sent, nor logged."""
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    path, body = _star(port)
+    assert handled.acquire(timeout=within(5)), "the Day's GET finished"
+    written = threading.Event()
+    real_write = serve.Site.write
+
+    def write(*args: Any, **kwargs: Any) -> serve.Response:
+        try:
+            return real_write(*args, **kwargs)
+        finally:
+            written.set()
+
+    entered, go = _held(monkeypatch, serve.Site, "write", then=write)
+    head = str(lb.meta["head"])
+    closed_after_the_write: list[bool] = []
+
+    def closer() -> None:
+        _close(server)
+        closed_after_the_write.append(written.is_set())
+
+    with socket.create_connection((LOOPBACK, port), timeout=within(5)) as sock:
+        sock.sendall(_post(port, path, body))
+        assert entered.wait(within(5)), "the form reached Site.write"
+        logged = stderr.getvalue()
+        closing = threading.Thread(target=closer, daemon=True)
+        closing.start()
+        assert _until(server.closing.is_set, within(5)), "the server began to close"
+        go.set()
+        closing.join(within(10))
+        assert not closing.is_alive(), "the close ended"
+        got = _received(sock)
+        assert handled.acquire(timeout=within(5)), "the form's handler finished"
+    assert closed_after_the_write == [True], "server_close returned while the form was still written"
+    assert str(lb.meta["head"]) != head, "the form under way when the close came was written"
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+@pytest.mark.parametrize("second", ["malformed", "expect-100"])
+def test_a_kept_connection_is_answered_nothing_and_logs_nothing_after_the_close(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """A connection kept alive across the close sends one more request: one `http.server` answers on
+    its own (a 400 for a request line that is not one, which writes its access line, or the `100
+    Continue` a POST that expects one is sent before its body). The closed server sends neither, and
+    logs nothing."""
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(5))
+    try:
+        connection.request("GET", "/favicon.ico", headers={"Host": f"{LOOPBACK}:{port}"})
+        reply = connection.getresponse()
+        reply.read()
+        assert reply.status == 204 and not reply.will_close
+        sock = connection.sock
+        assert sock is not None
+        logged = stderr.getvalue()
+        _close(server)
+        if second == "malformed":
+            sock.sendall(b"NOT A REQUEST AT ALL\r\n\r\n")
+        else:
+            sock.sendall(
+                _post(port, "/star", b"", "Expect: 100-continue").replace(
+                    b"Content-Length: 0", b"Content-Length: 5"
+                )
+            )
+        got = _received(sock)
+        assert handled.acquire(timeout=within(5)), "the connection's handler finished"
+    finally:
+        connection.close()
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
