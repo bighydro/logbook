@@ -591,3 +591,99 @@ def test_a_kept_connection_is_answered_nothing_and_logs_nothing_after_the_close(
         connection.close()
     assert got == b"", f"answered after the close: {got[:80]!r}"
     assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+def test_a_kept_connection_waiting_for_its_next_request_ends_at_the_close(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection kept alive and idle when the server closes is shut by the close: its handler ends
+    at once, not at the idle limit (`IDLE_S`, 60 s, never scaled here), and nothing is sent on it."""
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=within(5))
+    try:
+        connection.request("GET", "/favicon.ico", headers={"Host": f"{LOOPBACK}:{port}"})
+        reply = connection.getresponse()
+        reply.read()
+        assert reply.status == 204 and not reply.will_close
+        sock = connection.sock
+        assert sock is not None
+        logged = stderr.getvalue()
+        began = time.monotonic()
+        _close(server)
+        assert handled.acquire(timeout=within(5)), "the kept connection's handler ended at the close"
+        assert time.monotonic() - began < serve.IDLE_S / 2, "ended by the close, not the idle limit"
+        got = _received(sock)
+    finally:
+        connection.close()
+    assert got == b"", f"sent after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+def test_a_form_whose_body_is_still_coming_at_the_close_ends_there_unwritten(
+    lb: Logbook, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Star whose body has not all arrived when the server closes: the close cuts its reading off (the
+    handler ends at once, not when the socket's idle limit runs out), nothing is written and nothing
+    answered."""
+    writes: list[str] = []
+    real_write = serve.Site.write
+
+    def write(self: serve.Site, path: str, *args: Any, **kwargs: Any) -> serve.Response:
+        writes.append(path)
+        return real_write(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(serve.Site, "write", write)
+    handled = _handlers(monkeypatch)
+    server = _serving(lb)
+    port = int(server.server_address[1])
+    path, body = _star(port)
+    assert handled.acquire(timeout=within(5)), "the Day's GET finished"
+    passed = threading.Event()
+    real_gate = serve.Site.gate
+
+    def gate(self: serve.Site, asked: Any, port: int, post: bool = False) -> serve.Response | None:
+        try:
+            return real_gate(self, asked, port, post=post)
+        finally:
+            if post:
+                passed.set()
+
+    monkeypatch.setattr(serve.Site, "gate", gate)
+    head = str(lb.meta["head"])
+    with socket.create_connection((LOOPBACK, port), timeout=within(5)) as sock:
+        whole = _post(port, path, body)
+        sock.sendall(whole[: len(whole) - len(body) // 2])  # the head and half the body
+        assert passed.wait(within(5)), "the form passed the gate: its body is read next"
+        logged = stderr.getvalue()
+        began = time.monotonic()
+        _close(server)
+        assert handled.acquire(timeout=within(5)), "the form's handler ended at the close"
+        assert time.monotonic() - began < serve.IDLE_S / 2, "ended by the close, not the idle limit"
+        got = _received(sock)
+    assert writes == [] and str(lb.meta["head"]) == head, "nothing written after the close"
+    assert got == b"", f"answered after the close: {got[:80]!r}"
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
+def test_a_watchdog_stopped_while_it_asks_says_nothing_and_stays() -> None:
+    """The server closes (and stops its watchdog) while the watchdog is asking it: the unanswered ask
+    that follows is the close's, not a stuck server's, so the watchdog writes no stack and does not
+    leave, even on the silence that would have been its last."""
+    left = threading.Event()
+    said: list[str] = []
+    asked = threading.Event()
+    dog = serve.Watchdog(1, stuck=left.set, every_s=0.01, after=1, say=said.append)
+
+    def answers() -> bool:  # the close comes while it asks, and the ask goes unanswered
+        dog.stop()
+        asked.set()
+        return False
+
+    dog.answers = answers  # type: ignore[method-assign]
+    dog.start()
+    assert asked.wait(within(5))
+    dog._thread.join(within(5))
+    assert not dog._thread.is_alive()
+    assert said == [] and not left.is_set(), "nothing said and no leaving after the stop"
