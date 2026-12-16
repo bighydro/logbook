@@ -281,13 +281,15 @@ the header every page carries: its three faces, bundled with the package under t
 License and served by the server itself at `/font/NAME` (every page's policy allows fonts from the
 server and nowhere else, `font-src 'self'`). The one image is a Day's thumbnail of a photo, served from
 `/photo/ID` out of the record's own attachment store ([below](#the-day--photos-the-track-the-line-the-week)):
-the Day's policy allows images from the server and nowhere else (`img-src 'self'`), every other
-page's allows none. A script is inline on three pages, each named by its hash in that page's
+the Day's policy allows images from the server and nowhere else (`img-src 'self'`), and so does a
+journey's relive page, for its day's photos and its day's map ([below](#relive-a-journey)); every other
+page's allows none. A script is inline on four pages, each named by its hash in that page's
 `Content-Security-Policy` and by nothing else: a dozen lines for the Places page's three keys; on a
 Day when this machine can hear a recording, a score of lines for its *Record* button, which records
 with the browser's own recorder and sends the recording with the form, never by a fetch (the policy
-has no `connect-src`); and the World page's canvas, whose data are two JSON blocks a browser never
-runs. Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
+has no `connect-src`); the World page's canvas, whose data are two JSON blocks a browser never
+runs; and the relive page's keys and swipe, a dozen lines that follow the page's own links to the day
+before and after. Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
 browser what the markup already does, so a payload that carried markup could not make a page fetch
 from elsewhere even if the escaping here were wrong (every value is escaped). The test renders every
 page and checks each attribute that can hold a URL, the inline style, each script and the headers.
@@ -1128,6 +1130,43 @@ days still names it after a recompute has moved its bounds. A name is never read
 prose: only the label and the id make a note a name. A form from a page older than the record,
 naming a journey that is no longer one, is a `409`; a blank name a `400`; nothing written either way.
 
+## Relive a journey
+
+`/journeys/FIRST/LAST/relive` plays a journey back one day at a time, from its first day to the day you
+came home; the journey's page links to it (*relive it*). `?day=YYYY-MM-DD` opens one of its days. Each
+day shows:
+
+- **the map**: the day's track, drawn by the server from your map file ([the map](map.md)) as an image
+  the page loads with its day, `/journeys/FIRST/LAST/relive/map/DAY.svg`. When no map file is set, or
+  the journey lies outside it, the track is drawn on a plain canvas in the page and one sentence says
+  why: *This journey lies outside the map file, so its track is drawn on a plain canvas.*
+- **the photos**: each photo of the day is a numbered pin on the map where it was taken, and its
+  thumbnail, with the same number, sits under the map. A thumbnail loads only when its day is shown,
+  from `/photo/ID` as the Day's do; a photo whose pixels are not on this machine is counted, never a
+  broken image. The star on each is the Day's star (`logbook star`), and it returns you to this day.
+- **who was there**: the people confirmed at the day's stays, each a link to their page, and the ones
+  only proposed apart, in grey.
+- **the draft**: the day's draft, if a model wrote one, under it in pencil and headed as a draft
+  ([dream](dream.md)); a draft the `dream` entry no longer allows is the row that says so.
+
+The right arrow key or a swipe to the left goes to the next day, the left arrow or a swipe to the right
+to the day before. That is the page's one script, allowed by its hash: it only follows the page's own
+*next* and *previous* links, which work without it too. The page reads; the only act on it is the star.
+To name the journey, use the field on the journey's page.
+
+**The track, simplified once.** The first time a journey's relive page opens, the server simplifies every
+day's track (to 25 metres, at most 300 points a day) and keeps the result in one file beside the built
+pages, in the cache folder (`<cache dir>/logbook/<owner_id>/relive/`), never in the record. A later
+head simplifies it again. A sealed record keeps none unless `plaintext_cache` is on
+([built ahead](#built-ahead)).
+
+**For an agent.** `/journeys/FIRST/LAST/relive.json?day=YYYY-MM-DD` is the same day as JSON: the journey,
+its days, where the track is drawn, and the day's track, box, photos, people and draft.
+
+**Budgets**, held by `tests/test_relive.py` on the four synthetic years (the 89 days of the Bergen
+winter): a day's page under 40 KB and its JSON under 20 KB; the first day under 2 seconds cold, every
+other day under half a second; a day's map under 300 KB, as every map is.
+
 ## Life
 
 `/life` is the second door of RFC 0047 (§4.2): where you are in your life, and what it is for, and the
@@ -1346,7 +1385,7 @@ Not an editor: the pages write nothing but the namings, the reviews, an org's or
 the notes kept at the close, the signature, the stars and the company said above, and the captain's other words — a note, a
 confirmation of a line — go through the CLI as lines in the record, which the next page reads. Not a
 web application: no framework, no build step, no
-state but the record, and two inline scripts, a dozen lines for three keys and a score for one
-button. Not the circle (ADR 0009): a page
+state but the record, and a few inline scripts, each named by its hash: a dozen lines for three keys,
+a score for one button, the World's canvas and the relive page's keys and swipe. Not the circle (ADR 0009): a page
 here is for the owner's eyes on the owner's machine; a shared page is a signed bundle, and that is
 another layer.

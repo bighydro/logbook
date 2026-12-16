@@ -414,3 +414,23 @@ follows here.
 
     **Decided:** reserved and empty, in the header between Places and Ask (§6, §11). `/assets` stays
     in the gear until Holdings is built.
+
+## Amendment 2026-12-16: a journey's relive page
+
+Asked by the captain on 16 December 2026, for relive mode (`/journeys/FIRST/LAST/relive`, a journey
+played back one day at a time). It adds one page to the rules of §3 and §8. It changes no line, no
+envelope and no SPEC, and it adds nothing to the record's state.
+
+1. **Its script.** The relive page carries one inline script, named by its SHA-256 hash in the page's
+   `Content-Security-Policy` and by nothing else, as the World page's is. The script only follows the
+   page's own links to the day before and after, on an arrow key or a swipe. It fetches nothing (the
+   policy has no `connect-src`) and writes nothing, and the page works without it. Its policy allows
+   images from the server alone (`img-src 'self'`), as the Day's does: the day's photos from
+   `/photo/ID`, and the day's map drawn from the map file at `/journeys/FIRST/LAST/relive/map/DAY.svg`.
+2. **Its budget.** On the four synthetic years of the tests (the 89 days of the longest journey), a
+   day's page is under 40 KB of HTML and its JSON twin under 20 KB. The first day renders in under
+   2 seconds cold, and every later day in under half a second. A day's map stays under the map
+   renderer's 300 KB. `tests/test_relive.py` fails above any of these.
+3. **What it keeps.** Under §8's second rule, the journey's track, simplified the first time its relive
+   page opens, is kept in one file beside the built pages in the cache folder, never in the record. A
+   sealed record keeps it only when `plaintext_cache` is on, as it does the built pages (§15, 11).
