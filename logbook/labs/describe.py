@@ -99,14 +99,15 @@ class ModelMissing(Exception):
 
 class Engine(Protocol):
     """A local vision model: `describe` is its text for one image and one prompt, sampled at
-    temperature 0."""
+    temperature 0, at most `max_tokens` long (`MAX_TOKENS` when not given). An engine that can say
+    how many tokens its last answer took keeps it in `last_tokens`."""
 
     name: str
     model: str
 
     def ready(self) -> bool: ...
     def fetch(self) -> None: ...
-    def describe(self, image: Path, prompt: str) -> str: ...
+    def describe(self, image: Path, prompt: str, max_tokens: int | None = None) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -328,6 +329,25 @@ def parse(text: str) -> dict[str, Any] | None:
     return None
 
 
+def salvage(text: str) -> dict[str, Any] | None:
+    """What a model's answer cut short holds: its first object, closed after its last complete field,
+    or None when no field before the cut is complete. A model stops at its token limit wherever it is,
+    often in a list near the end; the fields before the cut are whole and are kept."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    body = text[start:]
+    cuts = [m.start() for m in re.finditer(",", body)]
+    for at in reversed(cuts[-400:]):  # a few hundred tries at most, however long the answer
+        try:
+            data = json.loads(body[:at] + "}")
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
 def description_of(text: str, faces: Sequence[str]) -> Description | None:
     """The description in an answer, or None: `description` a non-empty string (whitespace
     collapsed), `things` a list of strings (or one comma-separated string), each cleaned to a short
@@ -538,6 +558,7 @@ class MlxVlm:
     def __init__(self, model: str, mlx: Any, importer: Callable[[str], Any]) -> None:
         self.model, self._mlx, self._import = model, mlx, importer
         self._loaded: tuple[Any, Any, Any] | None = None
+        self.last_tokens: int | None = None  # how many tokens the last answer took, when the runner says
         with contextlib.suppress(ImportError, AttributeError):
             importer("pillow_heif").register_heif_opener()
 
@@ -547,7 +568,7 @@ class MlxVlm:
     def fetch(self) -> None:
         transcribe.download(self._import, self.model)
 
-    def describe(self, image: Path, prompt: str) -> str:
+    def describe(self, image: Path, prompt: str, max_tokens: int | None = None) -> str:
         if self._loaded is None:
             model, processor = self._mlx.load(self.model)
             config = self._import("mlx_vlm.utils").load_config(self.model)
@@ -557,8 +578,16 @@ class MlxVlm:
             processor, config, prompt, num_images=1
         )
         out = self._mlx.generate(
-            model, processor, chat, image=[str(image)], max_tokens=MAX_TOKENS, temperature=0.0, verbose=False
+            model,
+            processor,
+            chat,
+            image=[str(image)],
+            max_tokens=max_tokens if max_tokens is not None else MAX_TOKENS,
+            temperature=0.0,
+            verbose=False,
         )
+        tokens = getattr(out, "generation_tokens", None)  # mlx-vlm's result says it; a plain string does not
+        self.last_tokens = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None
         return str(getattr(out, "text", out))
 
 

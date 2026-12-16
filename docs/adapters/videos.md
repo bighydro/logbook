@@ -163,6 +163,19 @@ and the date or time a camcorder burned into the picture; never a person's name,
 place. Each frame is deleted as soon as it is read: the descriptions are kept in the scene's draft, the
 pixels nowhere.
 
+A frame's answer may run to 512 tokens, more than a photo's 200: it lists every text in the picture and
+a dozen things, and at 200 one frame in three was cut off before its end (issue #501). An answer that is
+cut off anyway keeps its fields that were complete before the cut, the description among them. A frame
+whose answer still gives nothing is asked once more with a shorter prompt (a sentence, the season, up to
+five signs, the stamp). The closing lines count each way a frame gave nothing, by its second answer:
+`frames no json` (no object could be read), `frames no description` (an object without one), `frames
+empty description`; and beside them `frames cut short` (kept from an answer cut at the limit), `frames
+at token limit` (answers that used every token, when the engine says) and `frames described on retry`.
+The shape of every answer that gave nothing, and none of its words, goes to `state/videos-frames.jsonl`:
+the video line, the frame's offset, which prompt, why, its length in characters and tokens, whether it
+opened and closed an object, which of the expected keys it had and how many others. That file is
+bookkeeping: never the record, never a backup.
+
 ## What `videos infer` writes
 
 For each cached file not yet inferred under these models, prompt and scene settings, oldest in the

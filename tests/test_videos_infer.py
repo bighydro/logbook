@@ -179,7 +179,7 @@ class FakeVision:
     def fetch(self) -> None:
         raise AssertionError("videos infer never fetches a model")
 
-    def describe(self, image: Path, prompt: str) -> str:
+    def describe(self, image: Path, prompt: str, max_tokens: int | None = None) -> str:
         self.prompts.append(prompt)
         seen = json.loads(image.read_text(encoding="utf-8"))
         seen.pop("at", None)
@@ -495,7 +495,7 @@ def test_a_model_that_fails_on_a_scene_is_one_sentence_and_the_file_stays_in_the
     lb: Logbook, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Failing(FakeVision):
-        def describe(self, image: Path, prompt: str) -> str:
+        def describe(self, image: Path, prompt: str, max_tokens: int | None = None) -> str:
             if "frame-3-" in image.name:
                 raise RuntimeError("out of memory")
             return super().describe(image, prompt)
@@ -687,7 +687,7 @@ def test_a_frame_answer_that_is_not_json_is_no_frame() -> None:
 class OffsetVision(FakeVision):
     """Reads no pixel: says what the generated tape shows at the frame's offset (its file name)."""
 
-    def describe(self, image: Path, prompt: str) -> str:
+    def describe(self, image: Path, prompt: str, max_tokens: int | None = None) -> str:
         offset = float(image.stem.rsplit("-", 1)[1])
         signs, stamp = ([], None)
         if 6.0 <= offset < 12.0:
