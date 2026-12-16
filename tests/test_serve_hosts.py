@@ -56,7 +56,9 @@ class Served:
 
         self.site.quick = counted_quick  # type: ignore[method-assign]
         self.site.current = counted_current  # type: ignore[method-assign]
-        self.server = serve.Server(0, self.site)
+        # the page's limit (`serve.LIMIT_S`, 15 s) scaled as every wait of the suite is: a slow runner
+        # reading a whole door (`/places` behind `/world`) for 15 s answered 503 (`still_reading`)
+        self.server = serve.Server(0, self.site, limit_s=within(serve.LIMIT_S))
         self.port = int(self.server.server_address[1])
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
