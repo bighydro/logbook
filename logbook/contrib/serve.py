@@ -142,7 +142,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as FuturesCancelled
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
@@ -6091,8 +6091,10 @@ class Handler(BaseHTTPRequestHandler):
         a recording as `multipart/form-data`, to a Day only, up to `AUDIO_BYTES`), then `Site.write`
         with the connection's address and the Origin header, which decide whether it is answered at
         all. Before any of it, the request is this machine's or the phone's (`Site.gate`), or it is
-        refused with nothing read. A closing server (`Server.closing`) reads none of it, writes nothing
-        and answers nothing; a form it already writes is let finish (`Server.writes`), unanswered."""
+        refused with nothing read. A closing server (`Server.closing`) answers nothing and writes
+        nothing: a request that comes once it is closing has nothing read, a body being read when it
+        closes is cut off there (the close shuts the connection), and a form it already writes is let
+        finish (`Server.writes`), unanswered."""
         assert isinstance(self.server, Server)
         server = self.server
         if server.closing.is_set():  # closing: nothing read, nothing written, nothing answered
@@ -6289,13 +6291,6 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):  # a timeout, a reset, a closed file: the connection closes as it is
             pass
 
-    def finish(self) -> None:
-        """A connection that ends with a request's body unread (`http.server`'s own errors, a 501 for
-        a method it does not serve, close one so) is closed gracefully as a refusal is (`_drain`)."""
-        if self.close_connection:
-            self._drain()
-        super().finish()
-
     def end_headers(self) -> None:
         """Every answer, `http.server`'s own errors among them, says no page may be framed."""
         self.send_header("X-Frame-Options", "DENY")
@@ -6313,44 +6308,41 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, response: Response, body: bool) -> None:
         """The answer, or nothing when the browser has gone: a broken pipe (or any failure of the
         socket, a timeout among them) is the browser's leaving, never a traceback in the log. Nothing
-        either once the server is closing (`_answering`)."""
-        with self._answering() as answering:
-            if not answering:
-                return
-            try:
-                self.send_response(response.status)
-                for name, value in response.headers.items():
-                    self.send_header(name, value)
-                if self.close_connection:  # the browser is told, so it sends nothing more on this one
-                    self.send_header("Connection", "close")
-                self.end_headers()
-                if body and response.status not in (204, 304):
-                    self.wfile.write(response.body)
-            except OSError:
-                self.close_connection = True
+        either once the server is closing (`_may_answer`)."""
+        if not self._may_answer():
+            return
+        try:
+            self.send_response(response.status)
+            for name, value in response.headers.items():
+                self.send_header(name, value)
+            if self.close_connection:  # the browser is told, so it sends nothing more on this one
+                self.send_header("Connection", "close")
+            self.end_headers()
+            if body and response.status not in (204, 304):
+                self.wfile.write(response.body)
+        except OSError:
+            self.close_connection = True
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """`http.server`'s own errors (a request line that is not one, a method it does not serve), as
         every answer: nothing once the server is closing, and no traceback for a browser that left."""
-        with self._answering() as answering:
-            if not answering:
-                return
-            try:
-                super().send_error(code, message, explain)
-            except OSError:
-                self.close_connection = True
+        if not self._may_answer():
+            return
+        try:
+            super().send_error(code, message, explain)
+        except OSError:
+            self.close_connection = True
 
     def handle_expect_100(self) -> bool:
         """The `100 Continue` a request that expects one is sent before its body: an answer too, so
         none once the server is closing, and the request goes no further."""
-        with self._answering() as answering:
-            if not answering:
-                return False
-            try:
-                return super().handle_expect_100()
-            except OSError:
-                self.close_connection = True
-                return False
+        if not self._may_answer():
+            return False
+        try:
+            return super().handle_expect_100()
+        except OSError:
+            self.close_connection = True
+            return False
 
     def log_message(self, format: str, *args: Any) -> None:
         """The access line, and every line `http.server` logs: none once the server is closing, looked
@@ -6371,24 +6363,34 @@ class Handler(BaseHTTPRequestHandler):
         server = self._served()
         return server is not None and server.closing.is_set()
 
-    @contextlib.contextmanager
-    def _answering(self) -> Iterator[bool]:
-        """Whether this connection may be answered: looked at under the server's lock immediately
-        before the answer, and the connection counted as answered while it is, so a close that comes
-        in the middle shuts its socket and nothing more is sent (`Server.answers`). False, and the
-        connection closed, once the server is closing."""
+    def _may_answer(self) -> bool:
+        """Whether this connection may be answered: `closing` looked at under the server's lock
+        immediately before the answer (`Server.answers`). A close that comes after it has shut this
+        connection, so nothing more is sent. False, and the connection closed, once the server is
+        closing."""
         server = self._served()
-        if server is None:
-            yield True
-            return
-        if not server.answers(self.connection):
-            self.close_connection = True
-            yield False
-            return
+        if server is None or server.answers():
+            return True
+        self.close_connection = True
+        return False
+
+    def setup(self) -> None:
+        """The connection counted as open (`Server.opened`), so a close shuts it wherever its handler
+        is: waiting for the next request, reading a body, or answering."""
+        super().setup()
+        if (server := self._served()) is not None:
+            server.opened(self.connection)
+
+    def finish(self) -> None:
+        """A connection that ends with a request's body unread (`http.server`'s own errors, a 501 for
+        a method it does not serve, close one so) is closed gracefully as a refusal is (`_drain`)."""
         try:
-            yield True
+            if self.close_connection:
+                self._drain()
+            super().finish()
         finally:
-            server.answered(self.connection)
+            if (server := self._served()) is not None:
+                server.ended(self.connection)
 
 
 def own_slot(path: str) -> bool:
@@ -6416,13 +6418,13 @@ class Server(ThreadingHTTPServer):
         self.day_pool = ThreadPoolExecutor(max_workers=DAY_RENDERS, thread_name_prefix="logbook-read-day")
         # set once, by `server_close`, under `lock`: from then on nothing is read, written, answered or
         # logged. Under the same lock, what is under way: the readings, each by its token (stopped at
-        # the close), the connections being answered (shut at the close), the forms being written
+        # the close), the connections open (shut at the close), the forms being written
         # (waited for, `WRITE_WAIT_S`)
         self.closing = threading.Event()
         self.lock = threading.Lock()
         self.quiet = threading.Condition(self.lock)  # a form's write ended
         self.reading: set[cancel.Token] = set()
-        self.answering: set[socket.socket] = set()
+        self.connections: set[socket.socket] = set()
         self.writing = 0
         super().__init__((HOST, port), Handler)
 
@@ -6438,18 +6440,24 @@ class Server(ThreadingHTTPServer):
         with self.lock:
             self.reading.discard(token)
 
-    def answers(self, connection: socket.socket) -> bool:
-        """`connection` counted as being answered, until `answered`; False when the server is closing,
-        and nothing may be sent on it."""
+    def answers(self) -> bool:
+        """Whether an answer may go now: False once the server is closing. Looked at under `lock`, so
+        an answer either begins before the close (which then shuts its connection) or not at all."""
+        with self.lock:
+            return not self.closing.is_set()
+
+    def opened(self, connection: socket.socket) -> None:
+        """`connection` counted as open, until `ended`; shut at once when the server is closing."""
         with self.lock:
             if self.closing.is_set():
-                return False
-            self.answering.add(connection)
-            return True
+                with contextlib.suppress(OSError):
+                    connection.shutdown(socket.SHUT_RDWR)
+            else:
+                self.connections.add(connection)
 
-    def answered(self, connection: socket.socket) -> None:
+    def ended(self, connection: socket.socket) -> None:
         with self.lock:
-            self.answering.discard(connection)
+            self.connections.discard(connection)
 
     def writes(self) -> bool:
         """A form's write counted as under way, until `wrote`; False when the server is closing, and
@@ -6486,15 +6494,16 @@ class Server(ThreadingHTTPServer):
     def server_close(self) -> None:
         """Closed: from here nothing is read, written, answered or logged (`closing`, set under `lock`,
         which every answer and every logged line looks at immediately before it goes). Every reading
-        under way is stopped (its request leaves without an answer), every answer under way has its
-        connection shut, so nothing more of it is sent, and a form already being written is let
+        under way is stopped (its request leaves without an answer), every open connection is shut, so
+        nothing more is sent on it, nor read (a kept connection's handler, waiting for its next request,
+        ends at once; so does a body being read), and a form already being written is let
         finish, for at most `WRITE_WAIT_S`, and never answered. Then the pools shut and the socket
         closed."""
         with self.lock:
             self.closing.set()
             for token in self.reading:
                 token.cancel("the server is closing")
-            for connection in self.answering:
+            for connection in self.connections:
                 with contextlib.suppress(OSError):
                     connection.shutdown(socket.SHUT_RDWR)
             self.quiet.wait_for(lambda: self.writing == 0, timeout=WRITE_WAIT_S)
@@ -6566,6 +6575,8 @@ class Watchdog:
     def _run(self) -> None:
         while not self._stop.wait(self.every_s):
             self.misses = 0 if self.answers() else self.misses + 1
+            if self._stop.is_set():  # stopped while it asked: the server is closing, and says nothing
+                return
             if self.misses >= self.after:
                 self.say(
                     f"serve: no answer from itself in {self.silent_s:g} s, {self.misses} times running;"
