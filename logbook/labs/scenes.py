@@ -66,8 +66,26 @@ says so and proposes nothing. Every sentence cites its evidence: the video line 
 show, the transcript line for what was said, and under `extra.segments` which frames and which time
 range.
 
+**Intro cards** (RFC 0040, amendment of 2026-12-16). A family's tape often opens every recording with a
+card: a few seconds of one flat colour with large text, the year and the place. `find_cards` finds them
+on a third pass of the picture (`media.detail`): a run of `card_min_s` to `card_max_s` at `card_rate`
+frames a second whose detail (the luma's entropy, grain averaged away) is between `card_text` (below it,
+a frame of one colour with nothing on it: a recorder's blue screen, black) and `card_detail`, and still
+(`card_still`). Each candidate's middle frame is shown to the vision model with `CARD_PROMPT`, which asks
+for the text and nothing else; a candidate with no text is no card. The cards then cut the file (`cut`):
+each card opens a recording that runs to the next card, its start the picture's cut at the card when
+there is one within a sample of it, and the scene finder does not cut inside it, because the cards are
+the family's own chapter marks and the finder cuts too often on purpose; the stretch before the first
+card is cut by the finder as before, and a file with no card exactly as before. The card's lines are
+read by the rules (`read_card`): its date as a camera's stamp is (`high`), its place as a place or an
+asset of the registries when it names one, else as written (a `written` place: a name, no coordinate),
+`high`. A year said in the recording's first `head_s` (30 s), in digits or in words, English or German
+(`spoken_years`), is a second piece of evidence: agreeing, a sentence more; disagreeing, the card is
+proposed, the date's confidence `medium`, and both are said. One small still of the card is kept in the
+attachment store (`STILL_WIDTH`), the one picture a video leaves in the record, so the review can show it.
+
 **The draft** (`draft/v1`, RFC 0036): unit `event`, subject the scene (`<video line id>#t=<start>,<end>`),
-source `model:video-rules/1` (the rules wrote the sentences; the two models are named under
+source `model:video-rules/2` (the rules wrote the sentences; the two models are named under
 `extra.models`), tier 2, the highest of what it read (the video line and the transcript), `read_head`
 the head after the transcript was written. Like a dream's draft it is a proposal; unlike it, nothing
 crossed to make it (no line left this machine), so no crossing entry governs it and a crossing carries
@@ -101,9 +119,10 @@ from ..core.chain import Line
 from ..core.store import Logbook, now_utc, retractions
 from . import describe, transcribe
 
-RULES = "video-rules/1"
+RULES = "video-rules/2"  # /1 before the intro cards
 offline = transcribe.offline  # the hub told it is offline, around the engines' import and every read
-SOURCE = videos.DRAFT_SOURCE  # `model:video-rules/1`
+SOURCE = videos.DRAFT_SOURCE  # `model:video-rules/2`
+SOURCES = videos.DRAFT_SOURCES  # every source a scene draft was written under: a new one supersedes either
 PROMPT_NAME = "video-frames/1"
 SHORT_PROMPT_NAME = "video-frames-short/1"  # asked once more of a frame whose first answer gave nothing
 # a frame's answer is longer than a photo's (every text in it, a dozen things): 200 tokens cut one in
@@ -112,6 +131,9 @@ FRAME_TOKENS = 512
 FRAME_KEYS = ("description", "setting", "season", "signs", "stamp", "things")
 # the shape of each answer that gave nothing, none of its words: bookkeeping beside `videos.json`
 FAILED_LOG = Path("state", "videos-frames.jsonl")
+CARD_PROMPT_NAME = "video-card/1"
+STILL_WIDTH = 480  # the card's still, kept: at most this many pixels wide
+STILL_MEDIA = "image/jpeg"
 TRANSCRIPT_SOURCE = "video-transcription"  # heard here, as a memo is; no call: synthesis leaves it out
 TRANSCRIPT_MEDIA = "text/vtt"
 TIER = videos.TIER
@@ -149,6 +171,15 @@ SHORT_PROMPT = (
 )
 
 
+CARD_PROMPT = (
+    "This is one frame of a family's home video, digitised from an old tape; it may be a title card that"
+    ' names a year and a place. Answer with one JSON object and nothing else: {"lines": every line of'
+    " text visible in the picture, top to bottom, each copied exactly as written, or an empty list when"
+    " there is no text}. Copy the text only: do not explain, translate or correct it, and never add a"
+    " year, a name or a place that is not written."
+)
+
+
 class EngineMissing(Exception):
     """An extra this run needs is not installed, or ffmpeg is not on this machine."""
 
@@ -181,6 +212,13 @@ class Settings:
     merge_s: float = 3.0
     short_s: float = 6.0
     frames: tuple[float, ...] = FRAMES
+    card_rate: float = 2.0  # frames a second the detail pass reads
+    card_detail: float = 0.30  # a card's detail is at most this
+    card_text: float = 0.01  # and at least this: below it, one colour with nothing on it
+    card_still: float = 0.05  # two samples of one card differ in detail by no more than this
+    card_min_s: float = 1.0
+    card_max_s: float = 20.0
+    head_s: float = 30.0  # the stretch of a recording whose speech is read for a spoken year
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
@@ -192,14 +230,29 @@ SETTINGS = Settings()
 
 
 @dataclass(frozen=True)
+class Card:
+    """An intro card: where its run of flat, still frames with text begins and ends in the file, the
+    lines the vision model copied from its middle frame (empty until read)."""
+
+    start: float
+    end: float
+    lines: tuple[str, ...] = ()
+
+    @property
+    def frame_s(self) -> float:
+        return round((self.start + self.end) / 2, 2)
+
+
+@dataclass(frozen=True)
 class Scene:
-    """One continuous recording: its number in the file, from 1, its offsets in seconds, and what
-    opened it (`start` for the first; `cut`, `cut and sound`, `silence`)."""
+    """One continuous recording: its number in the file, from 1, its offsets in seconds, what opened
+    it (`start` for the first; `cut`, `cut and sound`, `silence`, `card`), and the card that did."""
 
     n: int
     start: float
     end: float
     opened_by: str
+    card: Card | None = None
 
     @property
     def length(self) -> float:
@@ -316,6 +369,74 @@ def _merge(breaks: Sequence[_Break], merge_s: float) -> list[_Break]:
             continue
         kept.append(b)
     return kept
+
+
+def find_cards(detail: Sequence[tuple[float, float]], settings: Settings = SETTINGS) -> list[Card]:
+    """The candidate intro cards of a file from its detail pass (seconds, detail): every run of
+    `card_min_s` to `card_max_s` of samples between `card_text` and `card_detail`, each within
+    `card_still` of the one before. A candidate is a card only once the vision model reads text on it."""
+    step = 1 / settings.card_rate
+    found: list[Card] = []
+    run: list[tuple[float, float]] = []
+
+    def flat(value: float) -> bool:
+        return settings.card_text <= value <= settings.card_detail
+
+    for t, value in [*sorted(detail), (float("inf"), float("nan"))]:
+        if (
+            flat(value)
+            and run
+            and abs(value - run[-1][1]) <= settings.card_still
+            and t - run[-1][0] <= step * 1.5
+        ) or (flat(value) and not run):
+            run.append((t, value))
+            continue
+        if run:
+            length = run[-1][0] - run[0][0] + step
+            if settings.card_min_s <= length <= settings.card_max_s:
+                found.append(Card(round(run[0][0], 2), round(run[-1][0] + step, 2)))
+        run = [(t, value)] if flat(value) else []
+    return found
+
+
+def cut(
+    duration: float,
+    cuts: Sequence[tuple[float, float]],
+    levels: Sequence[tuple[float, float]],
+    cards: Sequence[Card],
+    settings: Settings = SETTINGS,
+) -> list[Scene]:
+    """The recordings of a file: with no card, `find_scenes`'s scenes; with cards, each card opens a
+    recording that runs to the next card (its start the picture's cut at the card, when a cut of `cut`
+    or more lies within a sample before it), and the stretch before the first card, when it is
+    `merge_s` or longer, is cut by `find_scenes`; else the first card's recording starts the file."""
+    if duration <= 0:
+        return []
+    if not cards:
+        return find_scenes(duration, cuts, levels, settings)
+    step = 1 / settings.card_rate
+    starts = []
+    for card in sorted(cards, key=lambda c: c.start):
+        near = [
+            t for t, score in cuts if score >= settings.cut and card.start - step <= t <= card.start + 0.01
+        ]
+        starts.append((round(max(near) if near else card.start, 2), card))
+    found: list[Scene] = []
+    if starts[0][0] >= settings.merge_s:
+        before = starts[0][0]
+        found = find_scenes(
+            before,
+            [(t, s) for t, s in cuts if t < before],
+            [(t, db) for t, db in levels if t < before],
+            settings,
+        )
+    else:
+        starts[0] = (0.0, starts[0][1])
+    ends = [s for s, _card in starts[1:]] + [round(duration, 2)]
+    for (start, card), end in zip(starts, ends, strict=True):
+        if end > start:
+            found.append(Scene(0, start, end, "card", card))
+    return [Scene(n, s.start, s.end, s.opened_by, s.card) for n, s in enumerate(found, 1)]
 
 
 def frame_times(scene: Scene, settings: Settings = SETTINGS) -> list[float]:
@@ -571,6 +692,123 @@ def _season_of(month: int) -> str:
     return next((s for s, (a, b) in SEASON_MONTHS.items() if a <= month <= b), "winter")
 
 
+# -- a year said aloud --------------------------------------------------------------------------------
+
+EN_UNITS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
+EN_TEENS = {
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}  # fmt: skip
+EN_TENS = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+    "ninety": 90,
+}  # fmt: skip
+DE_UNITS = {
+    "ein": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "fuenf": 5, "sechs": 6, "sieben": 7,
+    "acht": 8, "neun": 9,
+}  # fmt: skip
+DE_TEENS = {
+    "zehn": 10, "elf": 11, "zwölf": 12, "zwoelf": 12, "dreizehn": 13, "vierzehn": 14, "fünfzehn": 15,
+    "fuenfzehn": 15, "sechzehn": 16, "siebzehn": 17, "achtzehn": 18, "neunzehn": 19,
+}  # fmt: skip
+DE_TENS = {
+    "zwanzig": 20, "dreissig": 30, "dreißig": 30, "vierzig": 40, "fünfzig": 50, "fuenfzig": 50,
+    "sechzig": 60, "siebzig": 70, "achtzig": 80, "neunzig": 90,
+}  # fmt: skip
+_DE_TENS = "|".join(sorted(DE_TENS, key=len, reverse=True))
+_DE_UNITS = "|".join(sorted(DE_UNITS, key=len, reverse=True))
+DE_TWO = re.compile(rf"(?:(?P<u>{_DE_UNITS})und)?(?P<t>{_DE_TENS})\Z")
+DE_YEAR = re.compile(r"(?<!\w)(?P<c>neunzehn|zwei)\s?(?P<h>hundert|tausend)(?:\s?und)?(?:\s?(?P<rest>\w+))?")
+DE_ALONE = re.compile(rf"(?<!\w)(?:(?:{_DE_UNITS})und)?(?:{_DE_TENS})(?!\w)")
+SHORT_YEAR = re.compile(r"(?<![\w'\u2019])['\u2019](?P<yy>\d{2})(?![\d\w])")  # '94, with either apostrophe
+
+
+def _de_number(word: str) -> int | None:
+    """A German number from 1 to 99 written as one word (`vierundneunzig`, `zwölf`, `drei`)."""
+    if word in DE_UNITS:
+        return DE_UNITS[word]
+    if word in DE_TEENS:
+        return DE_TEENS[word]
+    found = DE_TWO.match(word)
+    if found is None:
+        return None
+    return DE_TENS[found["t"]] + (DE_UNITS[found["u"]] if found["u"] else 0)
+
+
+def _en_number(words: Sequence[str], i: int) -> tuple[int, int] | None:
+    """An English number from 10 to 99 at `words[i]` (`ninety four`, `twelve`, `eighty`) and the index
+    after it; None when there is none."""
+    if i >= len(words):
+        return None
+    if words[i] in EN_TEENS:
+        return EN_TEENS[words[i]], i + 1
+    if words[i] in EN_TENS:
+        if i + 1 < len(words) and words[i + 1] in EN_UNITS:
+            return EN_TENS[words[i]] + EN_UNITS[words[i + 1]], i + 2
+        return EN_TENS[words[i]], i + 1
+    return None
+
+
+def spoken_years(text: str, today: date, century: int | None = None) -> list[int]:
+    """The years said in `text`, in the order said: four digits (`1994`), English words ("nineteen
+    ninety-four", "two thousand and three", "twenty ten"), German words ("neunzehnhundertvierundneunzig",
+    "zweitausenddrei"); and, only with `century` (a card's, 19 or 20), a year of two said alone ("'94",
+    "ninety-four", "vierundneunzig"). A year before 1950 or after today is none."""
+    found: list[tuple[int, int]] = []  # (position, year)
+    for m in YEAR_WORD.finditer(text):
+        found.append((m.start() * 1000, int(m.group(1))))
+    if century is not None:
+        for m in SHORT_YEAR.finditer(text):
+            found.append((m.start() * 1000, century * 100 + int(m["yy"])))
+    folded = fold(text)
+    words = folded.split()
+    used: set[int] = set()
+    for i, word in enumerate(words):
+        if i in used:
+            continue
+        year = None
+        after = i
+        if word == "nineteen" and (n := _en_number(words, i + 1)) is not None:
+            year, after = 1900 + n[0], n[1]
+        elif word == "twenty" and (n := _en_number(words, i + 1)) is not None and n[0] >= 10:
+            year, after = 2000 + n[0], n[1]
+        elif word == "two" and i + 1 < len(words) and words[i + 1] == "thousand":
+            j = i + 2 + (i + 2 < len(words) and words[i + 2] == "and")
+            if j < len(words) and words[j] in EN_UNITS:
+                year, after = 2000 + EN_UNITS[words[j]], j + 1
+            elif (n := _en_number(words, j)) is not None:
+                year, after = 2000 + n[0], n[1]
+            else:
+                year, after = 2000, i + 2
+        elif century is not None and word in EN_TENS and (n := _en_number(words, i)) is not None:
+            year, after = century * 100 + n[0], n[1]
+        if year is not None:
+            used.update(range(i, after))
+            found.append((len(" ".join(words[:i])) * 1000 + 1, year))
+    spans: list[tuple[int, int]] = []
+    for m in DE_YEAR.finditer(folded):
+        base = 1900 if m["c"] == "neunzehn" and m["h"] == "hundert" else 2000 if m["h"] == "tausend" else None
+        if base is None:
+            continue
+        rest = m["rest"]
+        number = _de_number(rest) if rest else 0
+        if number is None:  # "zweitausend Leute": a number, not a year
+            if base == 2000:
+                continue
+            number = 0
+        found.append((m.start() * 1000 + 2, base + number))
+        spans.append(m.span())
+    if century is not None:
+        for m in DE_ALONE.finditer(folded):
+            if any(a <= m.start() < b for a, b in spans):
+                continue
+            number = _de_number(m.group(0))
+            if number is not None:
+                found.append((m.start() * 1000 + 2, century * 100 + number))
+    years = [y for _at, y in sorted(found) if 1950 <= y <= today.year]
+    return list(dict.fromkeys(years))
+
+
 def _in_season(year: int, season: str) -> When | None:
     months = SEASON_MONTHS.get(season)
     if months is None:
@@ -591,6 +829,9 @@ class Speech:
     text: str
 
 
+WRITTEN = "written"
+
+
 @dataclass(frozen=True)
 class Where:
     """A place of the owner's registries: `place` (a `places.json` name, which is the place's id) or
@@ -601,6 +842,8 @@ class Where:
     label: str
 
     def to_json(self) -> dict[str, Any]:
+        if self.type == WRITTEN:  # a card's place as written: a name, no registry, no coordinate
+            return {"type": WRITTEN, "label": self.label, "source": "card"}
         return {"type": self.type, "id": self.id, "registry": "logbook", "label": self.label}
 
 
@@ -683,6 +926,19 @@ def propose(
     segments: list[Segment] = []
     where, where_confidence = _where(frames, speech, known, owned, segments)
     when, when_confidence = _when(frames, speech, today, segments)
+    return _finish(frames, speech, segments, where, where_confidence, when, when_confidence)
+
+
+def _finish(
+    frames: Sequence[Frame],
+    speech: Sequence[Speech],
+    segments: list[Segment],
+    where: Where | None,
+    where_confidence: str | None,
+    when: When | None,
+    when_confidence: str | None,
+) -> Proposal:
+    """The frames' sentence, then what is proposed, or the sentence that says nothing is."""
     _setting(frames, segments)
     if where is None and when is None:
         segments.append(
@@ -699,6 +955,183 @@ def propose(
     cites = tuple(dict.fromkeys(c for s in segments if s.part in ("where", "when") for c in s.cites))
     segments.append(Segment(f"Proposed: {'; '.join(told)}.", "proposed", cites or ("video",)))
     return Proposal(where, when, confidence, segments, when_confidence)
+
+
+# -- the card ---------------------------------------------------------------------------------------------
+
+
+def parse_card(text: str) -> tuple[str, ...]:
+    """The lines of text the vision model copied from a card's frame (its answer's first JSON object),
+    cleaned; empty when it copied none."""
+    data = describe.parse(text)
+    lines = data.get("lines") if isinstance(data, dict) else None
+    if isinstance(lines, str):
+        lines = [lines]
+    if not isinstance(lines, list):
+        return ()
+    return tuple(dict.fromkeys(w for w in (_words(s, 80) for s in lines[:8]) if w))
+
+
+@dataclass(frozen=True)
+class CardRead:
+    """What the rules read on a card: its date, a place of the registries it names, or else its place
+    as written."""
+
+    lines: tuple[str, ...]
+    when: When | None
+    where: Where | None
+
+    @property
+    def year(self) -> int | None:
+        if self.when is None or self.when.first.year != self.when.last.year:
+            return None
+        return self.when.first.year
+
+
+NOT_A_PLACE = {*SEASON_WORDS, "und", "and", "in", "im", "i", "på", "at", "the", "der", "die", "das"}
+
+
+def read_card(
+    lines: Sequence[str],
+    known: Sequence[places.Place],
+    owned: Sequence[asset_registry.Asset],
+    today: date,
+) -> CardRead:
+    """A card's date, read as a camera's stamp is (`stamp_when`), and its place: a place or an asset of
+    the registries named on it, whole, when exactly one is; else the card's text that is not its date,
+    as written (a `written` place); none when nothing is left."""
+    text = " / ".join(lines)
+    when = stamp_when(text, today)
+    named = {w for w, name in _registry(known, owned) for line in lines if _names(line, name)}
+    if len(named) == 1:
+        return CardRead(tuple(lines), when, next(iter(named)))
+    left = []
+    for line in lines:
+        rest = line
+        for _form, pattern in STAMPS:
+            rest = pattern.sub(" ", rest)
+        rest = re.sub(rf"(?i)(?<![a-zæøåäöü]){_MONTH}(?![a-zæøåäöü])", " ", rest)
+        rest = " ".join(rest.split()).strip(" -\u2013\u2014,.:;/|()")
+        words = fold(rest).split()
+        if rest and any(ch.isalpha() for ch in rest) and not all(w in NOT_A_PLACE for w in words):
+            left.append(rest)
+    label = ", ".join(left)[:80].rstrip(" ,") if left else ""
+    return CardRead(tuple(lines), when, Where(WRITTEN, "", label) if label else None)
+
+
+@dataclass
+class Heard:
+    """A year said in a recording's first `head_s`: which, where, and whether it is the card's."""
+
+    year: int
+    said: list[tuple[float, float]]
+    agrees: bool | None
+
+    def to_json(self) -> dict[str, Any]:
+        return {"year": self.year, "said": [list(s) for s in self.said], "agrees": self.agrees}
+
+
+def propose_card(
+    card: Card,
+    read: CardRead,
+    frames: Sequence[Frame],
+    speech: Sequence[Speech],
+    head: Sequence[Speech],
+    known: Sequence[places.Place],
+    owned: Sequence[asset_registry.Asset],
+    today: date,
+) -> tuple[Proposal, Heard | None]:
+    """Where and when a recording a card opened was filmed: the card's place and date first (`high`),
+    the rest of the recording's evidence for what the card does not say; a year said in its first
+    stretch (`head`) agreeing or not, and when not, the card proposed and both said."""
+    segments = [
+        Segment(
+            f'The intro card at {videos.clock(card.frame_s)} reads "{" / ".join(read.lines)}".',
+            "card",
+            ("video",),
+            (card.frame_s,),
+        )
+    ]
+    where: Where | None
+    where_confidence: str | None
+    when_confidence: str | None
+    if read.where is not None and read.where.type == WRITTEN:
+        where, where_confidence = read.where, "high"
+        segments.append(
+            Segment(
+                f'The card names the place "{read.where.label}", as written: none of your places or assets.',
+                "where",
+                ("video",),
+                (card.frame_s,),
+            )
+        )
+    elif read.where is not None:
+        where, where_confidence = read.where, "high"
+        segments.append(
+            Segment(
+                f"The card names {read.where.label}, of {_kind_word(read.where)}.",
+                "where",
+                ("video",),
+                (card.frame_s,),
+            )
+        )
+    else:
+        where, where_confidence = _where(frames, speech, known, owned, segments)
+    century = read.year // 100 if read.year is not None else None
+    said = [(s, spoken_years(s.text, today, century)) for s in head]
+    said = [(s, ys) for s, ys in said if ys]
+    heard: Heard | None = None
+    when: When | None
+    if read.when is not None:
+        when = read.when
+        when_confidence = "high" if when.precision != "range" else "medium"
+        segments.append(Segment(f"The card's date: {when.text()}.", "when", ("video",), (card.frame_s,)))
+        if said:
+            years = [y for _s, ys in said for y in ys]
+            agrees = all(when.first.year <= y <= when.last.year for y in years)
+            for s, ys in said:
+                fits = all(when.first.year <= y <= when.last.year for y in ys)
+                segments.append(
+                    Segment(
+                        f'At {videos.span(s.start, s.end)} someone says "{_quote(s.text)}":'
+                        f" {', '.join(map(str, ys))}, {'as the card says' if fits else 'not the card'}.",
+                        "when",
+                        ("transcript",),
+                        (),
+                        ((s.start, s.end),),
+                    )
+                )
+            if not agrees:
+                when_confidence = "medium"
+                segments.append(
+                    Segment(
+                        f"The card and what was said disagree: the card's {when.text()} is proposed.",
+                        "when",
+                        ("video", "transcript"),
+                        (card.frame_s,),
+                        tuple((s.start, s.end) for s, _ys in said),
+                    )
+                )
+            heard = Heard(years[0], [(s.start, s.end) for s, _ys in said], agrees)
+    elif said:
+        years = sorted({y for _s, ys in said for y in ys})
+        for s, ys in said:
+            segments.append(
+                Segment(
+                    f'At {videos.span(s.start, s.end)} someone says "{_quote(s.text)}":'
+                    f" {', '.join(map(str, ys))}.",
+                    "when",
+                    ("transcript",),
+                    (),
+                    ((s.start, s.end),),
+                )
+            )
+        when = When(date(years[0], 1, 1), date(years[-1], 12, 31), "year" if len(years) == 1 else "range")
+        when_confidence = "low"
+        heard = Heard(years[0], [(s.start, s.end) for s, _ys in said], None)
+    else:
+        when, when_confidence = _when(frames, speech, today, segments)
+    return _finish(frames, speech, segments, where, where_confidence, when, when_confidence), heard
 
 
 def _where(
@@ -888,10 +1321,10 @@ def _when(
                         )
                     )
     for said in speech:
-        since = set(SINCE_YEAR.findall(said.text))
-        for y in YEAR_WORD.findall(said.text):
-            if int(y) <= today.year and y not in since:
-                years.setdefault(int(y), []).append(
+        since = {int(y) for y in SINCE_YEAR.findall(said.text)}
+        for y in spoken_years(said.text, today):
+            if y not in since:
+                years.setdefault(y, []).append(
                     Segment(
                         f'At {videos.span(said.start, said.end)} someone says "{_quote(said.text)}".',
                         "when",
@@ -960,6 +1393,9 @@ def key_parts(
         "prompt_sha256": hashlib.sha256(PROMPT.encode("utf-8")).hexdigest(),
         "short_prompt_sha256": hashlib.sha256(SHORT_PROMPT.encode("utf-8")).hexdigest(),
         "frame_tokens": FRAME_TOKENS,
+        "card_prompt": CARD_PROMPT_NAME,
+        "card_prompt_sha256": hashlib.sha256(CARD_PROMPT.encode("utf-8")).hexdigest(),
+        "still_width": STILL_WIDTH,
         "speech": {"engine": speech.name, "model": speech.model},
         "vision": {"engine": vision.name, "model": vision.model},
         "settings": settings.to_json(),
@@ -989,6 +1425,7 @@ class Done:
     video: videos.Video
     scenes: int
     proposed: int
+    cards: int
     transcript: bool
     words: int
     seconds: float
@@ -1106,7 +1543,6 @@ def _infer(
     probe = media.probe(job.file)
     cuts = media.cuts(job.file, settings.soft_cut) if probe.video else []
     levels = media.levels(job.file, settings.window_s) if probe.audio else []
-    scenes = find_scenes(probe.duration_s, cuts, levels, settings)
     scratch = job.file.parent / f".infer-{job.file.stem}"
 
     def failed(offset: float, prompt: str, read: Read, tokens: int | None) -> None:
@@ -1129,7 +1565,17 @@ def _infer(
     scratch.mkdir(parents=True, exist_ok=True)
     read: list[tuple[Scene, list[Frame], list[Speech]]] = []
     languages: Counter[str] = Counter()
+    stills: dict[float, bytes] = {}  # a card's start -> its still
     try:
+        cards: list[Card] = []
+        if probe.video:
+            try:
+                cards = _cards(job, media, vision, scratch, settings, report, stills)
+            except media_module.MediaError:
+                _count(report.counts, "cards_unreadable")  # the file is cut without its cards
+            except Exception as e:  # the vision model's own error, as on a scene
+                raise SceneFailed(f"{job.video.name}, its intro cards: {type(e).__name__}: {e}") from e
+        scenes = cut(probe.duration_s, cuts, levels, cards, settings)
         for scene in scenes:
             try:
                 frames = _frames(job.file, scene, media, vision, scratch, settings, report, failed)
@@ -1148,36 +1594,62 @@ def _infer(
         shutil.rmtree(scratch, ignore_errors=True)
     heard = [s for _scene, _frames, said in read for s in said]
     proposed = 0
+    tier = max(TIER, int(job.video.line.get("tier") or TIER))
     with lb.writer():
         transcript_id = _transcript(lb, job.video, heard, speech, languages, len(scenes)) if heard else None
         head = str(lb.meta["head"])
         earlier = standing_drafts(lb, job.video.id)
         lines = []
         for scene, frames, said in read:
-            proposal = propose(frames, said, known, owned, today)
-            proposed += proposal.to_json() is not None
-            lines.append(
-                _draft(
-                    job.video,
-                    scene,
-                    len(scenes),
-                    frames,
-                    said,
-                    proposal,
-                    transcript_id,
-                    head,
-                    under,
-                    speech,
-                    vision,
-                    settings,
-                    earlier,
+            card_extra: dict[str, Any] | None = None
+            spoken: Heard | None = None
+            if scene.card is not None:
+                card_read = read_card(scene.card.lines, known, owned, today)
+                first = [s for s in said if s.start < scene.start + settings.head_s]
+                proposal, spoken = propose_card(
+                    scene.card, card_read, frames, said, first, known, owned, today
                 )
+                card_extra = {
+                    "start_s": scene.card.start,
+                    "end_s": scene.card.end,
+                    "frame_s": scene.card.frame_s,
+                    "lines": list(scene.card.lines),
+                    "year": card_read.year,
+                    "place": card_read.where.label if card_read.where is not None else None,
+                }
+                still = stills.get(scene.card.start)
+                if still is not None:
+                    lb.attach(still, tier)  # tier 2: sealed when the record names recipients
+                    card_extra["image"] = attachments.reference(still, STILL_MEDIA)
+            else:
+                proposal = propose(frames, said, known, owned, today)
+            proposed += proposal.to_json() is not None
+            draft = _draft(
+                job.video,
+                scene,
+                len(scenes),
+                frames,
+                said,
+                proposal,
+                transcript_id,
+                head,
+                under,
+                speech,
+                vision,
+                settings,
+                earlier,
             )
+            if card_extra is not None:
+                draft["payload"]["extra"]["card"] = card_extra
+            if spoken is not None:
+                draft["payload"]["extra"]["spoken_year"] = spoken.to_json()
+            lines.append(draft)
         report.written += lb.append_many(lines)
     return Done(
         job.video,
         len(scenes),
         proposed,
+        sum(1 for s in scenes if s.card is not None),
         transcript_id is not None,
         sum(len(s.text.split()) for s in heard),
         0.0,
@@ -1192,13 +1664,50 @@ def standing_drafts(lb: Logbook, video_id: str) -> dict[str, str]:
     found: dict[str, list[Line]] = {}
     with lb.index() as idx:
         gone = retractions(idx.retractions())
-        for line in idx.of_source(videos.DRAFT_KIND, SOURCE, "", "9999-12-31"):
+        for line in (
+            line for source in SOURCES for line in idx.of_source(videos.DRAFT_KIND, source, "", "9999-12-31")
+        ):
             scene = videos.scene_of(line) if videos.is_scene_draft(line) else None
             if scene is None or scene[0] != video_id or str(line["id"]) in gone:
                 continue
             found.setdefault(str(line["payload"]["subject"][0]), []).append(line)
     kept = {ref: drafts.standing(lines) for ref, lines in found.items()}
     return {ref: str(draft["id"]) for ref, draft in kept.items() if draft is not None}
+
+
+def _cards(
+    job: Job,
+    media: media_module.Media,
+    vision: describe.Engine,
+    scratch: Path,
+    settings: Settings,
+    report: Report,
+    stills: dict[float, bytes],
+) -> list[Card]:
+    """The file's intro cards: the candidates of the detail pass, each kept only when the vision model
+    copies text from its middle frame, with that text; each card's still into `stills`, by its start."""
+    found: list[Card] = []
+    for candidate in find_cards(media.detail(job.file, settings.card_rate), settings):
+        image = scratch / f"card-{candidate.frame_s:.2f}.jpg"
+        try:
+            media.frame(job.file, candidate.frame_s, image)
+            lines = parse_card(vision.describe(image, CARD_PROMPT))
+        finally:
+            image.unlink(missing_ok=True)
+        if not lines:
+            _count(report.counts, "flat_stretches_without_text")
+            continue
+        card = Card(candidate.start, candidate.end, lines)
+        still = scratch / f"still-{candidate.frame_s:.2f}.jpg"
+        try:
+            media.still(job.file, card.frame_s, still, STILL_WIDTH)
+            stills[card.start] = still.read_bytes()
+        except media_module.MediaError:
+            _count(report.counts, "card_stills_unreadable")
+        finally:
+            still.unlink(missing_ok=True)
+        found.append(card)
+    return found
 
 
 def _frames(
@@ -1421,6 +1930,7 @@ def _draft(
             "inference": under,
             "rules": RULES,
             "prompt": PROMPT_NAME,
+            "card_prompt": CARD_PROMPT_NAME,
             "models": {
                 "speech": {"engine": speech.name, "model": speech.model},
                 "vision": {"engine": vision.name, "model": vision.model},
@@ -1461,8 +1971,10 @@ def summary(report: Report) -> str:
         return f"nothing new to infer{already}"
     scenes = sum(d.scenes for d in report.done)
     proposed = sum(d.proposed for d in report.done)
+    cards = sum(d.cards for d in report.done)
+    opened = f" ({cards} opened by an intro card)" if cards else ""
     lines = [
-        f"inferred {_plural(len(report.done), 'file')}: {_plural(scenes, 'scene')},"
+        f"inferred {_plural(len(report.done), 'file')}: {_plural(scenes, 'scene')}{opened},"
         f" {proposed} with a proposal,"
         f" {_plural(report.written, 'draft')} written{already}; `review video` to confirm them"
     ]
@@ -1508,6 +2020,8 @@ def detect(
 __all__ = [
     "PROMPT",
     "SETTINGS",
+    "Card",
+    "CardRead",
     "EngineMissing",
     "Frame",
     "ModelMissing",
@@ -1515,14 +2029,20 @@ __all__ = [
     "Scene",
     "Settings",
     "When",
+    "cut",
     "detect",
+    "find_cards",
     "find_scenes",
     "frame_times",
     "key",
+    "parse_card",
     "parse_frame",
     "propose",
+    "propose_card",
+    "read_card",
     "read_frame",
     "run",
+    "spoken_years",
     "stamp_when",
     "summary",
     "vtt",

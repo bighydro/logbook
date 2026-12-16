@@ -1474,7 +1474,7 @@ def drafts_check(lb: Logbook, state: str) -> Check | None:
         1
         for line in lines
         if line.get("kind") == drafts.KIND
-        and line.get("source") != videos.DRAFT_SOURCE  # a scene's draft: no crossing entry governs it
+        and line.get("source") not in videos.DRAFT_SOURCES  # a scene's draft: no crossing entry governs it
         and is_sealed(line)
         and not allowed.allows(line)
     )

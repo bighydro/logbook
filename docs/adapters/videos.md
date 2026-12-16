@@ -14,6 +14,7 @@ logbook videos infer                        # on this machine, no network: the s
 logbook review video                        # the proposals, one scene at a time; nothing written unless told
 logbook review video --accept 1,2 --reject 3 --ask 4
 logbook review video --place 5 "Vollen Brygge" --date 5 "summer 1994"
+logbook videos index                        # every recording of every tape, oldest first; --json for a player
 logbook doctor                              # the videos line: files, fetched, inferred, proposed, confirmed, the cache
 ```
 
@@ -121,6 +122,39 @@ would mix two recordings in one proposal. A fade or a dissolve changes the pictu
 cut, and is found only when the soundtrack breaks with it. The numbers are hypotheses, as `policy/stays.json`'s
 are, and they are part of what a file is inferred under: other settings infer it again.
 
+## Intro cards: a tape that labels its own recordings
+
+Many digitised tapes open every recording with an **intro card**: a few seconds of one flat colour with
+large text, the year and the place. `videos infer` looks for them on a third pass of the picture, still on
+this machine and with no model: a few frames a second, each made small with the tape's grain averaged away,
+and the detail left in it measured (the luma's entropy). A card has little detail but some: its letters. A
+run of 1 to 20 seconds of such frames, each like the one before, is a candidate; a frame of one colour with
+nothing on it (a recorder's blue screen, black) is none. Each candidate's middle frame is shown to the vision
+model `videos fetch --models` already brings, with a prompt of its own that asks for the text on it and
+nothing else; a candidate with no text is no card.
+
+On a tape with cards, **the cards cut it**: each card opens a recording that runs to the next card, and the
+scene finder below does not cut inside it, because the cards are the family's own chapter marks and the
+finder cuts too often on purpose (you would be asked about the same card once per camera stop). What that
+costs: a card's recording that holds two days is one recording; its card names one year for it anyway. The
+stretch before the first card is cut by the scene finder; a tape with no card is cut exactly as before.
+
+The card's text is read by rules, never by the model: its **date** as a camera's stamp is (a year, or a
+month or day when the card writes one), `high`; its **place** as a place of `places.json` or an asset of
+`assets.json` when it names one, else **as written** (a `written` place: the name, and no coordinate),
+`high`. A year said in the recording's first 30 seconds, in digits or in words, English or German ("1994",
+"nineteen ninety-four", "neunzehnhundertvierundneunzig"; a year of two said alone, "ninety-four",
+"vierundneunzig", "'94", only beside a card), is a second piece of evidence: when it agrees, one sentence
+more; when it does not, **the card is proposed**, its date's confidence drops to `medium`, and both are
+said, the card's first. One still of each card, at most 480 pixels wide, is kept in the attachment store
+(tier 2, sealed when the record names recipients) under the draft's `extra.card.image`: the one picture a
+video leaves in the record, and only of a frame the rules judged a card. `review video` names it beside
+the card's text.
+
+The numbers (the detail between 0.01 and 0.30, a second to twenty, thirty seconds of speech) are hypotheses,
+tried on drawn cards only, and part of the key: other settings infer a file again. They want checking on
+one real tape before the rest: `videos infer --limit 1 --keep`, then `videos index`.
+
 Of each scene, `videos infer` hears the sound (the transcribe extra, through its own `hear`, the scene's
 sound cut out at 16 kHz) and looks at three frames, at a fifth, a half and four fifths of it (one, at its
 middle, for a scene under six seconds), each shown to the describe extra's vision model with a prompt of
@@ -156,7 +190,7 @@ folder first, `--limit N` at most:
   its id or `#seq` refuses it in one sentence, exit 2, so its words go to no model endpoint; the MCP
   server's `line` gives it with `text` null, whatever the ceiling.)
 - **one `draft/v1` per scene** (RFC 0036), unit `event`, its `subject` the scene as a media fragment,
-  `<video line id>#t=<start>,<end>`, source `model:video-rules/1`, tier 2. Its sentences say what the
+  `<video line id>#t=<start>,<end>`, source `model:video-rules/2` (`/1` before the intro cards), tier 2. Its sentences say what the
   scene shows and says that places or dates it, each citing the video line (the frames) or the
   transcript line (the speech), with the frames and time ranges under `extra.segments`; the proposal
   (`extra.proposal`: a place, a date or date range, a confidence word) beside them; the frame
@@ -208,7 +242,7 @@ is written:
 | Answer | Writes |
 |---|---|
 | `--accept N[,N]` | one `attribution/v1` line per scene, tier 2, source `manual`: the scene (`ref` `{kind: scene, value: <video line id>#t=<start>,<end>}`, `scene` `{video, start_s, end_s}`) bound to the place (`{type: place\|asset, id, registry, label}`) and/or the date or date range (`{from, to, precision}`) proposed, `method` `owner`, the draft, the video and the transcript as evidence. The video's own line is never touched |
-| `--place N NAME`, `--date N WHEN` | the same, with your own place (a `places.json` name, an asset's id or name) or date (`1994`, `1994-07`, `1994-07-14`, `summer 1994`, `1994-06..1994-08`), or `none` to leave that part out |
+| `--place N NAME`, `--date N WHEN` | the same, with your own place (a `places.json` name, an asset's id or name, or else the name as you wrote it, a `written` place with no coordinate) or date (`1994`, `1994-07`, `1994-07-14`, `summer 1994`, `1994-06..1994-08`), or `none` to leave that part out |
 | `--reject N[,N]` | the scene's no: one `scene-review/v1` line (RFC 0040 §5), a line of its own that no queue of a place, an asset or any other kind reads: the scene, `verdict` `different`, the proposal it answers as the draft carried it, the draft, and `supersedes` the scene's standing no when a later inference proposed something else; while the no stands, that proposal is not offered for that scene again: retract it, or refuse what a later inference proposes instead (the new no supersedes it), and it may be asked again |
 | `--ask N[,N]` | one open `task/v1` line in the list `videos`, so a later shared page can put the scene before the family; the scene leaves the queue, `--asked` brings it back, and answering it closes the task |
 | `--answered` | the scenes you confirmed, to correct one: a new answer supersedes the standing line; the same answer twice writes nothing |
@@ -216,6 +250,15 @@ is written:
 
 Nothing else writes: no place is added to `places.json`, no line is rewritten, and the review reads the
 record and the registries alone, with no connection.
+
+## `videos index`: every recording in the order of time
+
+`logbook videos index` lists every recording of every tape (the scenes of each file's latest inference),
+oldest first: its tape, its start and end on the tape, its date and its place, each marked `confirmed`
+(your answer in `review video`) or `proposed` (the draft's, unless you refused it), and the card that
+opened it. Recordings with no date come last, by tape and start. `--json` is the same for a player that
+walks the tapes from the first recording to the last. It writes nothing. One `review video --accept N`
+confirms a card's year and place together.
 
 ## Tiers
 

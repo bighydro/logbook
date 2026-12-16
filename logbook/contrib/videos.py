@@ -45,7 +45,9 @@ KIND = drive_videos.KIND
 SCHEMA = drive_videos.SCHEMA
 SOURCE = drive_videos.NAME
 DRAFT_KIND, DRAFT_SCHEMA, DRAFT_UNIT = "draft", "draft/v1", "event"
-DRAFT_SOURCE = "model:video-rules/1"  # who wrote the scene drafts: the rules, on two models' readings
+DRAFT_SOURCE = "model:video-rules/2"  # who writes the scene drafts: the rules, on two models' readings
+# every source a scene draft has been written under: /1 before the intro cards (RFC 0040, 2026-12-16)
+DRAFT_SOURCES = ("model:video-rules/1", DRAFT_SOURCE)
 ATTRIBUTION_KIND, ATTRIBUTION_SCHEMA = "attribution", "attribution/v1"
 NO_KIND, NO_SCHEMA = "scene-review", "scene-review/v1"  # a scene's no (RFC 0040 §5), never entity-review
 NO_VERDICT = "different"  # the one verdict: the scene was not filmed where or when the proposal says
@@ -366,7 +368,15 @@ def fetch(
     cache = Cache(lb.root)
     report = FetchReport(state.cap_bytes, cache.used())
     with lb.index() as idx:
-        done = set() if again else inferred(idx.of_source(DRAFT_KIND, DRAFT_SOURCE, "", "9999-12-31"))
+        done = (
+            set()
+            if again
+            else inferred(
+                line
+                for source in DRAFT_SOURCES
+                for line in idx.of_source(DRAFT_KIND, source, "", "9999-12-31")
+            )
+        )
     videos = [v for v in read_videos(lb) if v.id not in done and cache.cached(v) is None]
     report.pending = len(videos)
     get = media if media is not None else drive_videos.media
