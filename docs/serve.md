@@ -3,9 +3,9 @@
 `logbook serve` reads the record in a browser, on this machine only.
 
 ```bash
-logbook serve                     # http://127.0.0.1:8765/
+logbook serve                     # http://127.0.0.1:8765/, answered from pages built ahead (Built ahead, below)
 logbook serve --port 8080
-logbook serve --built             # labs: answered from pages built ahead (Built ahead, below)
+logbook serve --live              # every page rendered as it is asked for, none built ahead
 logbook serve --install-service   # kept running by launchd or systemd (As a service, below)
 ```
 
@@ -316,13 +316,13 @@ rather than each starting their own on the same file.
 
 ## Built ahead
 
-**Labs, off by default.** `logbook serve` renders every page as it is asked for, from the index and the
-record as they stand, with no limit on how long a page reads: a heavy page (People, a person, the
-Manifest, the World, Promises on a record of millions of lines) takes its time and then answers.
-`logbook serve --built` answers from pages built ahead of time instead, not from the record while you
+**The default.** `logbook serve` answers from pages built ahead of time, not from the record while you
 wait ([RFC 0047](https://github.com/bighydro/logbook/blob/main/rfcs/0047-the-librarys-doors.md) §8);
-it, or `logbook serve --build`, turns the build on for this machine, and the 06:00 close keeps it
-built from then on. `--live` is still accepted and is the default. Every door and shelf (`/`, `/days`, `/trips`,
+starting it, or `logbook serve --build`, turns the build on for this machine, and the 06:00 close keeps
+it built from then on. On a record of millions of lines a heavy page (People, Life, Places, the gear)
+reads for tens of seconds to minutes, so it is read in the build, never while the phone waits.
+`logbook serve --live` renders every page as it is asked for instead, from the index and the record as
+they stand, with no limit on how long a page reads. `--built` is still accepted. Every door and shelf (`/`, `/days`, `/trips`,
 `/journeys`, `/people`, `/places`, `/world`, `/manifest`, `/manifest/people`, `/ideas`, `/promises`,
 `/goals`, `/agents`, `/assets`, `/gaps` and the gear's parts) is built, with the Days of the last fortnight and the pages
 those shelves link to first (60 of each kind: the people at the top of People, this year's journeys,
@@ -339,14 +339,25 @@ When it is built:
   pages are off; logbook serve --built turns them on)`.
 - **After every act on a page.** Reflect, Sign, a star, *with…*, a name, a merge, a status, Close the
   week: the page the act sends you back to and the front page are dropped at once, so you see what you wrote, and a
-  rebuild of the rest starts in the background on a thread of its own. Acts that come while it builds
+  rebuild of the rest starts in the background, in processes of its own. Acts that come while it builds
   are one more build, not one each. An act refused because the page was older than the record (409)
   drops the page its form was on, so your reload is the page as it stands.
 - **By hand.** `logbook serve --build` builds now and says what it did, and which pages took longest.
   On a record of a hundred thousand lines or more it renders on several processes, one fewer than the
   machine has, four at most; `LOGBOOK_BUILD_WORKERS` sets how many (1: one process). A page that fails is named and
   the command exits 1; while another process builds it exits 75.
-- **The first time.** A server started with `--built` that finds no build starts one when it starts.
+- **The first time.** A server that finds no build starts one when it starts.
+- **Apart from the server.** The server's rebuild (after an act, or once a sync moved the head) renders
+  its pages in processes of their own, as many as `logbook serve --build` uses (`LOGBOOK_BUILD_WORKERS`),
+  never in the server's: the server only writes the files they render, so a rebuild never slows a page
+  you ask for meanwhile. Each worker reads through the server's gate, on its clock, with its airports
+  table, and shows the Day's voice as the server would.
+
+Every built page says when it was built, at the end of its footer, as it is served: `built 06:02`
+today, `built 9 Dec 06:02` on another day. When the record has lines the build has not read yet (a
+sync, an act from the command line), a second sentence says when the record changed:
+`built 06:02 · the record changed at 11:40, after this build`. That page is the build's, as it was,
+until the rebuild the server started for it writes the page again.
 
 What is never built: today's Day, whose shape moves with the hour (morning, live, evening; RFC 0043
 §5), the redirect of `/today`, and a photo's pixels. A page no build has written (a Day a year ago, a
@@ -421,12 +432,16 @@ The server keeps answering, whatever a page costs and whatever else writes the r
 
 - **A page has a limit.** A page the build does not hold is read in a pool of two: however many are
   asked for together, at most two are read at once, so a whole menu opened at once never holds the
-  record in memory a dozen times over. Live, the default, a page has no limit unless `--limit SECONDS`
-  gives one: a heavy page takes its time and answers. Given one, or with `--built` (15 s unless
-  `--limit` says otherwise; `--limit 0` is none), a page read longer is stopped and answered with one
-  sentence (*Still reading*, a 503): with `--built` it is being built in the background and will be
-  here as a file in a few minutes, and every other door opens as usual; live, the sentence says the
-  reading was stopped. A page the build holds never waits for the pool.
+  record in memory a dozen times over. Built, the default, a page has a limit of 15 s (`--limit`
+  says otherwise; `--limit 0` is none); with `--live` none unless `--limit SECONDS` gives one. A page
+  read longer is stopped and answered with one sentence (*Still reading*, a 503): built, it is being
+  built in the background and will be here as a file in a few minutes, and every other door opens as
+  usual; live, the sentence says the reading was stopped. A page the build holds never waits for the
+  pool.
+- **Today and the Days have a slot of their own.** Today (`/`), `/today` and a Day (`/day/DAY`) are
+  read in a pool of two of their own, never behind the doors that read the whole record: on a record
+  of millions of lines, Life, People and Places opened together held the one pool past the limit, and
+  a Day of two seconds waited behind them and was stopped at 15.
 - **A browser that leaves stops its reading.** The server looks at the connection while the page is
   read; when the browser closes it, the reading stops at the next line it reads, and nothing is sent.
   A broken pipe is a browser leaving, never a traceback in the log. A connection that sends nothing for

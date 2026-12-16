@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -115,7 +116,12 @@ def test_the_build_is_served_as_built_after_the_head_moves_but_today_is_live(lb:
         tier=2,
         payload={"schema": "note/v1", "text": "The harbour office opens at nine."},
     )
-    assert served.respond("/people").body == before, "static: as of the build"
+    after = served.respond("/people").body
+    assert b"The harbour office opens at nine." not in after, "static: as of the build"
+    stale = ' · <span class="built stale">the record changed at [^<]*, after this build</span>'
+    note = re.search(stale.encode("utf-8"), after)
+    assert note is not None, "the footer says the record changed after the build"
+    assert after.replace(note.group(0), b"") == before, "the build's page, but for that sentence"
     today = served.respond(f"/day/{TODAY}").body.decode("utf-8")
     assert "The harbour office opens at nine." in today and "built 12:00" not in today
 
@@ -436,11 +442,12 @@ def _serve_given(monkeypatch: pytest.MonkeyPatch, *args: str) -> dict[str, Any]:
     return given
 
 
-def test_serve_is_live_by_default_with_no_limit(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_serve_is_built_by_default_under_the_limit(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
     given = _serve_given(monkeypatch)
-    assert given["built"] is False, "live by default: built pages are a lab"
-    assert given["limit_s"] == float("inf"), "live, a page is read to its end"
-    assert _serve_given(monkeypatch, "--live")["built"] is False, "--live is still accepted"
+    assert given["built"] is True, "built by default: a heavy page is a file, never read while you wait"
+    assert given["limit_s"] == serve.LIMIT_S, "a page no build holds is read under the limit"
+    assert _serve_given(monkeypatch, "--live")["built"] is False, "--live renders every page"
+    assert _serve_given(monkeypatch, "--live")["limit_s"] == float("inf"), "live, a page is read to its end"
     assert _serve_given(monkeypatch, "--live", "--limit", "0")["limit_s"] == float("inf")
 
 
@@ -682,3 +689,65 @@ def test_clearing_leaves_a_build_this_process_runs(lb: Logbook) -> None:
     with library.building():
         library_build.clear(lb)
         assert (library.folder / library_build.MANIFEST).exists()
+
+
+# -- served built: the note as of now, the rebuild apart (session 05 of the life review) ----------------
+
+
+def test_a_built_page_says_when_it_was_built_and_when_the_record_changed_after_it(lb: Logbook) -> None:
+    """The note is said as the page is served: the day too once it is another day, and a second
+    sentence once the record has lines the build did not read (a sync, a CLI act), with its own tag."""
+    library, _site, _result = _built(lb)
+    served = _served(lb, library)
+    fresh = served.respond("/people")
+    assert b'<span class="built">built 12:00</span></footer>' in fresh.body
+    assert b"the record changed" not in fresh.body
+    assert fresh.etag == library.pages()["/people"].etag, "the page as written, its tag as written"
+
+    later = library_build.Library(lb, now=lambda: JUNE + timedelta(days=1))
+    next_day = serve.Site(lb, now=lambda: JUNE + timedelta(days=1), library=later).respond("/people")
+    assert b'<span class="built">built 21 Jun 12:00</span>' in next_day.body, "another day names the day"
+
+    _note(lb, "2026-06-21T09:30:00Z", "Ola Nordmann tied up at the jetty.")
+    record = lb.root / "logbook.json"
+    os.utime(record, (JUNE.timestamp() + 1800, JUNE.timestamp() + 1800))  # the sync at 12:30, local
+    stale = served.respond("/people")
+    assert stale.status == 200 and b"built 12:00" in stale.body, "the built page, meanwhile"
+    assert b'<span class="built stale">the record changed at 12:30, after this build</span></footer>' in (
+        stale.body
+    )
+    assert stale.body.count(b'class="built"') == 1 and stale.etag != fresh.etag, "another page to a browser"
+    assert served.respond("/people", if_none_match=stale.etag).status == 304
+    assert served.respond("/people", if_none_match=fresh.etag).status == 200, "the old tag is the old note"
+
+
+def test_the_server_s_rebuild_renders_in_processes_of_its_own(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is rendered in the server's process: its pages are read in a process of their own, so a
+    rebuild after a sync never slows the Day the phone asks for meanwhile. The worker shows the
+    server's voice as the server would (here, why this machine cannot hear a recording)."""
+    library, _site, _result = _built(lb)
+    voice = serve.Voice(None, "the model is not on this machine")
+    served = serve.Site(lb, now=lambda: JUNE, library=library, voice=voice)
+    here: list[str] = []
+    real = library_build._render_one
+
+    def counted(site: serve.Site, target: str) -> Any:
+        here.append(target)
+        return real(site, target)
+
+    monkeypatch.setattr(library_build, "_render_one", counted)
+    _note(lb, "2026-06-20T09:00:00Z", "Kari Nordmann rowed out to the skerry.")
+    rebuilder = library_build.Rebuilder(lb, served, library).start()
+    try:
+        rebuilder.kick()
+        _wait_for(rebuilder, 1)
+    finally:
+        rebuilder.stop()
+    assert library.built()["apart"] is True and here == [], "every page rendered in another process"
+    page = library.page("/day/2026-06-20") or pytest.fail("the Day is built")
+    assert b"Kari Nordmann rowed out to the skerry." in page[1]
+    alone = serve.Site(lb, now=lambda: JUNE, voice=voice).respond("/day/2026-06-20")
+    assert page[1] == library_build.stamped(alone.body, "12:00"), "the server's page, byte for byte"
+    assert b"To reflect by voice here: the model is not on this machine." in page[1]

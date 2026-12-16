@@ -231,6 +231,9 @@ HOST = "127.0.0.1"  # the one host the server binds; anything else is refused
 PORT = 8765
 LIMIT_S = 15.0  # a page read longer than this is stopped and said so (`serve --limit`)
 RENDERS = 2  # pages read at once; the rest wait their turn, within their limit
+# Today and the Days are read in a slot of their own (`own_slot`): never behind the heavy doors in the
+# pool of `RENDERS`, which on a record of millions of lines can hold it past the limit (RFC 0047 §8)
+DAY_RENDERS = 2
 WATCH_S = 0.25  # how often a waiting request looks at its reading and its browser
 IDLE_S = 60.0  # a kept-alive connection idle this long is closed
 # a request answered before its body is read (a refusal, a form too large) is closed gracefully: after
@@ -896,10 +899,15 @@ class Site:
         head = str(meta.get("head") or "")
         if self.on_stale is not None and self.library.built().get("head") != head:
             self.on_stale(head)
-        if if_none_match is not None and _matches(if_none_match, page.etag):
-            return Response(304, b"", etag=page.etag)
+        when, changed = self.library.said(page, head, self.lb.root / "logbook.json")
+        said = library_build.restamp(body, when, changed)
+        etag = page.etag  # the page as written; a note said otherwise now is another page to a browser
+        if said != body:
+            body, etag = said, f'{page.etag[:-1]}-{hashlib.sha256(said).hexdigest()[:8]}"'
+        if if_none_match is not None and _matches(if_none_match, etag):
+            return Response(304, b"", etag=etag)
         csp = page.csp if page.csp is not None else CSP
-        return Response(page.status, body, etag=page.etag, location=page.location, csp=csp)
+        return Response(page.status, body, etag=etag, location=page.location, csp=csp)
 
     def _built_today(self, at: str, today: str) -> bool:
         """Whether a page built `at` (the build's UTC stamp) was built on the record's `today`."""
@@ -6076,8 +6084,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(quick, body)
             return
         token = cancel.Token()
+        pool = server.day_pool if own_slot(path) else server.pool
         try:
-            future = server.pool.submit(server.read, path, query, inm, token)
+            future = pool.submit(server.read, path, query, inm, token)
         except RuntimeError:  # the server is closing: no reading starts
             self.close_connection = True
             return
@@ -6210,6 +6219,14 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+def own_slot(path: str) -> bool:
+    """Whether a GET is read in the slot of Today and the Days (`Server.day_pool`): Today (`/`), the
+    redirect to today's Day (`/today`) and a Day (`/day/YYYY-MM-DD`). They read a day or a few, so they
+    answer in a second or two; in the pool with the doors that read the whole record they waited behind
+    them, past the limit."""
+    return path in ("/", "/today") or DAY_PATH.match(path) is not None
+
+
 class Server(ThreadingHTTPServer):
     """A loopback-only HTTP server over one `Site`. Never resolves a name: `HTTPServer.server_bind`
     would look up the host's fully qualified name, and this one does not."""
@@ -6223,6 +6240,8 @@ class Server(ThreadingHTTPServer):
         # the readings: at most `renders` at once, however many pages are asked for together, so a
         # whole menu opened at once never holds the record in memory a dozen times over
         self.pool = ThreadPoolExecutor(max_workers=renders, thread_name_prefix="logbook-read")
+        # Today and the Days (`own_slot`): a pool of their own, so they never wait behind the doors
+        self.day_pool = ThreadPoolExecutor(max_workers=DAY_RENDERS, thread_name_prefix="logbook-read-day")
         super().__init__((HOST, port), Handler)
 
     def read(self, path: str, query: str, if_none_match: str | None, token: cancel.Token) -> Response | None:
@@ -6240,6 +6259,7 @@ class Server(ThreadingHTTPServer):
         if self.rebuilder is not None:
             self.rebuilder.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.day_pool.shutdown(wait=False, cancel_futures=True)
         super().server_close()
 
     def server_bind(self) -> None:
