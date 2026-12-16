@@ -204,6 +204,39 @@ def test_a_browser_that_leaves_stops_its_reading_and_logs_no_traceback(
     assert "Traceback" not in logged and "BrokenPipe" not in logged and "ConnectionReset" not in logged
 
 
+def test_closing_the_server_stops_its_readings_and_logs_nothing_after(
+    lb: Logbook, slow: Slow, stderr: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server closed while a page is read stops that reading at once, not at the limit, and its
+    request leaves without an answer: no line is logged after the close, so nothing a closed server
+    did lands in whatever stderr comes next (a later test's, or the next run of a service)."""
+    handled = threading.Semaphore(0)
+    real = serve.Server.process_request_thread
+
+    def process_request_thread(self: serve.Server, *args: Any) -> None:
+        try:
+            real(self, *args)
+        finally:
+            handled.release()
+
+    monkeypatch.setattr(serve.Server, "process_request_thread", process_request_thread)
+    server = serve.Server(0, serve.Site(lb, now=lambda: JUNE), limit_s=within(60))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    browser = _asking(int(server.server_address[1]), SLOW)
+    assert _until(lambda: slow.now == 1)
+    logged = stderr.getvalue()
+    began = time.monotonic()
+    server.shutdown()
+    server.server_close()
+    assert _until(lambda: slow.stopped == 1, within(5)), "the reading stopped when the server closed"
+    assert handled.acquire(timeout=within(5)), "the request's handler finished, long before the limit"
+    assert time.monotonic() - began < within(5)
+    browser.join(within(5))
+    assert not browser.is_alive()
+    assert stderr.getvalue() == logged, "nothing logged after the close"
+
+
 def test_a_broken_pipe_is_the_browser_leaving_never_an_error() -> None:
     handler = serve.Handler.__new__(serve.Handler)
     handler.request_version = "HTTP/1.1"

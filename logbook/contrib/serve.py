@@ -6151,12 +6151,29 @@ class Handler(BaseHTTPRequestHandler):
             self._send(quick, body)
             return
         token = cancel.Token()
+        if not server.started(token):  # the server is closing: no reading starts
+            self.close_connection = True
+            return
+        try:
+            response = self._read(server, path, query, inm, token)
+        finally:
+            server.finished(token)
+        if response is None:  # the server closed while it was read: no answer, nothing logged
+            self.close_connection = True
+            return
+        self._send(response, body)
+
+    def _read(
+        self, server: Server, path: str, query: str, inm: str | None, token: cancel.Token
+    ) -> Response | None:
+        """The page read in its pool and waited for: the page, or the sentence a reading over the
+        limit is answered with; None when the browser left or the server closed, which are answered
+        with nothing."""
         pool = server.day_pool if own_slot(path) else server.pool
         try:
             future = pool.submit(server.read, path, query, inm, token)
         except RuntimeError:  # the server is closing: no reading starts
-            self.close_connection = True
-            return
+            return None
         deadline = time.monotonic() + server.limit_s
         while True:
             try:
@@ -6165,21 +6182,23 @@ class Handler(BaseHTTPRequestHandler):
             except FuturesTimeout:
                 pass
             except FuturesCancelled:  # the server closed with the reading still waiting its turn
-                self.close_connection = True
-                return
+                return None
+            if server.closing.is_set():
+                return None
             if self._gone():
                 token.cancel("the browser left")
-                self.close_connection = True
-                return
+                return None
             if time.monotonic() >= deadline:
                 token.cancel(f"over the limit of {server.limit_s:g} s")
                 if server.rebuilder is not None:
                     server.rebuilder.ask(path + (f"?{query}" if query else ""))
                 response = server.site.still_reading(path, query, server.limit_s)
                 break
-        if response is None:  # stopped before it was read: the limit, answered above, or a closing server
+        if server.closing.is_set():
+            return None
+        if response is None:  # stopped before it was read: the limit, answered above
             response = server.site.still_reading(path, query, server.limit_s)
-        self._send(response, body)
+        return response
 
     def _another(self, asked: phone.Asked, post: bool = False) -> Response | None:
         """One login at a time: the first request on a connection says whose it is (`phone.party`:
@@ -6309,7 +6328,23 @@ class Server(ThreadingHTTPServer):
         self.pool = ThreadPoolExecutor(max_workers=renders, thread_name_prefix="logbook-read")
         # Today and the Days (`own_slot`): a pool of their own, so they never wait behind the doors
         self.day_pool = ThreadPoolExecutor(max_workers=DAY_RENDERS, thread_name_prefix="logbook-read-day")
+        # the readings under way, each by its token: a closing server stops them all (`server_close`)
+        self.closing = threading.Event()
+        self.reading: set[cancel.Token] = set()
+        self.reading_lock = threading.Lock()
         super().__init__((HOST, port), Handler)
+
+    def started(self, token: cancel.Token) -> bool:
+        """`token`'s reading counted as under way; False when the server is closing, and it is not."""
+        with self.reading_lock:
+            if self.closing.is_set():
+                return False
+            self.reading.add(token)
+            return True
+
+    def finished(self, token: cancel.Token) -> None:
+        with self.reading_lock:
+            self.reading.discard(token)
 
     def read(self, path: str, query: str, if_none_match: str | None, token: cancel.Token) -> Response | None:
         """One page read in the pool under `token`; None when it was stopped (`cancel.Cancelled`)
@@ -6323,6 +6358,12 @@ class Server(ThreadingHTTPServer):
             return None
 
     def server_close(self) -> None:
+        """Closed: every reading under way stopped (its request leaves without an answer, so nothing
+        is logged after the close), the pools shut, the socket closed."""
+        with self.reading_lock:
+            self.closing.set()
+            for token in self.reading:
+                token.cancel("the server is closing")
         if self.rebuilder is not None:
             self.rebuilder.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
