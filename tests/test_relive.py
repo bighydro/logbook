@@ -102,7 +102,8 @@ def test_a_day_carries_its_track_its_photos_where_taken_and_its_lines(lb: Logboo
 def test_the_track_is_simplified_once_and_kept_beside_the_built_pages(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    relive.read(lb, BERGEN_WINTER)
+    first = relive.read(lb, BERGEN_WINTER)["day"]["track"]
+    assert first["points"]
     kept = list((library_build.folder_of(lb).parent / relive.FOLDER).glob("*.json"))
     assert len(kept) == 1, "one file for the journey, in the cache folder"
     assert not str(kept[0]).startswith(str(lb.root)), "never in the record's own folder"
@@ -113,7 +114,7 @@ def test_the_track_is_simplified_once_and_kept_beside_the_built_pages(
         raise AssertionError("simplified again")
 
     monkeypatch.setattr(relive, "simplified", never)
-    assert relive.read(lb, BERGEN_WINTER, "2022-02-01")["day"]["track"]["points"], "read from the file"
+    assert relive.read(lb, BERGEN_WINTER)["day"]["track"] == first, "read from the file"
 
 
 def test_nothing_is_kept_on_a_record_that_may_keep_no_reading(

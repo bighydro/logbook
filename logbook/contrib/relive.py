@@ -36,7 +36,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
-from ..core import drafts, present, reading, stars, trips
+from ..core import drafts, keepers, present, reading, stars, trips
 from ..core.flights import Airports
 from ..core.reading import Reading
 from ..core.store import Logbook, retractions
@@ -102,7 +102,8 @@ def read(
         named = journeys.names_in(
             reading.crossing(idx.by_kind("note", trip.start, trip.until), tiers), retracted
         )
-        marks = stars.standing(reading.crossing(idx.by_kind(stars.KIND), tiers), retracted)
+        marked = [*idx.by_kind(stars.KIND), *idx.by_kind(keepers.KIND)]  # a photo's star is a keeper
+        marks = stars.standing(reading.crossing(marked, tiers), retracted)
         draft, withheld = drafts.for_day(idx, day, tiers, drafts.allowed(lb.root))
     name = journeys.name_of(trip, named, rd.day_start)
     starred = {s.line for s in marks.values()}
@@ -144,16 +145,16 @@ def photos_of(lb: Logbook, rd: Reading, day: str, starred: set[str]) -> list[dic
         if rd.day_of(line) != day:
             continue
         payload = line.get("payload") or {}
-        lat, lon = payload.get("lat"), payload.get("lon")
-        placed = _number(lat) and _number(lon)
+        lat, lon = _coordinate(payload.get("lat")), _coordinate(payload.get("lon"))
+        placed = lat is not None and lon is not None
         out.append(
             {
                 "id": str(line["id"]),
                 "n": len(out) + 1,
                 "at": str(line["at"]),
                 "name": str(payload.get("file_name") or "a photo"),
-                "lat": float(lat) if placed else None,
-                "lon": float(lon) if placed else None,
+                "lat": lat if placed else None,
+                "lon": lon if placed else None,
                 "drawn": bool(day_photos.stored(lb, line)),
                 "starred": str(line["id"]) in starred,
             }
@@ -173,6 +174,10 @@ def people_of(rd: Reading, day: str) -> dict[str, list[dict[str, Any]]]:
         ]
 
     return {"confirmed": listed(present.CONFIRMED), "proposed": listed(present.PROPOSED)}
+
+
+def _coordinate(v: object) -> float | None:
+    return float(v) if isinstance(v, int | float) and _number(v) else None
 
 
 def _number(v: object) -> bool:
@@ -366,3 +371,29 @@ def canvas_of(day: Mapping[str, Any]) -> str:
         out.append(f'<text x="{tx:.1f}" y="{y + 4:.1f}" text-anchor="{anchor}">{int(p["n"])}</text>')
     out.append("</svg>\n")
     return "".join(out)
+
+
+# -- the page's one script -------------------------------------------------------------------------------
+
+#: the relive page's keys and swipe, named in its policy by hash (`serve.RELIVE_CSP`): the right arrow or
+#: a swipe to the left follows the page's own link to the next day, the left arrow or a swipe to the right
+#: the link to the day before. It fetches nothing and writes nothing; without it the links do the same.
+SCRIPT = """
+(function(){
+function go(rel){var a=document.querySelector('a[rel="'+rel+'"]');
+if(a)location.assign(a.getAttribute("href"));}
+document.addEventListener("keydown",function(e){
+var t=e.target,tag=t&&t.tagName;
+if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return;
+if(e.key==="ArrowRight"){e.preventDefault();go("next");}
+else if(e.key==="ArrowLeft"){e.preventDefault();go("prev");}
+});
+var x=null,y=null;
+document.addEventListener("touchstart",function(e){
+if(e.touches.length!==1){x=null;return;}x=e.touches[0].clientX;y=e.touches[0].clientY;},{passive:true});
+document.addEventListener("touchend",function(e){
+if(x===null)return;var t=e.changedTouches[0],dx=t.clientX-x,dy=t.clientY-y;x=null;
+if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy))go(dx<0?"next":"prev");},{passive:true});
+})();
+"""
