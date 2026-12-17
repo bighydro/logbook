@@ -573,13 +573,19 @@ class Logbook:
         nothing; `logbook index` is the command that shows progress. A reader never rebuilds it
         from under a writer: while one holds the lock (`writing`) and the index is only behind
         (`Index.behind`: a writer between logbook.json and the index), it is read as it stands, the
-        record up to the last line it holds (`Index.indexed`), and the writer brings it forward."""
+        record up to the last line it holds (`Index.indexed`), and the writer brings it forward. Nor
+        under another writer of the file (a rebuild in another process): the rebuild waits for it and
+        looks again (`Index.rebuild`, `unless_current`), so an index that writer made current is read."""
         idx = Index.open(self)
         meta = self.meta
         if not idx.matches(meta):
             if idx.behind(meta) and self.writing():
                 return idx
-            idx.rebuild()
+            try:
+                idx.rebuild(unless_current=True)
+            except BaseException:
+                idx.close()
+                raise
         return idx
 
     def writing(self) -> bool:
@@ -600,26 +606,60 @@ class Logbook:
             return idx.rebuild(progress)
 
     def _index_if_current(self, meta: dict[str, Any]) -> Index | None:
-        """For a writer: the index when it exists and is current, so it can be extended; a stale
-        one is deleted (the next reader rebuilds) and a missing one is left missing. One another
-        connection is writing now (a rebuild in another process, `Index.being_written`, or one that
-        holds it so it cannot even be read) is left whole and not extended: deleted, that rebuild's
-        work would be lost and the next reader would start again from the first line."""
-        if not self.index_path.exists():
-            return None
-        try:
-            idx = Index.open(self)
-        except sqlite3.OperationalError as e:
-            if index_held(e):
+        """For a writer: the index when it exists and is current, so it can be extended, returned
+        holding its write lock (`Index.begin_write`) until `add` commits, so no rebuild starts between
+        the look and the extension; a stale one is deleted (the next reader rebuilds) and a missing one
+        is left missing. Another connection writing it (an append in another process, an index being
+        added, a rebuild) is waited for with SQLite's busy timeout; one still writing after that wait (a
+        rebuild of the whole index) is left whole and not extended: deleted, that rebuild's work would
+        be lost. A stale index is looked at again and deleted under one exclusive lock
+        (`Index.discard_unheld`), so a rebuild that starts in between waits and is never deleted; one
+        that made it current meanwhile is extended."""
+        current: list[bool] = []  # what the look under the exclusive lock found: current or not
+
+        def stale(found: Index) -> bool:
+            current.append(found.matches(meta))
+            return not current[-1]
+
+        for _ in range(2):  # a second look only when a rebuild made it current while this one waited
+            if not self.index_path.exists():
                 return None
-            raise
-        if idx.being_written():  # current or not: neither extended nor deleted while another writes it
-            idx.close()
-            return None
-        if idx.matches(meta):
-            return idx
-        idx.discard()
+            try:
+                idx = Index.open(self)
+            except sqlite3.OperationalError as e:
+                if index_held(e):
+                    return None
+                raise
+            try:
+                idx.begin_write()
+            except sqlite3.OperationalError as e:
+                idx.close()
+                if index_held(e):
+                    return None
+                raise
+            if idx.matches(meta):
+                return idx
+            idx.db.execute("ROLLBACK")
+            current.clear()
+            if idx.discard_unheld(stale) or current != [True]:
+                return None
         return None
+
+    def _drop_index(self) -> None:
+        """Delete the index after a change it cannot follow (a migration, `seal --all`, a reseal, `key
+        init`: a new head for every line, or new recipients), once no other connection holds it: one
+        that does (a rebuild in another process) is waited for, one busy timeout after another, and the
+        file deleted under the lock that ends the wait (`Index.discard_unheld`), never from under it.
+        These commands are past their point of no return here, so they wait rather than refuse."""
+        while self.index_path.exists():
+            try:
+                idx = Index.open(self)
+            except sqlite3.OperationalError as e:
+                if index_held(e):
+                    continue
+                raise
+            if idx.discard_unheld(until_free=True):
+                return
 
     def day_lines(self, day_local: str) -> list[Line]:
         """Every line of one local day (the owner's timezone), in chain order."""
@@ -768,19 +808,24 @@ class Logbook:
         )
         path = self._path_for(line["at"])  # the month of `at` in UTC, after normalisation (SPEC §2)
         path.parent.mkdir(parents=True, exist_ok=True)
-        idx = self._index_if_current(meta)
-        with path.open("ab") as fh:
-            fh.seek(0, os.SEEK_END)
-            offset = fh.tell()
-            fh.write(_dumps(line).encode("utf-8"))
-            fh.flush()
-            os.fsync(fh.fileno())  # SPEC §3 write order: the line is on disk before logbook.json names it
-        meta["seq"], meta["head"] = line["seq"], line["hash"]
-        self._save_meta(meta)  # then logbook.json, then the index: a crash leaves at most the files ahead
-        if idx is not None:
-            with idx:
+        idx = self._index_if_current(
+            meta
+        )  # held from here to its extension; closed (rolled back) on any error
+        try:
+            with path.open("ab") as fh:
+                fh.seek(0, os.SEEK_END)
+                offset = fh.tell()
+                fh.write(_dumps(line).encode("utf-8"))
+                fh.flush()
+                os.fsync(fh.fileno())  # SPEC §3 write order: the line is on disk before logbook.json names it
+            meta["seq"], meta["head"] = line["seq"], line["hash"]
+            self._save_meta(meta)  # then logbook.json, then the index: a crash leaves at most the files ahead
+            if idx is not None:
                 line_row, words = idx.rows_of(line, meta, self._relative(path), offset)
                 idx.add([line_row], meta, [] if words is None else [words])
+        finally:
+            if idx is not None:
+                idx.close()
         return line
 
     def _files_tail(self) -> FileTail | None:
@@ -1150,8 +1195,7 @@ class Logbook:
         lineage = meta.setdefault("lineage", [])
         lineage.append({"from_format": OLD_FORMAT, "from_head": old_head, "migrated_at": migrated_at})
         self._save_meta(meta)
-        if self.index_path.exists():  # ADR 0007: disposable; closed through the registry, then deleted
-            Index.open(self).discard()
+        self._drop_index()  # ADR 0007: disposable; deleted once no other connection holds it
         line = self.append(
             at=migrated_at,
             source="manual",
@@ -1206,8 +1250,7 @@ class Logbook:
             {"from_format": old_format, "from_head": old_head, "migrated_at": migrated_at}
         )
         self._save_meta(meta)
-        if self.index_path.exists():
-            Index.open(self).discard()
+        self._drop_index()
         line = self.append(
             at=migrated_at,
             source="manual",
@@ -1273,8 +1316,7 @@ class Logbook:
         meta = self.meta
         meta["recipients"] = new
         self._save_meta(meta)
-        if self.index_path.exists():
-            Index.open(self).discard()
+        self._drop_index()
         at = now_utc()
         line = self.append(
             at=at,

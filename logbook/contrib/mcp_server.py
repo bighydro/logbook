@@ -244,7 +244,13 @@ class GatedLogbook(Logbook):
         if not idx.matches(meta):
             if idx.behind(meta) and self.writing():
                 return idx
-            idx.rebuild()
+            try:
+                idx.rebuild(
+                    unless_current=True
+                )  # waits for another writer and looks again, as `Logbook.index`
+            except BaseException:
+                idx.close()
+                raise
         return idx
 
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import sqlite3
 import time
 from array import array
@@ -338,6 +339,16 @@ def held(error: BaseException) -> bool:
     return "locked" in said or "busy" in said
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """Which file the path names now (device and inode, or Windows' file index): a file deleted and
+    made again under the same name is another file. None when nothing is there."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 class Index:
     """One connection to index.sqlite. Autocommit mode; every write is an explicit transaction.
     Close it when done (`with lb.index() as idx:`); the file is only ever deleted through
@@ -349,6 +360,7 @@ class Index:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db: sqlite3.Connection | None = sqlite3.connect(self.path, isolation_level=None)
         _open[self.path] += 1
+        self._file = _identity(self.path)  # the file this connection opened (`begin_write`)
         self._key: bytes | None = None  # the blinding key, once read or made (`_blinder`)
 
     @classmethod
@@ -409,22 +421,23 @@ class Index:
         except sqlite3.OperationalError:
             return False
 
-    def being_written(self) -> bool:
-        """Whether another connection is writing the file now (a rebuild or an append in another
-        process, its transaction open): a write lock it cannot take at once. Takes none for long:
-        `BEGIN IMMEDIATE` with no wait, rolled back at once."""
-        (waited,) = self.db.execute("PRAGMA busy_timeout").fetchone()
-        self.db.execute("PRAGMA busy_timeout = 0")
-        try:
+    def begin_write(self) -> None:
+        """Take the file's write lock (`BEGIN IMMEDIATE`): another writer of it (a rebuild, an append
+        extending it, an index being added, in this process or another) is waited for with SQLite's
+        busy timeout, never written under; still writing after that wait, its `database is locked` is
+        raised and nothing is taken. Readers go on reading meanwhile. A file deleted while this
+        connection waited (`discard_unheld`, which deletes under its own lock) is let go and the path
+        opened afresh, so nothing is ever written into a file no one can find."""
+        while True:
             self.db.execute("BEGIN IMMEDIATE")
+            if _identity(self.path) == self._file:
+                return
             self.db.execute("ROLLBACK")
-            return False
-        except sqlite3.OperationalError as e:
-            if held(e):
-                return True
-            raise
-        finally:
-            self.db.execute(f"PRAGMA busy_timeout = {int(waited)}")
+            self.close()
+            self._db = sqlite3.connect(self.path, isolation_level=None)
+            _open[self.path] += 1
+            self._file = _identity(self.path)
+            self._key = None
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -447,6 +460,60 @@ class Index:
         if _open[self.path] > 0:
             raise RuntimeError(f"{self.path} is still open elsewhere in this process; close it first")
         self.path.unlink(missing_ok=True)
+
+    def discard_unheld(self, stale: Callable[[Index], bool] | None = None, until_free: bool = False) -> bool:
+        """Delete the file, but only while no other connection reads or writes it: `BEGIN EXCLUSIVE`,
+        waited for with SQLite's busy timeout, is held across `stale`'s look and the unlink, so a rebuild
+        or an append that comes meanwhile waits for this one and then finds the file gone (`begin_write`
+        opens it afresh); none is ever deleted from under. Windows deletes no file any handle holds, this
+        one's included: there the lock decides, the connection is closed, and the unlink is refused when
+        another connection has opened the file since. Held still after the wait, the file is left whole
+        and False returned; with `until_free` the wait goes on, one busy timeout after another, until it
+        is free (a command past its point of no return: a migration, a reseal, `key init`). `stale`,
+        asked under the lock, False: the file became current meanwhile (another writer rebuilt it) and
+        stays. True when the file is gone. Closes this Index either way; refuses as `discard` does while
+        another Index of this process is open on it."""
+        if _open[self.path] > 1:
+            self.close()
+            raise RuntimeError(f"{self.path} is still open elsewhere in this process; close it first")
+        try:
+            while True:
+                if self._db is None:  # Windows, after a refused unlink: open it again and wait again
+                    if not self.path.exists():
+                        return True
+                    self._db = sqlite3.connect(self.path, isolation_level=None)
+                    _open[self.path] += 1
+                    self._file = _identity(self.path)
+                try:
+                    self.db.execute("BEGIN EXCLUSIVE")
+                except sqlite3.OperationalError as e:
+                    if held(e) and until_free:
+                        continue
+                    if held(e):
+                        return False
+                    raise
+                try:
+                    if _identity(self.path) != self._file:
+                        return True  # deleted already, by another under its lock
+                    if stale is not None and not stale(self):
+                        return False
+                    try:
+                        self.path.unlink(missing_ok=True)  # under the lock: no one else reads or writes it
+                        return True
+                    except PermissionError:  # Windows: this connection's own handle; closed below
+                        pass
+                finally:
+                    with contextlib.suppress(sqlite3.Error):
+                        self.db.execute("ROLLBACK")
+                    self.close()
+                try:
+                    self.path.unlink(missing_ok=True)  # refused if another connection opened it since
+                    return True
+                except PermissionError:
+                    if not until_free:
+                        return False
+        finally:
+            self.close()
 
     def __enter__(self) -> Index:
         return self
@@ -567,16 +634,29 @@ class Index:
         return source, raw_id, raw_id if blind is None else blind(raw_id)
 
     # -- building ----------------------------------------------------------------------------
-    def rebuild(self, progress: Callable[[int, float], None] | None = None) -> int:
+    def rebuild(
+        self, progress: Callable[[int, float], None] | None = None, unless_current: bool = False
+    ) -> int:
         """Drop everything and index every line in one streaming pass over the files. Returns
         the number of lines. One transaction: a crash leaves the old index, which the head check
-        then rejects. `progress(count, elapsed_seconds)` every BUILD_PROGRESS_EVERY lines."""
-        meta = self.lb.meta  # read before the pass: a write during it leaves a head that no longer matches
+        then rejects. `progress(count, elapsed_seconds)` every BUILD_PROGRESS_EVERY lines.
+
+        Never under another writer of the file: its write lock is taken first (`begin_write`, waiting
+        SQLite's busy timeout for a rebuild or an append under way), and `logbook.json` read only then.
+        With `unless_current` (a reader's rebuild, `Logbook.index`) it looks again once it holds the
+        lock: an index the other writer made current meanwhile, or one only behind a live writer, is
+        left as it is and 0 returned, instead of being built again from the first line."""
         n, started = 0, time.monotonic()
         batch: list[Row] = []
         texts: list[TextRow] = []
-        self.db.execute("BEGIN")
+        self.begin_write()
         try:
+            meta = (
+                self.lb.meta
+            )  # read under the lock: a write during the pass leaves a head that no longer matches
+            if unless_current and (self.matches(meta) or (self.behind(meta) and self.lb.writing())):
+                self.db.execute("ROLLBACK")
+                return 0
             for statement in (
                 "DROP TABLE IF EXISTS lines",
                 "DROP TABLE IF EXISTS meta",
@@ -684,8 +764,10 @@ class Index:
 
     def add(self, rows: Iterable[Row], meta: dict[str, Any], texts: Iterable[TextRow] = ()) -> None:
         """Lines just appended, the search rows of those that carry words (`text_row`), and the
-        head they brought logbook.json to."""
-        self.db.execute("BEGIN")
+        head they brought logbook.json to. Inside the write transaction the caller holds when it
+        holds one (`begin_write`: an append keeps the index from its look to here), else in its own."""
+        if not self.db.in_transaction:
+            self.db.execute("BEGIN")
         try:
             self.db.executemany(INSERT, rows)
             self.db.executemany(INSERT_TEXT, texts)

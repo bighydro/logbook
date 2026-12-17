@@ -18,7 +18,6 @@ from typing import Any
 from .. import FORMAT
 from ..contrib import demo
 from ..core import attachments, day_start, health, policy, repair, sealing, voiceprints
-from ..core.index import Index
 from ..core.store import (
     IDENTITY_NEEDED,
     INDEX_EXTENDED,
@@ -1239,8 +1238,7 @@ def _key_init(lb: Logbook, a: argparse.Namespace) -> None:
     meta["recipients"] = recipients
     meta["format"] = FORMAT
     lb._save_meta(meta)
-    if lb.index_path.exists():
-        Index.open(lb).discard()
+    lb._drop_index()  # its key was sealed to no one; waits for another connection that holds it
     print(f"recipients: {len(recipients)} in {_under_home(lb.root / 'logbook.json')}")
     for r in recipients:
         print(f"  {r}")
