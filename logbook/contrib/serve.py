@@ -95,14 +95,18 @@ Three rules, each enforced here and tested in `tests/test_serve.py`:
   thumbnail of a photo, from `/photo/ID`, the record's own attachment store and nothing else: the
   Day's policy allows images from the server alone (`DAY_IMAGES`), every other page's none, an
   `<img>` is written only for pixels the store holds in a type every browser draws, and any other
-  photo is counted, never a broken image; a static page draws none. A script is inline on
-  three pages, each named in that page's Content-Security-Policy by its hash and by nothing else: the
-  Places page's keys (`PLACES_SCRIPT`: Enter, n and Space), the Day page's record button
-  (`DAY_SCRIPT`, only where the server can hear a recording: it records with the browser's own
-  MediaRecorder and sends the recording with the form, never by a fetch) and the World page's canvas
-  (`world.SCRIPT`, its data in two JSON blocks a browser never runs); every other page's policy
-  allows no script. The header tells the browser what the markup already does, so nothing a
-  payload carried could make a page fetch from elsewhere even if the escaping here were wrong.
+  photo is counted, never a broken image; a static page draws none. A journey's relive page
+  (`/journeys/FIRST/LAST/relive?day=`, `relive`) allows images from the server too: its day's photos
+  from `/photo/ID` and its day's map from `/journeys/FIRST/LAST/relive/map/DAY.svg`, the map file
+  drawn here (`map.svg`). A script is inline on four pages, each named in that page's
+  Content-Security-Policy by its hash and by nothing else: the Places page's keys (`PLACES_SCRIPT`:
+  Enter, n and Space), the Day page's record button (`DAY_SCRIPT`, only where the server can hear a
+  recording: it records with the browser's own MediaRecorder and sends the recording with the form,
+  never by a fetch), the World page's canvas (`world.SCRIPT`, its data in two JSON blocks a browser
+  never runs) and the relive page's keys and swipe (`relive.SCRIPT`: it follows the page's own links
+  to the day before and after); every other page's policy allows no script. The header tells the
+  browser what the markup already does, so nothing a payload carried could make a page fetch from
+  elsewhere even if the escaping here were wrong.
 - Read-only but for the POSTs above. The pages call the readers; the readers never write (not
   even `policy/stays.json`), and a GET writes nothing: a draft is offered, a proposal is a box, and
   nothing is taken until the owner clicks.
@@ -211,6 +215,7 @@ from . import (
     phone,
     places_review,
     reflect,
+    relive,
     search_page,
     shelf_agents,
     shelf_goals,
@@ -223,6 +228,7 @@ from . import (
     world,
 )
 from . import plan as plan_reader
+from .map import MapError
 
 if TYPE_CHECKING:  # the review reads the adapters' phone rules: loaded by the People page, never by `--help`
     from . import people_review
@@ -272,6 +278,15 @@ RECORD_PAGES = frozenset(
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
 JOURNEY_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")  # its first and last day
+_RELIVE = (
+    r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[0-9]{2})/relive"  # a journey played back
+)
+RELIVE_PATH = re.compile(_RELIVE + "$")  # one day of it, `?day=` (`relive`)
+RELIVE_TWIN = re.compile(_RELIVE + r"\.json$")  # the same day as JSON, for an agent
+RELIVE_MAP = re.compile(
+    _RELIVE + r"/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$"
+)  # its map, an image of this machine
+RELIVE_BACK = re.compile(_RELIVE + r"\?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$")  # where a star on it returns
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
 PLACE_PATH = re.compile(r"^/places/([^/]+)$")  # a named place, by its id (`door_places`, RFC 0047 §4.4)
 ORG_PATH = re.compile(r"^/org/([^/]+)$")  # a named org, by entity id (RFC 0037 §11)
@@ -428,6 +443,22 @@ DAY_SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(DAY_SCRIPT.encode(
 DAY_IMAGES = CSP.replace("default-src 'none';", "default-src 'none'; img-src 'self';")  # a Day's thumbnails
 DAY_CSP = DAY_IMAGES.replace("style-src", f"script-src '{DAY_SCRIPT_HASH}'; style-src")
 WORLD_CSP = CSP.replace("style-src", f"script-src '{world.SCRIPT_HASH}'; style-src")
+RELIVE_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(relive.SCRIPT.encode("utf-8")).digest()).decode()
+)
+# a journey's relive page: its keys and swipe, its photos and its map from this machine (RFC 0047, amended)
+RELIVE_CSP = DAY_IMAGES.replace("style-src", f"script-src '{RELIVE_SCRIPT_HASH}'; style-src")
+SVG_TYPE = "image/svg+xml"
+JSON_TYPE = "application/json"
+# the relive page's additions to the stylesheet: the Day's strip of photos, flush left, and the map
+RELIVE_STYLE = """
+ul.strip{list-style:none;display:flex;flex-wrap:wrap;gap:.5rem;padding:0;margin:.35rem 0 0}
+ul.strip li{display:flex;flex-direction:column;align-items:flex-start;max-width:8rem;font-size:14px}
+ul.strip img{display:block;max-width:100%;width:8rem;height:auto;border-radius:12px}
+ul.strip li.mute{align-self:center}
+img.map{display:block;width:100%;max-width:30rem;height:auto;margin:.6rem 0;border:1px solid var(--line);
+border-radius:16px}
+"""
 DOOR_CSP = doors.CSP.replace("style-src", f"script-src '{DAY_SCRIPT_HASH}'; style-src")  # Today, recording
 # the Places door: the doors' policy and its queue's keys
 PLACES_DOOR_CSP = doors.CSP.replace("style-src", f"script-src '{PLACES_SCRIPT_HASH}'; style-src")
@@ -819,7 +850,11 @@ class Site:
         if etag is not None and (kept := self._kept_page(etag)) is not None:
             return kept  # the tag names the page: what the browser may keep, the server may keep too
         params = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
+        if RELIVE_TWIN.match(path) is not None or RELIVE_MAP.match(path) is not None:
+            return self._relive_file(path, params, etag)
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
+        if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
+            csp = RELIVE_CSP
         if path == "/places" or PLACE_PATH.match(path) is not None:  # the Places door: the doors' policy
             csp = PLACES_DOOR_CSP if path == "/places" else doors.CSP
         if DAY_PATH.match(path) is not None:
@@ -1532,6 +1567,8 @@ class Site:
                 return self._error(400, str(e))
             except HeadMoved as e:
                 return self._error(409, str(e))
+        if RELIVE_BACK.match(form.get("back", "")) is not None:  # a star from a journey's relive page
+            return Response(303, b"", location=form["back"])
         anchor = PHOTOS if form.get("from") == PHOTOS else _row_id(line)
         back = f"/day/{day}" + ("?open=1" if form.get("open") == "1" else "") + f"#{anchor}"
         return Response(303, b"", location=back)
@@ -1824,6 +1861,9 @@ class Site:
             path not in RECORD_PAGES
             and DAY_PATH.match(path) is None
             and JOURNEY_PATH.match(path) is None
+            and RELIVE_PATH.match(path) is None
+            and RELIVE_TWIN.match(path) is None
+            and RELIVE_MAP.match(path) is None
             and PERSON_PATH.match(path) is None
             and PLACE_PATH.match(path) is None
             and ORG_PATH.match(path) is None
@@ -1984,6 +2024,8 @@ class Site:
             return self.page_journeys(params.get("year") or None)
         if (m := JOURNEY_PATH.match(path)) is not None:
             return self.page_journey(m.group(1), m.group(2))
+        if (m := RELIVE_PATH.match(path)) is not None:
+            return self.page_relive(m.group(1), m.group(2), params.get("day") or None)
         if path == "/people":
             return self.page_people(params)
         if (m := PERSON_PATH.match(path)) is not None:
@@ -3793,7 +3835,8 @@ class Site:
             f'<p class="mute">{escape(trip_page.head_text(data))}{DOT}'
             f"{_plural(row['photos']['count'], 'photo')}</p>\n",
             f'<p class="pager">{self.link(f"← journeys of {year}", f"/journeys?year={year}")}{DOT}'
-            f"{self.link('its days', f'/days?from={data["start"]}&to={data["until"]}')}</p>\n",
+            f"{self.link('its days', f'/days?from={data["start"]}&to={data["until"]}')}"
+            f"{DOT}{self.link('relive it', f'/journeys/{start}/{end}/relive')}</p>\n",
         ]
         if not self.static:
             parts.append(
@@ -3858,6 +3901,152 @@ class Site:
             parts.append(f"<h2>Photos</h2>\n<p>{_plural(row['photos']['count'], 'photo')} on its days</p>\n")
             parts.append(self._evidence([("photos", row["photos"]["lines"], None)]))
         return self.document(named["text"] if named else f"journey {dates}", "".join(parts))
+
+    # -- /journeys/FIRST/LAST/relive ------------------------------------------------------------------------
+
+    def _relive(self, start: str, end: str, day: str | None) -> dict[str, Any]:
+        """One day of the journey from `start` to `end` (`relive.read`), its reading shared between its days;
+        `NotFound` for no journey there or a day not one of its days."""
+        ref = f"trip:{start}:{end}"
+        try:
+            found = self.shared(
+                ("relive", ref), lambda: relive.located(self.lb, ref, self.airports, self.tiers)
+            )
+            if found[1].id != ref:
+                raise ValueError(f"the journey there is {found[1].id}")
+            return relive.read(self.lb, ref, day, self.airports, self.tiers, found=found)
+        except stays.SettingsError:
+            raise
+        except ValueError as e:
+            raise NotFound(f"no journey to relive at /journeys/{start}/{end}: {e}") from e
+
+    def _relive_file(self, path: str, params: Mapping[str, str], etag: str | None) -> Response:
+        """The relive page's two files: its JSON twin (`relive.json?day=`, the reader's answer) and a
+        day's map (`relive/map/DAY.svg`, `relive.map_of`), each kept by its tag as a page is."""
+        try:
+            if (m := RELIVE_MAP.match(path)) is not None:
+                data = self._relive(m.group(1), m.group(2), m.group(3))
+                if data["map"]["drawn"] != relive.MAP:
+                    raise NotFound(f"no map at {path}: {data['map']['said']}")
+                body, kind = relive.map_of(self.lb, data["day"]).encode("utf-8"), SVG_TYPE
+            else:
+                m = RELIVE_TWIN.match(path)
+                assert m is not None
+                data = self._relive(m.group(1), m.group(2), params.get("day") or None)
+                body, kind = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), JSON_TYPE
+        except NotFound as e:
+            return self._error(404, str(e))
+        except MapError as e:
+            return self._error(404, f"no map at {path}: {e}")
+        except (stays.SettingsError, day_start.DayStartError) as e:
+            return self._error(500, str(e))
+        response = Response(200, body, f"{kind}; charset=utf-8", etag=etag)
+        if etag is not None:
+            self._keep(etag, response)
+        return response
+
+    def page_relive(self, start: str, end: str, day: str | None) -> str:
+        """One day of a journey played back (`relive.read`): the day's track on the map file, or on a
+        plain canvas and why; its photos numbered as their pins are, each loaded with its day from
+        `/photo/ID` and starred from here; the people confirmed, the proposed ones apart in grey; the
+        day's draft in pencil. The day before and the day after are links (`rel="prev"`, `rel="next"`),
+        which the page's one script follows on an arrow key or a swipe (`relive.SCRIPT`)."""
+        data = self._relive(start, end, day)
+        d = data["day"]
+        here = f"/journeys/{start}/{end}/relive"
+        named = data["name"]
+        title = escape(named["text"]) if named else _dates(f"{data['start']} {EN_DASH} {data['end']}")
+        weekday = date.fromisoformat(d["day"]).strftime("%A")
+        pager = []
+        if d["previous"]:
+            href = self.href(f"{here}?day={d['previous']}")
+            pager.append(f'<a rel="prev" href="{escape(href or "")}">← {d["previous"]}</a>')
+        pager.append(self.link("the journey", f"/journeys/{start}/{end}"))
+        pager.append(self.link("the Day", f"/day/{d['day']}"))
+        if d["next"]:
+            href = self.href(f"{here}?day={d['next']}")
+            pager.append(f'<a rel="next" href="{escape(href or "")}">{d["next"]} {ARROW}</a>')
+        parts = [
+            f"<h1>{title} <small>day {d['n']} of {d['of']}</small></h1>\n",
+            f'<p class="mute"><span class="dates">{d["day"]}</span> {escape(weekday)}</p>\n',
+            f'<p class="pager">{DOT.join(pager)}</p>\n',
+            self._relive_map(here, data),
+            self._relive_photos(here, d),
+            self._relive_people(d["people"]),
+            self._relive_draft(d),
+        ]
+        return self.document(
+            f"{named['text'] if named else 'journey'} · day {d['n']}",
+            "".join(parts),
+            script=None if self.static else relive.SCRIPT,
+            style=RELIVE_STYLE,
+            writes=None if self.static else "The stars write to your record; nothing else here does",
+        )
+
+    def _relive_map(self, here: str, data: Mapping[str, Any]) -> str:
+        d = data["day"]
+        if d["box"] is None:
+            return f'<p class="mute">{escape(relive.NOWHERE)}</p>\n'
+        if data["map"]["drawn"] == relive.MAP and not self.static:
+            src = self.href(f"{here}/map/{d['day']}.svg")
+            return f'<img class="map" src="{escape(src or "")}" alt="the map of {d["day"]}" loading="lazy">\n'
+        said = data["map"]["said"] or relive.OUTSIDE
+        return f'<p class="mute">{escape(said)}</p>\n{relive.canvas_of(d)}'
+
+    def _relive_photos(self, here: str, d: Mapping[str, Any]) -> str:
+        photos = d["photos"]
+        if not photos:
+            return ""
+        items, missing = [], 0
+        for p in photos:
+            href = None if self.static or not p["drawn"] else self.href(f"/photo/{quote(p['id'], safe='')}")
+            if href is None:
+                missing += 1
+                continue
+            items.append(
+                f'<li><span class="mute">{int(p["n"])}</span>'
+                f'<img src="{escape(href)}" alt="{escape(p["name"])}" loading="lazy">'
+                f"{self._relive_star(here, d['day'], p)}</li>"
+            )
+        if missing:
+            items.append(f'<li class="mute">{_plural(missing, "photo")} not on this machine</li>')
+        return f'<h2>Photos</h2>\n<ul class="strip" aria-label="the photos">{"".join(items)}</ul>\n'
+
+    def _relive_star(self, here: str, day: str, p: Mapping[str, Any]) -> str:
+        """A photo's star: the Day's form (`/star`, `stars.star` and `stars.unstar`), returning here."""
+        on = bool(p["starred"])
+        act, symbol, title = (
+            ("unstar", stars.SYMBOL, "starred; unstar") if on else ("star", "☆", "star this photo")
+        )
+        return (
+            f'<form class="star" method="post" action="{STAR_PATH}">'
+            f'<input type="hidden" name="day" value="{day}">'
+            f'<input type="hidden" name="line" value="{escape(p["id"])}">'
+            f'<input type="hidden" name="back" value="{escape(f"{here}?day={day}")}">'
+            f'<button name="act" value="{act}" aria-pressed="{"true" if on else "false"}"'
+            f' title="{title}">{symbol}</button></form>'
+        )
+
+    def _relive_people(self, people: Mapping[str, Sequence[Mapping[str, Any]]]) -> str:
+        confirmed, proposed = people["confirmed"], people["proposed"]
+        if not confirmed and not proposed:
+            return '<h2>With</h2>\n<p class="mute">nobody the record names was with you</p>\n'
+        items = [f"<li>{self.link(escape(p['name']), _person_path(p['id']))}</li>" for p in confirmed]
+        items += [
+            f'<li class="proposed mute">{escape(p["name"])} <small>proposed</small></li>' for p in proposed
+        ]
+        return f'<h2>With</h2>\n<ul class="people">{"".join(items)}</ul>\n'
+
+    def _relive_draft(self, d: Mapping[str, Any]) -> str:
+        """The day's draft under it, in pencil and headed as a model's draft, never as the record."""
+        if d["draft"] is not None and self.with_drafts:
+            return (
+                f'<h2>Draft <small class="mute">{escape(drafts.head_text(d["draft"]))}</small></h2>\n'
+                f'<div class="draft pencil">\n{_draft_body(d["draft"])}</div>\n'
+            )
+        if d["draft_withheld"] is not None:
+            return _withheld_html(d["draft_withheld"], heading=False)
+        return ""
 
     def _day_evidence(self, r: Mapping[str, Any]) -> list[Evidence]:
         """Where a day row comes from: the night's stay and its lines, then each source's lines on

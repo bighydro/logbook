@@ -60,6 +60,7 @@ KIOSK_COPY = "1f2e3d4c-0000-4000-8000-000000000061"  # a page titled like the ki
 DETAILS = (
     ("/day/D", serve.DAY_PATH),
     ("/journeys/A/B", serve.JOURNEY_PATH),
+    ("/journeys/A/B/relive", serve.RELIVE_PATH),
     ("/people/ID", serve.PERSON_PATH),
     ("/places/ID", serve.PLACE_PATH),
     ("/org/ID", serve.ORG_PATH),
@@ -84,6 +85,7 @@ ROUTES = frozenset(
         "/world",
         "/journeys",
         "/journeys/A/B",
+        "/journeys/A/B/relive",
         "/people",
         "/people/ID",
         "/manifest",

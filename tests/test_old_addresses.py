@@ -436,6 +436,9 @@ AFTER_THE_TABLE = (
     "/gear/manifest/people",
     "/gear/assets",
     "/gear/org/0a1b",
+    "/journeys/2022-01-03/2022-03-31/relive",
+    "/journeys/2022-01-03/2022-03-31/relive.json",
+    "/journeys/2022-01-03/2022-03-31/relive/map/2022-01-03.svg",
 )
 
 

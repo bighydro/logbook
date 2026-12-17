@@ -30,7 +30,8 @@ is simplified, and past `DP_WORK` Douglas-Peucker hands over to a one-pass corri
 **The track** is the Day page's (`_track_svg` in `logbook/contrib/serve.py`): the timeline's stays and
 stops with a position, numbered in order, one pin for one place however often it was visited (stops
 nearer than a pin's radius on the map one pin, as the Day page merges its dots by the pixel), and a
-straight move between two of them, dashed across a flight, a gap or a stay with no position."""
+straight move between two of them, dashed across a flight, a gap or a stay with no position. A track
+may carry a trail besides, the points as walked, drawn as one line in the moves' style under the pins."""
 
 from __future__ import annotations
 
@@ -188,10 +189,13 @@ class Stop:
 
 @dataclass(frozen=True)
 class Track:
-    """The pins, and the moves between them: (from, to, dashed), indexes into `stops`."""
+    """The pins, and the moves between them: (from, to, dashed), indexes into `stops`; and a `trail`,
+    the points of a track as walked (lat, lon), drawn as one line under the moves in their style (relive
+    mode's day, `logbook.contrib.relive`)."""
 
     stops: tuple[Stop, ...] = ()
     links: tuple[tuple[int, int, bool], ...] = ()
+    trail: tuple[tuple[float, float], ...] = ()
 
 
 def track_of(timeline: Iterable[Mapping[str, Any]]) -> Track:
@@ -773,6 +777,11 @@ def _svg(
     out.append(_labels(labels, taken, width, height))
     out.append('<g class="track">')
     view = (0.0, 0.0, float(width), float(height))
+    if len(track.trail) > 1:
+        walked = [project(lat, lon) for lat, lon in track.trail]
+        runs = [_path(points, False) for run in clip_line(walked, view) if len(points := _tenths(run)) > 1]
+        if runs:
+            out.append(f'<path class="move trail" d="{"".join(runs)}"/>')
     for a, b, gap in links:
         if a == b:
             continue
