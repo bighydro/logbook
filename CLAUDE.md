@@ -56,3 +56,26 @@ Conventions: `uv` for everything (`uv sync --group dev`, `uv run pytest`, `uv ru
 - Shell: `shutil.which("bash")` on Windows finds the WSL stub, not a shell. Tests that need a real shell skip on `win32`.
 - Digests: text mode turns `\n` into CRLF on Windows. Encode once, write those bytes (`write_bytes`, `"wb"`), and hash the bytes you wrote, never the string you formatted.
 - Filesystems: macOS is case-insensitive by default (`~/Logbook` and `~/logbook` are the same folder); Windows too. Never rely on case to tell files apart.
+
+## Ending a session
+
+Before you end, leave exactly one end state:
+
+- **DONE:** a pull request is opened or merged. Say what "done" meant.
+- **PARKED:** one line on why, plus the next concrete step.
+- **NEEDS-CARL:** one clear question.
+
+Write it as the last part of your pull request description, starting the line with the state:
+
+```
+PARKED: the supplier's price list has not come. Next: rerun the quote with it.
+```
+
+If there is no pull request, append one line to `sessions/log.md` in `bighydro/holding` (a `claude/` branch and a pull request; it merges itself):
+
+```
+date | repo | account (personal/work, if known) | goal | end state | link
+2026-12-09 | firn-ops | work | check the quote tool's rounding | NEEDS-CARL: round per line or per total? | <link>
+```
+
+That file is on GitHub: no names of people and no private facts in the line. The hourly open-loops sweep reads both places; a session without an end state shows up on Carl's Today page.
