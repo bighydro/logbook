@@ -190,7 +190,11 @@ def test_a_writer_looks_at_a_stale_index_and_deletes_it_under_one_lock(
 ) -> None:
     """A writer that finds the index stale deletes it (the next reader rebuilds). The look and the delete
     happen while it holds the file's lock, so a rebuild that starts in between waits for it rather than
-    being deleted from under it: at every look and at the unlink, no other connection can begin to write."""
+    being deleted from under it: at every look and at the unlink, no other connection can begin to write.
+    Windows deletes no file a handle holds, this connection's own included: there the unlink under the
+    lock is refused by the system, and the one that follows the close is the system's own check that no
+    other connection has opened the file since (`test_on_windows_a_connection_opened_since_the_look_
+    keeps_the_file`)."""
     with lb.index() as idx:
         assert idx.matches(lb.meta)
     meta = lb.meta
@@ -214,10 +218,12 @@ def test_a_writer_looks_at_a_stale_index_and_deletes_it_under_one_lock(
         return looked(self, meta)
 
     unlink = Path.unlink
+    tries: list[str] = []
 
     def unlinked(self: Path, missing_ok: bool = False) -> None:
         if self == path:
-            other_can_write("unlink")
+            tries.append("unlink")
+            other_can_write(f"unlink {len(tries)}")
         unlink(self, missing_ok=missing_ok)
 
     path = lb.index_path
@@ -225,9 +231,44 @@ def test_a_writer_looks_at_a_stale_index_and_deletes_it_under_one_lock(
         mp.setattr(index_module.Index, "matches", matches)
         mp.setattr(Path, "unlink", unlinked)
         assert lb._index_if_current(lb.meta) is None
-    assert free == [], f"another connection could have begun to write at: {free}"
+    # the first unlink is under the lock; Windows refuses it (this connection's handle) and tries once
+    # more after the close, which the system itself refuses while another connection holds the file
+    after_close = ["unlink 2"] if sys.platform == "win32" else []
+    assert free == after_close, f"another connection could have begun to write at: {free}"
+    assert tries == ["unlink", *(["unlink"] if after_close else [])]
     assert path == lb.index_path
     assert not lb.index_path.exists(), "stale and nobody's: deleted"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the delete after the close is Windows' path alone")
+def test_on_windows_a_connection_opened_since_the_look_keeps_the_file(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows the delete under the lock is refused (this connection's own handle), so the file is
+    deleted after the close. A connection that opened the file in between (a rebuild about to begin)
+    makes the system refuse that delete too: the file stays whole for it."""
+    with lb.index() as idx:
+        assert idx.matches(lb.meta)
+    meta = lb.meta
+    meta["timezone"] = "Europe/Zurich"
+    lb._save_meta(meta)
+    path = lb.index_path
+    unlink = Path.unlink
+    tries: list[int] = []
+
+    def unlinked(self: Path, missing_ok: bool = False) -> None:
+        if self != path:
+            return unlink(self, missing_ok=missing_ok)
+        tries.append(1)
+        if len(tries) == 1:
+            return unlink(self, missing_ok=missing_ok)  # under the lock: refused, this handle
+        with contextlib.closing(sqlite3.connect(path, timeout=0, isolation_level=None)):
+            return unlink(self, missing_ok=missing_ok)  # another connection opened it since
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "unlink", unlinked)
+        assert lb._index_if_current(lb.meta) is None
+    assert len(tries) == 2 and path.exists(), "left whole for the connection that opened it"
 
 
 def test_a_stale_index_a_rebuild_holds_past_the_wait_is_left_whole(
