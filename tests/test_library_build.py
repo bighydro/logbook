@@ -1341,3 +1341,28 @@ def test_a_build_that_meets_the_index_held_by_another_writer_tries_again(
         "library: the index is held by another writer (database is locked); the build tries again in 0.1 s"
     )
     assert not any("the build failed" in line for line in said)
+
+
+def test_a_build_that_fails_on_a_sqlite_error_hands_back_its_stamp(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build that fails on a SQLite error other than a held index (a table that is not there) is a
+    failed build like any other: its stamp is not counted as built, so the next request at that stamp
+    asks for it again (after `RETRY_S`), as every other failed build since #508."""
+    import sqlite3
+
+    def fails(*_args: Any, **_kwargs: Any) -> library_build.Result:
+        raise sqlite3.OperationalError("no such table: lines")
+
+    monkeypatch.setattr(library_build, "build", fails)
+    library = library_build.Library(lb, now=lambda: JUNE)
+    said: list[str] = []
+    rebuilder = library_build.Rebuilder(lb, serve.Site(lb, now=lambda: JUNE), library, said.append)
+    stamp = library_build.settled(lb, rebuilder.builder())
+    rebuilder.start()
+    try:
+        rebuilder.restamp(stamp)
+        wait_until(lambda: any("the build failed" in s for s in said), within(60), "the build did not fail")
+        assert rebuilder._stamp != stamp, "a failed build's stamp is handed back"
+    finally:
+        rebuilder.stop()
