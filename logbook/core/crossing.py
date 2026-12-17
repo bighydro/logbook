@@ -41,6 +41,7 @@ from . import (
     heard,
     peoples_mail,
     policy,
+    present,
     previews,
     sealing,
     sender_fates,
@@ -49,7 +50,7 @@ from . import (
 )
 from .chain import Line, is_sealed
 from .index import Index
-from .resolve import Ref, standing, walk
+from .resolve import Ref, at_tiers, standing, walk
 from .store import Logbook, retractions, utc, uuid7
 
 SCHEMA = "crossing-package/v1"
@@ -134,6 +135,11 @@ class Request:
     portfolio: frozenset[Ref] = frozenset()  # refs bound to an org in a portfolio; never written anywhere
     # why policy/owner.json cannot be trusted, when a mode that asked for more fell back to people's mail
     owner_problem: str | None = None
+    # `export honcho` (#511): only the lines of these local days cross, whatever else the window holds
+    days: frozenset[str] | None = None
+    # `export honcho`: a line crosses only when every person it names, the owner aside, is one the owner
+    # confirmed (`confirmed_only`); the rest stay home, counted as `held_back_unresolved`
+    confirmed_only: bool = False
 
     @property
     def tier3(self) -> bool:
@@ -295,6 +301,7 @@ class Selection:
     # under all except junk: the mails held by reason (`peoples_mail.HELD_REASONS`) and how many were a
     # first-time sender's; None under any other mode, or when the rule read no mail
     mail_junk: dict[str, Any] | None = None
+    held_back_unresolved: int | None = None  # under `confirmed_only`: lines naming someone not confirmed
 
     @property
     def held_back(self) -> int:
@@ -321,6 +328,11 @@ class Selection:
             "held_back_unsigned": self.held_back_unsigned,
             **({"held_back_by_entry": self.held_back_by_entry} if self.held_back_by_entry else {}),
             **({"mail_held_back": self.mail_held_back} if self.mail_held_back is not None else {}),
+            **(
+                {"held_back_unresolved": self.held_back_unresolved}
+                if self.held_back_unresolved is not None
+                else {}
+            ),
             **(
                 {
                     "mail_held_by_reason": dict(self.mail_junk["by_reason"]),
@@ -353,6 +365,9 @@ def select(lb: Logbook, req: Request) -> Selection:
     unsigned_held = 0
     with lb.index() as idx:
         inside = [p for p in idx.window(req.since, req.until) if since <= instant(p.at) < until]
+        if req.days is not None:
+            on = signed_gate(lb, idx)
+            inside = [p for p in inside if on.day(p.id, p.kind, p.at) in req.days]
         retraction_lines = idx.retractions()
         retracted = retractions(retraction_lines)
         wanted = [
@@ -408,6 +423,9 @@ def select(lb: Logbook, req: Request) -> Selection:
         line for line in lines if not drafts.held_by_entry(line, entries) and not heard.held(line, texts)
     ]
     held_by_entry -= len(lines)
+    unresolved: int | None = None
+    if req.confirmed_only:
+        lines, unresolved = confirmed_only(lb, retraction_lines, resolution_lines, lines, req.tiers)
     beside = {str(line["id"]) for line in lines}
     lines = [line for line in lines if stars.beside(line, beside) and previews.beside(line, beside)]
     last = standing([*retraction_lines, *resolution_lines])
@@ -427,7 +445,40 @@ def select(lb: Logbook, req: Request) -> Selection:
         held_by_entry,
         mail_held,
         mail_junk,
+        unresolved,
     )
+
+
+PERSON_REFS = frozenset({"email", "phone", "handle", "provider_id"})  # the ref kinds a person is seen by
+
+
+def confirmed_only(
+    lb: Logbook,
+    marks: Iterable[Line],
+    resolutions: Iterable[Line],
+    lines: list[Line],
+    tiers: tuple[int, ...],
+) -> tuple[list[Line], int]:
+    """The lines on which every person, the owner aside, is one the owner confirmed: each email, phone,
+    handle or provider id the line names (`line_refs`) resolves, through resolution lines at `tiers`
+    only, to an entity (RFC 0006; a person `people review` or a contacts import placed). A line naming
+    anyone else stays home, so one human seen by three addresses never reaches a reader as three; the
+    count is the second value. A line that names nobody (the owner's own note) passes."""
+    marks, resolutions = list(marks), list(resolutions)
+    identities = at_tiers([*marks, *resolutions], tiers)[1]
+    meta = lb.meta
+    owner = present.owner_of(
+        str(meta.get("owner_id") or ""),
+        [str(e) for e in meta.get("owner_emails") or [] if isinstance(e, str)],
+        policy.owner_aliases(lb.root),
+        identities,
+    )
+    kept = []
+    for line in lines:
+        named = {ref for ref in line_refs(line) if ref[0] in PERSON_REFS and ref not in owner.refs}
+        if all((who := identities.get(ref)) is not None and who.entity for ref in named):
+            kept.append(line)
+    return kept, len(lines) - len(kept)
 
 
 @dataclass(frozen=True)

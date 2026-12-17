@@ -214,7 +214,7 @@ def test_dry_run_writes_nothing_and_appends_nothing(lb: Logbook, tmp_path: Path,
 def test_a_day_of_2014_signed_later_goes_on_the_next_run(lb: Logbook, tmp_path: Path):
     _entry(lb)
     _run(str(tmp_path / "first"))
-    signing.sign(lb, OLD_DAY, at="2026-12-17T20:00:00Z")  # the review reaches 2014
+    signing.sign(lb, OLD_DAY, at="2026-12-16T20:00:00Z")  # the review reaches 2014
     _run(str(tmp_path / "second"))
     assert _texts(tmp_path / "second") == {"the boat is in the water"}
 
@@ -230,7 +230,7 @@ def test_nothing_new_signed_writes_nothing(lb: Logbook, tmp_path: Path, capsys):
 
 def test_again_sends_every_signed_day(lb: Logbook, tmp_path: Path):
     _entry(lb)
-    signing.sign(lb, OLD_DAY, at="2026-12-17T20:00:00Z")
+    signing.sign(lb, OLD_DAY, at="2026-12-16T20:00:00Z")
     _run(str(tmp_path / "first"))
     _run(str(tmp_path / "again"), "--again")
     assert _texts(tmp_path / "again") == {"coffee by the harbour", "mooring photos sent", "the boat is in the water"}
