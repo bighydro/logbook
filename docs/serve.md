@@ -376,7 +376,10 @@ the people of the whole record (`people.read_whole`, behind every person's page 
 the promises (`promises.extract`), and each person's last real contact (`real_contacts`). Each is held
 to the reading of every line by its own tests, and reads the whole record again when what was appended
 is more than lines of later days: a resolution or a retraction, a line that corrects another, a
-backfill into a month already read, a changed setting, or a new version of the code. A resolution,
+backfill into a month already read, a changed setting, or a new version of the code. The people of
+the whole record take a backfill too: lines of days already read (a phone backup, a late import) are
+read on their own, and the days together are read again from three days before the earliest of them;
+a line before the record's first day, or a correction, still reads the whole record. A resolution,
 retraction or review line, or a changed setting, also makes the next build a full one. `logbook serve
 --build --full` renders every page whatever the last build left, and is never needed in normal use.
 On a sealed record these readings, and the review pages' tables of observed people, orgs, ideas, assets

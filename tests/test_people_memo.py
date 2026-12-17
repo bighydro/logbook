@@ -176,7 +176,7 @@ def _setting(lb: Logbook) -> None:
     places.write_text(json.dumps(data), encoding="utf-8")
 
 
-@pytest.mark.parametrize("change", [_resolution, _backfill, _correction, _setting])
+@pytest.mark.parametrize("change", [_resolution, _correction, _setting])
 def test_what_a_delta_cannot_carry_reads_the_whole_record_again(
     record: Any, change: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -310,3 +310,56 @@ def test_a_second_reading_at_the_same_head_is_the_first_one(
     lb.append_many(rest[0])
     _same(lb, people.read_whole(lb))
     assert loads.call_count == 1, "a new head: the kept reading brought forward"
+
+
+# -- a backfill: lines of days already read (session 05 of the life review) --------------------------------
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_backfill_of_days_already_read_is_brought_forward_and_is_the_whole_reading(
+    record: Any, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A phone backup or an import that brings lines of days read long ago (every kind: messages,
+    calls, mail, the calendar, photos, notes, the owner's own points): the reading is brought forward
+    from a margin before the earliest of them, never read whole, and is the whole reading, field for
+    field (`_same`)."""
+    lb, rest = record(seed, held=20)
+    count = Count(monkeypatch)
+    people.read_whole(lb)
+    lb.append_many(rest[0])
+    _same(lb, people.read_whole(lb))
+    held_back = rest[1:4]  # three days whose lines come later, in pieces
+    pieces = ("location", "message", "call", "mail", "event", "photo", "note")
+    found = {d["kind"] for day in held_back for d in day}
+    assert {"location", "message", "mail", "event"} <= found, found
+    for day in rest[4:]:
+        lb.append_many(day)
+    _same(lb, people.read_whole(lb))
+    for day in held_back:
+        for kind in pieces:
+            lb.append_many([d for d in day if d["kind"] == kind])
+            _same(lb, people.read_whole(lb))
+        lb.append_many([d for d in day if d["kind"] not in pieces])
+    _same(lb, people.read_whole(lb))
+    _backfill(lb)  # a call on a day near the record's first
+    _same(lb, people.read_whole(lb))
+    assert count.whole == 1, "every backfill brought forward"
+
+
+def test_a_line_before_the_window_reads_the_whole_record_again(
+    record: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line earlier than the record's first day moves the window itself: in doubt, the whole read."""
+    lb, rest = record(1)
+    count = Count(monkeypatch)
+    people.read_whole(lb)
+    lb.append_many(rest[0])
+    lb.append(
+        at="2026-05-01T10:00:00Z",
+        source="manual",
+        kind="note",
+        tier=2,
+        payload={"schema": "note/v1", "text": "Before it all began."},
+    )
+    _same(lb, people.read_whole(lb))
+    assert count.whole == 2
