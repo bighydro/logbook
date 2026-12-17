@@ -79,6 +79,9 @@ class Holder:
             self.holding.set()
             time.sleep(self.hold_s)
             self.there_at_release = self.path.exists()
+            db.execute(
+                "PRAGMA busy_timeout = 5000"
+            )  # its COMMIT waits out a reader, as another process's would
             db.execute("COMMIT" if self.commit else "ROLLBACK")
         except BaseException as e:  # surfaced by `__exit__`
             self.error = e
