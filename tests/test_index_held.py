@@ -14,10 +14,13 @@ does not exist)."""
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -377,3 +380,82 @@ def test_an_append_holds_the_index_from_its_look_to_its_extension(
         lb.append(at="2026-06-09T09:00:00Z", source="manual", kind="note", tier=1, payload=_note("w"))
     assert free == [False], "the index's write lock is held from the look to the extension"
     assert _current(lb)
+
+
+# -- finding 3, the blind trace's first: a rebuild never runs under a live writer of the record ----------
+
+
+@contextlib.contextmanager
+def _writer_elsewhere(lb: Logbook, for_s: float) -> Iterator[list[float]]:
+    """Another live process holding the record's writer lock (a `sync` between two checkpoints of
+    `append_many`, when it holds no lock on the index), letting it go after `for_s`. Yields a list that
+    gets the monotonic time it let go."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    path = lb._lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"pid": child.pid, "command": "logbook sync", "since": "2026-06-21T08:59:00Z"})
+    )
+    released: list[float] = []
+
+    def release() -> None:
+        path.unlink(missing_ok=True)
+        released.append(time.monotonic())
+
+    timer = threading.Timer(for_s, release)
+    timer.start()
+    try:
+        yield released
+    finally:
+        timer.cancel()
+        path.unlink(missing_ok=True)
+        child.kill()
+        child.wait()
+
+
+def _passes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """When every rebuild's pass over the files began (monotonic)."""
+    began: list[float] = []
+    located = Logbook.located_lines
+
+    def counted(self: Logbook) -> Any:
+        began.append(time.monotonic())
+        return located(self)
+
+    monkeypatch.setattr(Logbook, "located_lines", counted)
+    return began
+
+
+def test_logbook_index_waits_for_a_live_writer_of_the_record_before_it_builds(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`logbook index` while a `sync` appends (between checkpoints it holds no lock on the index): built
+    then, it would read `logbook.json` a batch behind the files, and the sync's next extension would
+    fail on a line the rebuild already holds. It waits for that writer first, then builds."""
+    with lb.index():
+        pass
+    began = _passes(monkeypatch)
+    with _writer_elsewhere(lb, HOLD_S) as released:
+        assert lb.index_rebuild() == 3
+    assert released and began and began[0] >= released[0], "built only once the writer let go"
+    assert _current(lb)
+
+
+def test_an_unreadable_index_another_process_replaced_meanwhile_is_not_deleted(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes find the same unreadable file; the first deletes it and begins a new index. The
+    second deletes only the file it found unreadable: one the path names since (the first one's new
+    index, being built) is never deleted from under it."""
+    lb.index_path.write_bytes(b"not a database, not even close" * 8)
+    looked: list[int] = []
+    identity = index_module._identity
+
+    def replaced(path: Path) -> tuple[int, int] | None:
+        looked.append(1)
+        return identity(path) if len(looked) == 1 else (-1, -1)  # another file there since the open
+
+    monkeypatch.setattr(index_module, "_identity", replaced)
+    monkeypatch.setattr(index_module.Index, "discard", lambda self: pytest.fail("deleted another's file"))
+    index_module.Index.open(lb).close()
+    assert lb.index_path.exists()

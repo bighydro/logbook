@@ -56,6 +56,8 @@ FILE_NAME = "index.sqlite"
 SCHEMA_VERSION = "8"
 BUILD_PROGRESS_EVERY = 100_000  # rebuild: lines between progress reports
 INSERT_EVERY = 10_000  # rebuild: rows per INSERT
+DISCARD_POLL_S = 0.1  # Windows: how often a delete refused by another open handle is tried again
+REBUILD_POLL_S = 0.05  # a rebuild waiting for a live writer of the record looks again this often
 STREAM_EVERY = 1_000  # `stream`: lines read from the files at a time
 
 SEARCH = "search"  # the FTS5 table: rowid is the line's seq; kind, tier and day cut a query, unindexed
@@ -376,7 +378,10 @@ class Index:
             if held(e):
                 idx.close()
                 raise
-            idx.discard()
+            if _identity(idx.path) == idx._file:
+                idx.discard()  # the file found unreadable, not one another process put there since
+            else:
+                idx.close()
             idx = cls(lb)
         return idx
 
@@ -465,9 +470,11 @@ class Index:
         """Delete the file, but only while no other connection reads or writes it: `BEGIN EXCLUSIVE`,
         waited for with SQLite's busy timeout, is held across `stale`'s look and the unlink, so a rebuild
         or an append that comes meanwhile waits for this one and then finds the file gone (`begin_write`
-        opens it afresh); none is ever deleted from under. Windows deletes no file any handle holds, this
-        one's included: there the lock decides, the connection is closed, and the unlink is refused when
-        another connection has opened the file since. Held still after the wait, the file is left whole
+        opens it afresh); no connection inside a statement or a transaction is ever deleted from under
+        (one open but idle holds no lock, and on POSIX it reads the deleted file until it is closed).
+        Windows deletes no file any handle holds, this one's included: there the lock decides, the
+        connection is closed, and the unlink is refused when another connection has opened the file
+        since. Held still after the wait, the file is left whole
         and False returned; with `until_free` the wait goes on, one busy timeout after another, until it
         is free (a command past its point of no return: a migration, a reseal, `key init`). `stale`,
         asked under the lock, False: the file became current meanwhile (another writer rebuilt it) and
@@ -512,6 +519,7 @@ class Index:
                 except PermissionError:
                     if not until_free:
                         return False
+                    time.sleep(DISCARD_POLL_S)  # an idle handle elsewhere: not a busy wait
         finally:
             self.close()
 
@@ -645,11 +653,16 @@ class Index:
         SQLite's busy timeout for a rebuild or an append under way), and `logbook.json` read only then.
         With `unless_current` (a reader's rebuild, `Logbook.index`) it looks again once it holds the
         lock: an index the other writer made current meanwhile, or one only behind a live writer, is
-        left as it is and 0 returned, instead of being built again from the first line."""
+        left as it is and 0 returned, instead of being built again from the first line. Without it (a
+        rebuild asked for: `logbook index`, `setup day-start`, `repair fork`) nor under a live writer
+        of the record (`Logbook.writing`: a `sync` between two of its checkpoints holds no lock on the
+        index): that is waited for as long as SQLite's busy timeout, then `database is locked` raised,
+        the index left as it was. A reader's rebuild of a stale index is not held back by a writer of
+        the record (`tests/test_reader_never_waits.py`: rebuilt, writer or not)."""
         n, started = 0, time.monotonic()
         batch: list[Row] = []
         texts: list[TextRow] = []
-        self.begin_write()
+        self._begin_rebuild(wait_for_writer=not unless_current)
         try:
             meta = (
                 self.lb.meta
@@ -687,6 +700,23 @@ class Index:
             self.db.execute("ROLLBACK")
             raise
         return n
+
+    def _begin_rebuild(self, wait_for_writer: bool) -> None:
+        """`begin_write`, for a rebuild; with `wait_for_writer`, also with no other writer of the
+        record live. Its lock is let go while that writer finishes (its next extension must not wait
+        on this one), polled every `REBUILD_POLL_S` for as long as SQLite's busy timeout."""
+        (waited,) = self.db.execute("PRAGMA busy_timeout").fetchone()
+        until = time.monotonic() + int(waited) / 1000
+        while True:
+            self.begin_write()
+            if not wait_for_writer or not self.lb.writing():
+                return
+            self.db.execute("ROLLBACK")
+            if time.monotonic() >= until:
+                raise sqlite3.OperationalError(
+                    "database is locked: another writer of the record is appending; not rebuilt under it"
+                )
+            time.sleep(REBUILD_POLL_S)
 
     # -- observed entities (RFC 0037): derived per kind by the reviews, stamped per kind ------------------
     def _observed_schema(self) -> None:
