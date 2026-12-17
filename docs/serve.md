@@ -1170,6 +1170,47 @@ its days, where the track is drawn, and the day's track, box, photos, people and
 winter): a day's page under 40 KB and its JSON under 20 KB; the first day under 2 seconds cold, every
 other day under half a second; a day's map under 300 KB, as every map is.
 
+## A cut
+
+`/relive/cut` is relive mode as a setting, for a family to watch together on a big screen. Without a
+setting it offers the two presets: **the whole life**, and **one year with one person**, one link for
+each year and each person your starred days hold, the newest year first and then by name, with no number
+beside anyone: a person is never counted, nor ordered by a count. A relive page links to it (*a cut*).
+A cut is:
+
+- **a window of days and, if you like, one person**: `?preset=life`, `?preset=year&year=YYYY&person=ID`,
+  or any window, `?from=YYYY-MM-DD&to=YYYY-MM-DD`, with `&person=ID` or without. With a person, only the
+  days the record confirms them with you.
+- **starred photos only**: each day with a starred photo is a slide, its photos large, the day, who was
+  confirmed with you (never a proposed face), and the day's map when your map file holds it
+  (`/relive/cut/map/DAY.svg`). A photo whose pixels are not on this machine says so in its place.
+- **no message, mail or call text anywhere**: no message, mail, call, transcript, note or draft is read
+  for it, a star's note is not shown, and a photo is named by its day, never its file name.
+
+It **plays by itself**, a slide every 6 seconds from an opening that says what it holds. The **space bar**
+pauses it and plays it again, the arrow keys move one slide, and **f** (or a click) makes it full screen
+and back. That is the page's one script, allowed by its hash. It fetches nothing and writes nothing.
+
+The opening slide of a cut that names a person says *starred photos only* and the first and last day,
+never how many: no number stands beside a person's name. The whole life names nobody, so its opening
+says how many starred photos on how many days.
+
+**Tier 2 only for your own login.** A cut reads tier 1, and tier 2 only when the page is asked by your
+own Tailscale login through Tailscale Serve, the path `logbook setup phone` names, from any of your
+devices. Any other request is tier 1 or refused, a browser on the record's own computer included, and an
+export of a cut that would hold tier 2 is refused ([the
+crossing](crossing.md#a-cut-holds-tier-2-only-for-your-own-login)). The opening slide says which: *tiers
+1 and 2* or *tier 1 only*. So a cut is never built ahead nor kept: the server reads it each time it is
+asked, for whoever asks.
+
+**For an agent.** `/relive/cut.json` with the same setting is the cut as JSON: the setting, the tiers read,
+and each slide's day, people and photos. A cut that names a person counts nothing there either: its
+`photos` and `not_here` are `null`.
+
+**Budgets**, held by `tests/test_relive_cut.py` on the four synthetic years with 200 starred photos: the
+whole life under 2 seconds cold, its page under 20 KB plus 800 bytes a slide, its JSON under 700 bytes a
+slide.
+
 ## Life
 
 `/life` is the second door of RFC 0047 (§4.2): where you are in your life, and what it is for, and the

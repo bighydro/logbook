@@ -35,7 +35,18 @@ VOID = frozenset(
     {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
 )
 STATES = frozenset(
-    {"hover", "focus", "focus-visible", "focus-within", "active", "visited", "link", "target", "checked"}
+    {
+        "hover",
+        "focus",
+        "focus-visible",
+        "focus-within",
+        "active",
+        "visited",
+        "link",
+        "target",
+        "checked",
+        "fullscreen",
+    }
 )  # a rule under one may hold on a phone, so it counts
 PSEUDO_ELEMENTS = frozenset({"before", "after", "marker", "placeholder", "first-line", "first-letter"})
 WORD_BREAKS = frozenset({"break-all", "break-word"})  # a `word-break` that breaks a long word

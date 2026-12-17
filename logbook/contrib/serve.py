@@ -217,6 +217,7 @@ from . import (
     places_review,
     reflect,
     relive,
+    relive_cut,
     search_page,
     shelf_agents,
     shelf_goals,
@@ -289,6 +290,9 @@ RELIVE_TWIN = re.compile(_RELIVE + r"\.json$")  # the same day as JSON, for an a
 RELIVE_MAP = re.compile(
     _RELIVE + r"/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$"
 )  # its map, an image of this machine
+CUT_PATH = "/relive/cut"  # a cut of relive mode, its presets when it names none (`relive_cut`)
+CUT_TWIN = "/relive/cut.json"  # the same cut as JSON
+CUT_MAP = re.compile(r"^/relive/cut/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$")  # a day's map in a cut
 RELIVE_BACK = re.compile(_RELIVE + r"\?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$")  # where a star on it returns
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
 PLACE_PATH = re.compile(r"^/places/([^/]+)$")  # a named place, by its id (`door_places`, RFC 0047 §4.4)
@@ -454,6 +458,10 @@ RELIVE_SCRIPT_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(relive.SCRIPT.encode("utf-8")).digest()).decode()
 )
 # a journey's relive page: its keys and swipe, its photos and its map from this machine (RFC 0047, amended)
+CUT_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(relive_cut.SCRIPT.encode("utf-8")).digest()).decode()
+)
+CUT_CSP = DAY_IMAGES.replace("style-src", f"script-src '{CUT_SCRIPT_HASH}'; style-src")  # the player
 RELIVE_CSP = DAY_IMAGES.replace("style-src", f"script-src '{RELIVE_SCRIPT_HASH}'; style-src")
 SVG_TYPE = "image/svg+xml"
 JSON_TYPE = "application/json"
@@ -479,6 +487,15 @@ video.scene{display:block;width:100%;max-height:62vh;background:#000;border-radi
 form.label{display:grid;gap:.6rem;margin:1rem 0;font-size:1.25rem}
 form.label input{font-size:1.25rem;padding:.4rem .6rem}
 div.beside{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem}
+"""
+CUT_STYLE = """
+div.cut{background:var(--bg);min-height:85vh}
+div.cut:fullscreen{padding:2rem;overflow:auto}
+div.cut section.slide{text-align:center}
+div.cut img.photo{display:block;margin:0 auto;max-width:100%;max-height:72vh;height:auto;border-radius:16px}
+div.cut p.caption{font-size:1.4rem;margin:.6rem 0 .2rem}
+div.cut img.map{display:block;width:100%;margin:.6rem auto;max-width:20rem;height:auto;
+border:1px solid var(--line);border-radius:16px}
 """
 DOOR_CSP = doors.CSP.replace("style-src", f"script-src '{DAY_SCRIPT_HASH}'; style-src")  # Today, recording
 # the Places door: the doors' policy and its queue's keys
@@ -612,6 +629,9 @@ class Stale(Exception):
 
 _READS: contextvars.ContextVar[Reads | None] = contextvars.ContextVar("reads", default=None)
 _PATH: contextvars.ContextVar[str] = contextvars.ContextVar("path", default="")  # the page being rendered
+# whether the page being rendered was asked by the owner's login through Tailscale Serve (`Site.respond`'s
+# `owner`, `phone.reads`): what a cut's tier 2 rests on
+_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("owner", default=False)
 
 
 class Reads(NamedTuple):
@@ -778,6 +798,18 @@ class Site:
             return built  # what the build wrote: no index opened, nothing read
         return None
 
+    def owner_asks(self, asked: phone.Asked | None) -> bool:
+        """Whether a request is the owner's own login through Tailscale Serve, the path `logbook setup
+        phone` names (`phone.reads`: one Host, the setting's tailnet name; one `Tailscale-User-Login`, the
+        setting's; never Funnel), from any of the owner's devices. What a cut's tier 2 rests on: every
+        other request, this machine's own browser included, is tier 1 there. A `logbook.json` that
+        cannot be read names no owner."""
+        try:
+            meta = self.lb.meta
+        except (OSError, ValueError):
+            return False
+        return phone.reads(meta, asked)
+
     def gate(self, asked: phone.Asked, port: int, post: bool = False) -> Response | None:
         """Whether a request is read at all, before anything is (a POST's body too, and then the write
         gate, `write`, has its own say): None when it is this machine's
@@ -852,11 +884,15 @@ class Site:
         body = f'<h1>Still reading</h1>\n<p class="busy">{said}</p>\n<p><a href="/">The front page</a></p>\n'
         return Response(503, self.document("still reading", body).encode("utf-8"))
 
-    def respond(self, path: str, query: str = "", if_none_match: str | None = None) -> Response:
+    def respond(
+        self, path: str, query: str = "", if_none_match: str | None = None, *, owner: bool = False
+    ) -> Response:
         """The page at `path`. `if_none_match` is the request's header: when it names the page's
         tag, a 304 and nothing rendered. The tag is taken before the page is read, so a head that
         moves in between makes the tag older than the page, never newer: the next reload reads it
-        again rather than keeping a stale page."""
+        again rather than keeping a stale page. `owner`: the request is the owner's login through
+        Tailscale Serve (`Site.owner_asks`); only a cut reads it (`relive_cut.gate`), and a caller that
+        does not say is not the owner."""
         if (found := self.quick(path, query, if_none_match)) is not None:
             return found
         meta = self.current()
@@ -867,6 +903,8 @@ class Site:
             return self._photo(unquote(photo.group(1)), if_none_match)
         if path == LABEL_TWIN:
             return self._label_twin({k: v[-1] for k, v in parse_qs(query).items()})
+        if path == CUT_TWIN or CUT_MAP.match(path) is not None:  # a cut's twin and maps: never kept
+            return self._cut(path, {k: v[-1] for k, v in parse_qs(query).items()}, owner)
         etag = self.etag(path, query, meta)
         if etag is not None and if_none_match is not None and _matches(if_none_match, etag):
             return Response(304, b"", etag=etag)
@@ -880,6 +918,8 @@ class Site:
             csp = RELIVE_CSP
         if path == LABEL_PATH:  # the game's keys and its scene's video
             csp = LABEL_CSP
+        if path == CUT_PATH:  # the cut's player, its photos and maps
+            csp = CSP if self.static else CUT_CSP
         if path == "/places" or PLACE_PATH.match(path) is not None:  # the Places door: the doors' policy
             csp = PLACES_DOOR_CSP if path == "/places" else doors.CSP
         if DAY_PATH.match(path) is not None:
@@ -896,6 +936,7 @@ class Site:
             csp = doors.CSP
         said = _READS.set(None)
         asked = _PATH.set(path)  # the header marks the door the page is in
+        near = _OWNER.set(owner)
         try:
             rendered = self._page(path, params).encode("utf-8")
             response = Response(200, rendered, etag=etag, csp=csp, reads=_READS.get())
@@ -917,6 +958,8 @@ class Site:
             day_start.DayStartError,
         ) as e:
             return self._error(500, str(e))
+        except relive_cut.Refused as e:  # an export of a cut that would hold tier 2
+            return self._error(403, str(e))
         except people.PersonError as e:  # nobody the record names, several, or the owner
             return self._error(404, f"no page at {path}: {e}")
         except orgs.OrgError as e:  # an org the record does not name
@@ -930,6 +973,7 @@ class Site:
         finally:
             _READS.reset(said)
             _PATH.reset(asked)
+            _OWNER.reset(near)
 
     def reads(self, first: str, last: str, kinds: Sequence[str] = ()) -> None:
         """Say that the page being rendered is made of the lines of the local days `first` to `last`, of
@@ -2248,6 +2292,8 @@ class Site:
             return self.page_journey(m.group(1), m.group(2))
         if (m := RELIVE_PATH.match(path)) is not None:
             return self.page_relive(m.group(1), m.group(2), params.get("day") or None)
+        if path == "/relive/cut":  # CUT_PATH: a cut of relive mode, or its presets
+            return self.page_cut(params)
         if path == "/people":
             return self.page_people(params)
         if (m := PERSON_PATH.match(path)) is not None:
@@ -4187,6 +4233,7 @@ class Site:
             pager.append(f'<a rel="prev" href="{escape(href or "")}">← {d["previous"]}</a>')
         pager.append(self.link("the journey", f"/journeys/{start}/{end}"))
         pager.append(self.link("the Day", f"/day/{d['day']}"))
+        pager.append(self.link("a cut", CUT_PATH))
         if d["next"]:
             href = self.href(f"{here}?day={d['next']}")
             pager.append(f'<a rel="next" href="{escape(href or "")}">{d["next"]} {ARROW}</a>')
@@ -4271,6 +4318,144 @@ class Site:
         if d["draft_withheld"] is not None:
             return _withheld_html(d["draft_withheld"], heading=False)
         return ""
+
+    # -- a cut ----------------------------------------------------------------------------------------------
+
+    def _cut(self, path: str, params: Mapping[str, str], owner: bool) -> Response:
+        """A cut's JSON twin or a day's map (`relive_cut`; its page is `page_cut`), through the cut's gate
+        (`relive_cut.gate`): tiers 1 and 2 to the owner's login through Tailscale Serve, else tier 1; in
+        an export (a static site) tier 1, or a 403 when the site's gate would let tier 2 in, and nothing
+        rendered.
+        Never kept by its tag nor built: whose asking it is decides what it holds."""
+        try:
+            tiers = relive_cut.gate(owner, export=self.static, tiers=self.tiers)
+        except relive_cut.Refused as e:
+            return self._error(403, str(e))
+        try:
+            if (m := CUT_MAP.match(path)) is not None:
+                if self.static:
+                    raise NotFound("an export draws no map")
+                svg_ = relive_cut.map_of(self.lb, m.group(1), tiers, self.airports)
+                return Response(200, svg_.encode("utf-8"), f"{SVG_TYPE}; charset=utf-8")
+            data = self._cut_read(relive_cut.of(self.lb, params), tiers)
+            body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+            return Response(200, body, f"{JSON_TYPE}; charset=utf-8")
+        except NotFound as e:
+            return self._error(404, str(e))
+        except MapError as e:
+            return self._error(404, f"no map at {path}: {e}")
+        except (stays.SettingsError, day_start.DayStartError) as e:
+            return self._error(500, str(e))
+        except ValueError as e:  # no such preset, a window that is not one
+            return self._error(404, f"no cut at {path}: {e}")
+
+    def _cut_read(self, cut: relive_cut.Cut, tiers: Sequence[int]) -> dict[str, Any]:
+        """The cut read once per record state and gate (`shared`)."""
+        key = ("cut", cut.first, cut.last, cut.person or "", cut.preset or "", tuple(tiers))
+        return self.shared(key, lambda: relive_cut.read(self.lb, cut, tiers, self.airports))
+
+    def page_cut(self, params: Mapping[str, str]) -> str:
+        """A cut, one slide at a time (`relive_cut.SCRIPT`): an opening that says what it holds and the
+        keys, one slide per day with its starred photos large, the day and who was there, its map when the
+        map file holds it, and an end. Without a preset or a window, the presets to choose from. Through
+        the cut's gate (`relive_cut.gate`, `_OWNER`): `relive_cut.Refused` in an export that would let tier
+        2 in."""
+        tiers = relive_cut.gate(_OWNER.get(), export=self.static, tiers=self.tiers)
+        if not params.get("preset") and not params.get("from"):
+            return self._cut_menu(tiers)
+        try:
+            cut = relive_cut.of(self.lb, params)
+        except ValueError as e:  # no such preset, a window that is not one
+            raise NotFound(f"no cut here: {e}") from e
+        data = self._cut_read(cut, tiers)
+        title = self._cut_title(data)
+        gate = "tiers 1 and 2" if 2 in tiers else "tier 1 only"
+        days = len(data["slides"])
+        named = data["cut"]["person"] is not None  # a cut that names a person counts nothing on screen
+        absent = any(not p["drawn"] for s in data["slides"] for p in s["photos"])
+        if named:
+            held = "Starred photos only"
+            if days:
+                held += f", from {data['slides'][0]['day']} to {data['slides'][-1]['day']}"
+            away = "Some starred photos are not on this machine"
+        else:
+            held = f"{_plural(data['photos'], 'starred photo')} on {_plural(days, 'day')}"
+            if days:
+                held += f", {data['slides'][0]['day']} {EN_DASH} {data['slides'][-1]['day']}"
+            away = f"{_plural(data['not_here'], 'starred photo')} not on this machine"
+        hide = "" if self.static else " hidden"
+        slides = [
+            '<section class="slide">'
+            f"<h1>{escape(title)}</h1>"
+            f'<p class="mute">{escape(held)}{DOT}{gate}</p>'
+            + (f'<p class="mute">{escape(away)}</p>' if absent else "")
+            + (
+                ""
+                if self.static
+                else '<p class="mute">Space pauses and plays, ← → move, f is full screen</p>'
+            )
+            + "</section>\n"
+        ]
+        for s in data["slides"]:
+            weekday = date.fromisoformat(s["day"]).strftime("%A")
+            who = ", ".join(p["name"] for p in s["people"])
+            photos = "".join(
+                f'<img class="photo" src="{escape(self.href("/photo/" + quote(p["id"], safe="")) or "")}"'
+                f' alt="a starred photo of {s["day"]}" loading="lazy">'
+                if p["drawn"] and not self.static
+                else '<p class="mute">a starred photo not on this machine</p>'
+                for p in s["photos"]
+            )
+            drawn = ""
+            if s["map"] and not self.static:
+                src = self.href(f"/relive/cut/map/{s['day']}.svg") or ""
+                drawn = f'<img class="map" src="{escape(src)}" alt="the map of {s["day"]}" loading="lazy">'
+            slides.append(
+                f'<section class="slide"{hide}>{photos}'
+                f'<p class="caption"><span class="dates">{s["day"]}</span> {escape(weekday)}</p>'
+                + (f'<p class="mute">with {escape(who)}</p>' if who else "")
+                + f"{drawn}</section>\n"
+            )
+        slides.append(f'<section class="slide"{hide}><p class="caption">The end</p></section>\n')
+        paused = "" if self.static else '<p class="mute" id="paused" hidden>Paused</p>'
+        body = (
+            f'<div id="cut" class="cut" data-seconds="{int(data["seconds"])}">'
+            f"{''.join(slides)}{paused}</div>\n"
+            f'<p class="pager">{self.link("all cuts", CUT_PATH)}</p>\n'
+        )
+        return self.document(
+            title,
+            body,
+            script=None if self.static else relive_cut.SCRIPT,
+            style=RELIVE_STYLE + CUT_STYLE,
+        )
+
+    def _cut_title(self, data: Mapping[str, Any]) -> str:
+        c = data["cut"]
+        if c["preset"] == "life":
+            return "The whole life"
+        name = c["person_name"] or "someone the record names"
+        if c["preset"] == "year":
+            return f"{c['from'][:4]} with {name}"
+        span = f"{c['from']} {EN_DASH} {c['to']}"
+        return f"{span} with {name}" if c["person"] else span
+
+    def _cut_menu(self, tiers: Sequence[int]) -> str:
+        """The presets: the whole life, and each year with each person the life's starred days hold."""
+        life = relive_cut.preset(self.lb, "life")
+        data = self._cut_read(life, tiers)
+        items = [f"<li>{self.link('The whole life', f'{CUT_PATH}?{life.query()}')}</li>"]
+        for year, pid, name in relive_cut.offered(data):  # by name only: no count beside a person
+            cut = relive_cut.Cut(f"{year}-01-01", f"{year}-12-31", pid, "year")
+            items.append(f"<li>{self.link(escape(f'{year} with {name}'), f'{CUT_PATH}?{cut.query()}')}</li>")
+        gate = "tiers 1 and 2" if 2 in tiers else "tier 1 only"
+        body = (
+            "<h1>A cut</h1>\n"
+            f'<p class="mute">Starred photos only, no message, mail or call{DOT}{gate}</p>\n'
+            # one item a line: a year never runs on from the name before it
+            f'<ul class="people">\n{chr(10).join(items)}\n</ul>\n'
+        )
+        return self.document("a cut", body)
 
     def _day_evidence(self, r: Mapping[str, Any]) -> list[Evidence]:
         """Where a day row comes from: the night's stay and its lines, then each source's lines on
@@ -6591,7 +6776,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         try:
-            response = self._read(server, path, query, inm, token)
+            # the owner's login through Tailscale Serve: what a cut's tier 2 rests on (`relive_cut.gate`)
+            response = self._read(server, path, query, inm, token, server.site.owner_asks(asked))
         finally:
             server.finished(token)
         if response is None:  # the server closed while it was read: no answer, nothing logged
@@ -6600,14 +6786,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(response, body)
 
     def _read(
-        self, server: Server, path: str, query: str, inm: str | None, token: cancel.Token
+        self, server: Server, path: str, query: str, inm: str | None, token: cancel.Token, owner: bool = False
     ) -> Response | None:
         """The page read in its pool and waited for: the page, or the sentence a reading over the
         limit is answered with; None when the browser left or the server closed, which are answered
         with nothing."""
         pool = server.day_pool if own_slot(path) else server.pool
         try:
-            future = pool.submit(server.read, path, query, inm, token)
+            future = pool.submit(server.read, path, query, inm, token, owner)
         except RuntimeError:  # the server is closing: no reading starts
             return None
         deadline = time.monotonic() + server.limit_s
@@ -6909,14 +7095,16 @@ class Server(ThreadingHTTPServer):
             if not self.closing.is_set():
                 super().handle_error(request, client_address)
 
-    def read(self, path: str, query: str, if_none_match: str | None, token: cancel.Token) -> Response | None:
+    def read(
+        self, path: str, query: str, if_none_match: str | None, token: cancel.Token, owner: bool = False
+    ) -> Response | None:
         """One page read in the pool under `token`; None when it was stopped (`cancel.Cancelled`)
         before or while it was read."""
         if token.cancelled:
             return None
         try:
             with cancel.scope(token):
-                return self.site.respond(path, query, if_none_match)
+                return self.site.respond(path, query, if_none_match, owner=owner)
         except cancel.Cancelled:
             return None
 

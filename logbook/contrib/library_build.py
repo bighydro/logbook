@@ -114,8 +114,8 @@ ASKED = 500  # addresses the server added on demand, the latest kept and rebuilt
 DETAIL = re.compile(r"^/(people|places|journeys|org|idea|goals|promises|day)/")
 HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
 # pixels from the attachment store (cheap, and not a page); the labelling game, whose queue an answer moves,
-# and a video's file
-LIVE_PREFIXES = ("/photo/", "/videos/")
+# and a video's file; a cut, whose tiers are the asker's (`relive_cut.gate`)
+LIVE_PREFIXES = ("/photo/", "/videos/", "/relive/cut")
 LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
 NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins

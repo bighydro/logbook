@@ -87,6 +87,7 @@ ROUTES = frozenset(
         "/journeys/A/B",
         "/journeys/A/B/relive",
         "/videos/label",
+        "/relive/cut",
         "/people",
         "/people/ID",
         "/manifest",

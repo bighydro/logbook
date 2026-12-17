@@ -39,6 +39,20 @@ manifest counts each: `held_back_unsigned` always, `mail_held_back` whenever the
 part of `held_back`, and the crossing line's `counts` say the same. A shared page has no `--unsigned` and
 no `--all-mail`.
 
+## A cut holds tier 2 only for your own login
+
+A cut of relive mode ([serve](serve.md#a-cut), `/relive/cut`) is for watching together, so it is held
+tighter than the page it is cut from. It reads tier 1 and, only on the live page of `logbook serve` asked
+by your own Tailscale login through Tailscale Serve, tier 2. That is the path `logbook setup phone`
+names: the request comes to the server's tailnet name and carries your `Tailscale-User-Login`, and never
+through Funnel. It holds on any of your devices signed in as you, the phone and the laptop included.
+Every other request is tier 1: another login, a device with no login, another proxy, a Funnel request
+(the server refuses those four before reading anything), and a browser on the record's own computer. An
+export of a cut is tier 1 or nothing: a static rendering whose gate would let tier 2 or 3 in is refused
+in one sentence, a 403 with nothing written, whatever `policy/crossing.json` allows the destination.
+Tier 3 is in no cut. `tests/test_relive_cut.py` holds each of these. This rule is the owner's, of 16
+December 2026.
+
 ## People's mail
 
 Since 21 October 2026 ([RFC 0045](https://github.com/bighydro/logbook/blob/main/rfcs/0045-peoples-mail.md)),
