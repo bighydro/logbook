@@ -1392,7 +1392,7 @@ class Rebuilder:
                 )
             except (Busy, sqlite3.OperationalError) as e:
                 if isinstance(e, sqlite3.OperationalError) and not index_module.held(e):
-                    self._unbuilt(head, before)
+                    self._unbuilt(head, before, stamp, stamp_before)
                     if self.say is not None:
                         self.say(f"library: the build failed: {type(e).__name__}: {e}")
                     continue
