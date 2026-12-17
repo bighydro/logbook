@@ -329,6 +329,15 @@ def _string(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def held(error: BaseException) -> bool:
+    """Whether a SQLite error is another connection holding the file (`database is locked`, `database
+    table is locked`, `busy`), which passes, rather than a file SQLite cannot read, which does not."""
+    if not isinstance(error, sqlite3.OperationalError):
+        return False
+    said = str(error).lower()
+    return "locked" in said or "busy" in said
+
+
 class Index:
     """One connection to index.sqlite. Autocommit mode; every write is an explicit transaction.
     Close it when done (`with lb.index() as idx:`); the file is only ever deleted through
@@ -344,11 +353,17 @@ class Index:
 
     @classmethod
     def open(cls, lb: Logbook) -> Index:
-        """Open, or replace a file SQLite cannot read (a crash, a stray file of that name)."""
+        """Open, or replace a file SQLite cannot read (a crash, a stray file of that name). A file
+        another connection holds (`database is locked`, `busy`: a rebuild or a new index being
+        written, in this process or another) is not one SQLite cannot read: that is raised as it
+        is, and the file is never discarded from under its writer."""
         idx = cls(lb)
         try:
             idx.db.execute("SELECT count(*) FROM sqlite_master").fetchone()
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as e:
+            if held(e):
+                idx.close()
+                raise
             idx.discard()
             idx = cls(lb)
         return idx
@@ -393,6 +408,23 @@ class Index:
             return True
         except sqlite3.OperationalError:
             return False
+
+    def being_written(self) -> bool:
+        """Whether another connection is writing the file now (a rebuild or an append in another
+        process, its transaction open): a write lock it cannot take at once. Takes none for long:
+        `BEGIN IMMEDIATE` with no wait, rolled back at once."""
+        (waited,) = self.db.execute("PRAGMA busy_timeout").fetchone()
+        self.db.execute("PRAGMA busy_timeout = 0")
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("ROLLBACK")
+            return False
+        except sqlite3.OperationalError as e:
+            if held(e):
+                return True
+            raise
+        finally:
+            self.db.execute(f"PRAGMA busy_timeout = {int(waited)}")
 
     @property
     def db(self) -> sqlite3.Connection:

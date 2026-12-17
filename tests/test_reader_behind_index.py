@@ -401,3 +401,79 @@ def test_a_page_and_a_build_made_in_the_gap_name_the_head_they_read(
         library = library_build.Library(lb, tmp_path / "library")
         library_build.build(lb, site, library, only=["/days"])
         assert library.pages()["/days"].head == held[1]
+
+
+# -- an index another process is writing (the owner's Air, 16 Dec 2026) -----------------------------------
+
+
+def _stale(lb: Logbook) -> None:
+    """The index one line behind `logbook.json` with no writer anywhere: what a rebuild in another
+    process finds when it begins, and what its own uncommitted transaction leaves for everyone else."""
+    with lb.index() as idx:
+        assert idx.matches(lb.meta)
+    meta = lb.meta
+    meta["seq"] = int(meta["seq"]) + 1
+    lb._save_meta(meta)
+
+
+@pytest.mark.parametrize("hold", ["IMMEDIATE", "EXCLUSIVE"])
+def test_a_writer_never_deletes_an_index_another_process_is_writing(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, hold: str
+) -> None:
+    """Another connection writing the index (a rebuild in another process, its transaction open) and
+    a sync appending meanwhile: the line is appended, the index is left whole for that writer, never
+    deleted from under it (a rebuild deleted is lost, and the next reader starts from the first line)."""
+    import sqlite3
+
+    with lb.index() as idx:
+        assert idx.matches(lb.meta)
+    size = lb.index_path.stat().st_size
+    holder = sqlite3.connect(lb.index_path, timeout=0, isolation_level=None)
+    holder.execute(f"BEGIN {hold}")
+    try:
+        monkeypatch.setattr(sqlite3, "connect", _no_wait(sqlite3.connect))
+        line = lb.append(at="2026-06-21T09:00:00Z", source="manual", kind="note", tier=2, payload=_note("x"))
+        assert int(line["seq"]) == int(lb.meta["seq"])
+        assert lb.index_path.exists() and lb.index_path.stat().st_size == size, "left whole"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def _no_wait(connect: Any) -> Any:
+    """SQLite's wait for a lock, a tenth of a second here, so a test that meets one says so at once."""
+
+    def quick(*args: Any, **kwargs: Any) -> Any:
+        kwargs["timeout"] = 0.1
+        return connect(*args, **kwargs)
+
+    return quick
+
+
+def test_a_stale_index_no_one_is_writing_is_still_deleted_by_a_writer(lb: Logbook) -> None:
+    _stale(lb)
+    assert lb._index_if_current(lb.meta) is None
+    assert not lb.index_path.exists(), "stale and nobody's: deleted, the next reader rebuilds it"
+
+
+def test_serve_mcp_reads_an_index_behind_a_live_writer_as_it_stands(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`serve mcp` (a `GatedLogbook`) rebuilt the whole index whenever it was behind, a writer
+    between `logbook.json` and the index or not: it now reads it as it stands, as every reader does."""
+    from logbook.contrib import mcp_server
+
+    held = _behind(lb, monkeypatch, "Ines Nordmann rowed to the skerry.")
+    rebuilt: list[int] = []
+    real = index_module.Index.rebuild
+
+    def counted(self: Any, *args: Any, **kwargs: Any) -> int:
+        rebuilt.append(1)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(index_module.Index, "rebuild", counted)
+    gated = mcp_server.GatedLogbook(lb.root, mcp_server.Gate(2, set()))
+    with _live_writer(lb), gated.index() as idx:
+        assert idx.indexed() == held and rebuilt == [], "read as it stands, never rebuilt"
+    with gated.index() as idx:
+        assert idx.matches(gated.meta) and rebuilt == [1], "no writer: built from the files, as before"

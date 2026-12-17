@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import sys
 import threading
 import time
@@ -43,6 +44,7 @@ from .chain import (
 )
 from .index import FILE_NAME as INDEX_FILE
 from .index import Index, Located, Row, TextRow
+from .index import held as index_held
 
 
 def now_utc() -> str:
@@ -599,10 +601,21 @@ class Logbook:
 
     def _index_if_current(self, meta: dict[str, Any]) -> Index | None:
         """For a writer: the index when it exists and is current, so it can be extended; a stale
-        one is deleted (the next reader rebuilds) and a missing one is left missing."""
+        one is deleted (the next reader rebuilds) and a missing one is left missing. One another
+        connection is writing now (a rebuild in another process, `Index.being_written`, or one that
+        holds it so it cannot even be read) is left whole and not extended: deleted, that rebuild's
+        work would be lost and the next reader would start again from the first line."""
         if not self.index_path.exists():
             return None
-        idx = Index.open(self)
+        try:
+            idx = Index.open(self)
+        except sqlite3.OperationalError as e:
+            if index_held(e):
+                return None
+            raise
+        if idx.being_written():  # current or not: neither extended nor deleted while another writes it
+            idx.close()
+            return None
         if idx.matches(meta):
             return idx
         idx.discard()

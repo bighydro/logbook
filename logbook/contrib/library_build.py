@@ -58,6 +58,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import sys
 import threading
 import time
@@ -69,6 +70,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..core import day_start, kept, sealing, stays
+from ..core import index as index_module
 from ..core.store import Logbook, _alive
 
 if TYPE_CHECKING:
@@ -1388,7 +1390,15 @@ class Rebuilder:
                     workers=workers_default(self.lb),
                     apart=True,  # never in the server's process: its readings would slow every answer
                 )
-            except Busy:
+            except (Busy, sqlite3.OperationalError) as e:
+                if isinstance(e, sqlite3.OperationalError) and not index_module.held(e):
+                    self._unbuilt(head, before)
+                    if self.say is not None:
+                        self.say(f"library: the build failed: {type(e).__name__}: {e}")
+                    continue
+                if isinstance(e, sqlite3.OperationalError) and self.say is not None:
+                    again = f"the build tries again in {self.RETRY_S:g} s"
+                    self.say(f"library: the index is held by another writer ({e}); {again}")
                 with self._wanted_lock:
                     self._at = before if self._at == head else self._at
                     self._stamp = stamp_before if self._stamp == stamp else self._stamp

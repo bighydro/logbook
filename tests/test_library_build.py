@@ -1308,3 +1308,36 @@ def test_a_page_asked_reads_the_settings_stamp_once_while_nothing_changes(
     assert len(calls) <= 1, f"the settings hashed {len(calls)} times, nothing changed"
     _change_places(lb)
     assert site.quick("/people") is None, "a change is seen at once"
+
+
+def test_a_build_that_meets_the_index_held_by_another_writer_tries_again(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server's rebuild met `database is locked` (another writer rebuilding the index) and gave up
+    until a page asked again (16 Dec 2026): it says so and tries again `RETRY_S` later, as it does
+    while another process builds."""
+    import sqlite3
+
+    library = library_build.Library(lb, now=lambda: JUNE)
+    real, tries = library_build.build, {"n": 0}
+
+    def build(*args: Any, **kwargs: Any) -> Any:
+        tries["n"] += 1
+        if tries["n"] == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(library_build, "build", build)
+    monkeypatch.setattr(library_build.Rebuilder, "RETRY_S", 0.1)
+    said: list[str] = []
+    rebuilder = library_build.Rebuilder(lb, _served(lb, library), library, said.append).start()
+    try:
+        rebuilder.kick()
+        _wait_for(rebuilder, 1)
+    finally:
+        rebuilder.stop()
+    assert tries["n"] == 2 and library.built().get("when")
+    assert said[0] == (
+        "library: the index is held by another writer (database is locked); the build tries again in 0.1 s"
+    )
+    assert not any("the build failed" in line for line in said)
