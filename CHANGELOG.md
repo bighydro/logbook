@@ -1,5 +1,89 @@
 # Changelog
 
+## 1.3.1 — 2026-12-17
+
+### Fixed
+- A build of the Library that does not end no longer looks like no build: `/gear/build` says how far
+  it got (*Being built since 09:15: 150 of 300 pages so far*, or *stopped at …* once its process is
+  gone), and the next build goes on from the pages it wrote instead of building every page again.
+  A build's worker processes that do not leave when it is done are stopped after 30 s, so the build
+  lock and its last write never wait on them. The server's log says when a build began, how far it is
+  every 50 pages, and when it ended.
+- A build that goes on from one that stopped never keeps a page an older build wrote under other
+  settings or another logbook version: every page carries the stamp it was rendered under, and one of
+  another stamp is rendered again. A year's page the stopped build had not reached names every year.
+- The Library server never answers with a built page rendered under other settings or another
+  logbook version: such a page is rendered as it is asked for, and the server starts a build when the
+  settings or logbook change, both when it starts and while it runs. A build written before pages
+  named their settings is built anew.
+- `serve` stops the pages it is reading when it closes, at once rather than at the limit, and their
+  requests leave without an answer, so a closed server logs nothing more.
+- A closing `serve` answers nothing after the close, not even a redirect, a built page or a reading
+  that ended just then, and writes nothing: a form that arrives as it closes is refused unread, and one
+  already being written is finished before the close ends, never answered. No access line is logged
+  after the close.
+- A closing `serve` shuts every connection still open, so one kept alive between requests or still
+  sending a form ends at the close instead of at the 60 s idle limit.
+
+### Added
+- A ceiling on what a model may cost ([what a model may cost](spend.md)): every command that calls the
+  model (`dream` in all its forms, `transcript synthesize`, `people ask`, serve's *Dream the day so far*)
+  runs under `ceiling_usd` of `policy/spend.json` or `--ceiling USD`, priced from the file's `prices`
+  table. A run with no ceiling, or a model with no price, sends nothing. At the ceiling a run stops,
+  keeps what it did, prints what is left and the command that goes on, and exits 3.
+- An optional 7-day ceiling beside it, `ceiling_7_days_usd`, counted from what the runs spent: a run
+  that finds it reached refuses, a call that would pass it is held as at the run's ceiling.
+- One count line per run in `state/spend.jsonl` (calls, tokens, estimated cost, by command, and why a
+  run was refused), never in the chain; `doctor` shows the spend of the last 7 and 30 days and the
+  models the runs use, and warns in plain words when no ceiling or no price is set; Today shows one
+  line when the morning's dream was refused or stopped.
+- `logbook hold sender ADDRESS_OR_DOMAIN --keep` and `--let-go --reason "…"`: keep a sender of mail or
+  let one go, one line in the record (RFC 0042 §4, RFC 0037 §10.7). A sender you let go is never a
+  person's mail and stays home from a crossing and a shared day, whatever keeps it; a sender you keep
+  is never junk under `--mail all-except-junk`; a later fate replaces the earlier one, and nothing is
+  deleted.
+- `people mail` counts the mail let go in Hold and how many senders you let go, never naming one;
+  `--json` carries `fates` in place of the old `let_go` sentence.
+- The Day page's Keep and sign carries *Held back* when a destination has a `mail_junk` rule and the
+  day held mail under it: first-time senders by address and subject, then the other senders by
+  address or domain with a count, each with a *keep* box that keeps the sender before the signature,
+  so its mail crosses from then on. `logbook day sign DAY --keep-sender ADDRESS` writes the same.
+- The labelling game: `logbook serve`'s `/videos/label` is `review video` for the television, one scene at
+  a time, large, with three fields: where, when and who. Opened on a laptop through Tailscale Serve, it
+  asks once for the laptop's tape folder and plays each scene from the file there (found by name and
+  size; nothing uploaded). The machine's proposal stays hidden until you answer, then shows beside your
+  answer. Answers wait in the browser while the connection is down, and the page says how many. → next,
+  ← back, s skip, r play again. An answer is `review video`'s own line, and it can now say who was there:
+  `attribution/v1` gains `who`, names you give, never a face's (RFC 0040, amendment of 16 December 2026).
+- `people review --export-review FILE` writes the queue as a CSV, one row per proposal with its stable
+  pair id, to mark in Numbers or Excel at your own pace; `--apply-review FILE` applies the marked file
+  in one go, `yes` accepting and `no` rejecting each pair matched by its id at the current head, never
+  by number: a pair no longer in the queue is skipped and listed, and a malformed row stops the run
+  with nothing written. `review person` takes the same two.
+- A cut: `/relive/cut` plays your starred photos full screen, one day at a time, by itself, for watching
+  together. The whole life, one year with one person, or any window of days. No message, mail or call
+  text is shown, and no number beside a person's name: the years with a person are listed newest first,
+  then by name. The space bar pauses it; **f** is full screen. It holds tier 2 only on the live page asked
+  by your own login through Tailscale Serve (the `setup phone` path), on any of your devices; every other
+  request is tier 1, and an export of a cut holding tier 2 is refused (RFC 0047, amendment of 16
+  December 2026).
+- Relive a journey: `/journeys/FIRST/LAST/relive` plays a journey back one day at a time, with the
+  day's track on your map file (or a plain canvas, and one sentence saying why), each photo a numbered
+  pin where it was taken, who was there, and the day's draft in pencil. The arrow keys or a swipe move
+  one day. The journey's page links to it; `relive.json` is the same day for an agent (RFC 0047,
+  amendment of 16 December 2026).
+- `logbook show progress [--json]`: the days signed of the record's days per year, the journeys named and
+  with a dream draft, the promises and requests open and how they moved over 7 and 30 days.
+
+### Changed
+- `--dry-run` on `dream` and `transcript synthesize` now sends nothing: it prints the calls the run
+  would make and their estimated tokens and cost. What it did before (ask the model, write nothing) is
+  `--no-write`.
+- The People reading kept beside the index (`people.read_whole`) is brought forward when a sync brings
+  lines of days already read (a phone backup, a late import): those lines are read on their own and the
+  days together from three days before the earliest of them, instead of the whole record. A line before
+  the record's first day, a correction, a resolution or a retraction still reads the whole record.
+
 ## 1.3.0 — 2026-12-16
 
 ### Adapters
