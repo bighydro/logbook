@@ -74,6 +74,53 @@ def _system_folders_are_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(service, "SYSTEM_ROOT", tmp_path / "system-root")
 
 
+class _AnyModel(dict[str, Any]):
+    """A price table that prices every model, for the tests that are not about the ceiling."""
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        from logbook.contrib import spend
+
+        return spend.Price(1.0, 1.0)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _spend_allowed() -> Iterator[None]:
+    """Every command that calls a model refuses without a ceiling and a price for the model
+    (`logbook.contrib.spend`). A test that is not about the ceiling gets both from here, for a record
+    with no `policy/spend.json`: a ceiling of 1000 USD a run and 1 USD a million tokens for any model,
+    the file never written. A test about the ceiling writes the file itself (then it is read as the
+    owner's), or is marked `spend_unset` to see a record that has none (`_spend_unset`). Session-wide,
+    so a module fixture that dreams (the week page's) runs under it too."""
+    from logbook.contrib import spend
+
+    read, write_default = spend.read, spend.write_default
+
+    def allowed(root: Path) -> Any:
+        if spend.path(root).exists():
+            return read(root)
+        return spend.Settings(1000.0, spend.REPLY_TOKENS, _AnyModel())
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(spend, "read", allowed)
+        mp.setattr(spend, "write_default", lambda root: None)
+        _SPEND_REAL.update(read=read, write_default=write_default)
+        yield
+
+
+_SPEND_REAL: dict[str, Any] = {}  # the module's own functions, before `_spend_allowed` replaced them
+
+
+@pytest.fixture(autouse=True)
+def _spend_unset(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test marked `spend_unset` sees `logbook.contrib.spend` as the owner does: no file, no ceiling."""
+    if request.node.get_closest_marker("spend_unset") is None:
+        return
+    from logbook.contrib import spend
+
+    monkeypatch.setattr(spend, "read", _SPEND_REAL["read"])
+    monkeypatch.setattr(spend, "write_default", _SPEND_REAL["write_default"])
+
+
 # set by the fixtures above, or read once at collection (`OPT_IN`)
 KEPT = frozenset({"LOGBOOK_HOME", "LOGBOOK_SLOW", "LOGBOOK_STRESS"})
 

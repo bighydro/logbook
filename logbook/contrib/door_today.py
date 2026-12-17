@@ -18,6 +18,9 @@ From the top:
    back that does (`memory`): a starred photo, a signed reflection or a trip (a night away from home,
    or a flight). One, never a list, a link to that Day (Life's moment, until Life is built); its
    reflection's first sentence in ink, its starred photo's thumbnail when the store holds it.
+Under the date, one line when the morning's dream was refused or stopped at a ceiling in the last 24
+hours (`spend_html`, docs/spend.md): no ceiling, a model with no price, the 7-day ceiling.
+
 4. **Reflect and sign**: the Day's own two forms (`Site._close_html`), posting to the Day's
    addresses, written by the Day's code.
 
@@ -49,7 +52,7 @@ from typing import TYPE_CHECKING, Any
 from ..core import day as day_reader
 from ..core import day_start, keepers, notes, people, reading, signing, stars, weather
 from ..core.store import retractions
-from . import day_rhythm, doors, plan, promises, reflect, shelf_promises
+from . import day_rhythm, doors, plan, promises, reflect, shelf_promises, spend
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from ..core.chain import Line
@@ -148,6 +151,7 @@ def page_today(site: Site) -> str:
     parts = [date_html(site, today), open_html(site, today), memory_html(site, today)]
     script = None
     if not site.static:
+        parts.insert(1, spend_html(site))
         closing, records = site._close_html(today, "Reflect and sign")
         parts.append(closing)
         from .serve import DAY_SCRIPT  # the Day's record button: serve imports this module at import
@@ -155,6 +159,21 @@ def page_today(site: Site) -> str:
         script = DAY_SCRIPT if records else None
     site._day_later_start()  # what the page asked to read beside it, once it is rendered
     return doors.page(site, doors.TODAY, "Today", "".join(parts), style_=STYLE, script=script)
+
+
+# -- the morning's run -----------------------------------------------------------------------------------
+
+
+def spend_html(site: Site) -> str:
+    """One line when the morning's `dream --catch-up` was refused or stopped at a ceiling in the last
+    24 hours (`spend.morning_refusal`, from `state/spend.jsonl`): no ceiling, a model with no price, the
+    7-day ceiling. Nothing of the record, so at every tier; nothing when the run went through. Read on
+    each visit, a small file."""
+    lines, _bad = spend.history(site.lb.root)
+    said = spend.morning_refusal(lines, site.now())
+    if said is None:
+        return ""
+    return f'<section class="spend">\n<p class="where">{escape(said)}</p>\n</section>\n'
 
 
 # -- the date and where ----------------------------------------------------------------------------------

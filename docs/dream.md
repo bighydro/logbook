@@ -10,7 +10,8 @@ and the Day shows it above your note, labelled as a draft.
 
 ```
 logbook dream day 2026-06-13            # one day, one line
-logbook dream day 2026-06-13 --dry-run  # ask the model, check the answer, write nothing
+logbook dream day 2026-06-13 --dry-run  # send nothing: the calls it would make and what they would cost
+logbook dream day 2026-06-13 --no-write # ask the model, check the answer, write nothing
 logbook dream day 2026-10-21 --evening  # today so far: the draft says `the day so far`
 logbook dream journey trip:2026-06-15:2026-06-17   # a journey that has come home, or any day of it
 logbook dream week 2026-W25             # a week whose Sunday is over; no week: the last one over
@@ -20,6 +21,10 @@ logbook dream --catch-up --since 2026-05-01   # the same, and every call since 1
 
 A journey and a week are dreamed by the same engine under the same entry and the same evidence rule
 ([Journeys and weeks](#journeys-and-weeks)).
+
+Every run is under your ceiling: what one run may spend on the model, in `policy/spend.json` or
+`--ceiling USD`. A run with no ceiling, or a model with no price there, sends nothing; at the ceiling a
+run stops, keeps what it did and prints the command that goes on ([What a model may cost](spend.md)).
 
 ## What the dream is, and is not
 
@@ -621,7 +626,7 @@ chapter Ashore, fixing things  dreamed   #5621 · closed, no draft yet · 4 segm
 
 **JSON.** `dream month --json` and `dream chapter --json` print the standing draft after the write as a
 reader shows it (`draft`, or `draft_withheld` when the entry no longer allows its tier), its segments
-with their parts and evidence and, under `numbers`, what the code computed; under `--dry-run`, the
+with their parts and evidence and, under `numbers`, what the code computed; under `--no-write`, the
 payload that would have been written. No page shows them yet: the timeline's month and life zooms will,
 after the 1.0 tag.
 

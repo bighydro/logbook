@@ -242,8 +242,13 @@ def test_an_answer_mostly_unsupported_is_refused_and_the_key_is_never_said(
     code, out, err = _dream(capsys)
     assert code == 1 and KEY not in out + err and "<key>" in err and _drafts(lb) == []
     _fake(monkeypatch, _person)
-    code, out, err = _dream(capsys, "--dry-run", "--show-prompt")
-    assert code == 0 and "dry run, nothing written" in out and KEY not in out + err and _drafts(lb) == []
+    code, out, err = _dream(capsys, "--no-write", "--show-prompt")
+    assert (
+        code == 0
+        and "asked, nothing written (--no-write)" in out
+        and KEY not in out + err
+        and _drafts(lb) == []
+    )
 
 
 def test_dream_person_refuses_a_window_past_today_and_the_owner(

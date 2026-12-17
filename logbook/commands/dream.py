@@ -9,9 +9,10 @@ import sys
 from datetime import date, timedelta
 
 from ..contrib import dream as dreaming
-from ..contrib import dream_chapter, dream_journey, dream_month, dream_person, dream_week, synthesis
+from ..contrib import dream_chapter, dream_journey, dream_month, dream_person, dream_week, spend, synthesis
 from ..core import drafts, flights, stays
 from ..core.store import HeadMoved, Logbook
+from . import spending
 from .common import Subparsers, _airports
 
 VERB = "day"
@@ -20,6 +21,7 @@ PERSON = "person"  # `dream person NAME`: under the `relationship` entry (RFC 00
 MONTH, CHAPTER = "month", "chapter"  # `dream month`, `dream chapter` (the amendment of 2026-10-21)
 VERBS = (VERB, JOURNEY, WEEK, PERSON, MONTH, CHAPTER)
 DEFAULT_DAYS = 14
+NOT_WRITTEN = "asked, nothing written (--no-write)"
 
 
 def dream_arguments(sub: Subparsers) -> None:
@@ -63,7 +65,7 @@ def dream_arguments(sub: Subparsers) -> None:
         " (default the last month over); with chapter: its id, seq or name as `chapter list` prints them"
         " (default the chapter yesterday was in, else the last closed)",
     )
-    s.add_argument("--dry-run", action="store_true", help="ask the model and check its answer; write nothing")
+    spending.add_arguments(s)
     s.add_argument(
         "--evening",
         action="store_true",
@@ -117,6 +119,9 @@ def cmd_dream(a: argparse.Namespace) -> None:
     a day the model's answer failed exits 1 (`--catch-up`: when any day did). A head that moved under
     the reading is the record's HeadMoved, one sentence, exit 2."""
     lb = Logbook.find()
+    if a.dry_run and a.no_write:
+        print("dream: --dry-run sends nothing, --no-write sends and writes nothing; say one", file=sys.stderr)
+        sys.exit(2)
     if a.window is not None and a.verb != PERSON:
         print("dream: --window goes with `dream person NAME`", file=sys.stderr)
         sys.exit(2)
@@ -135,34 +140,53 @@ def cmd_dream(a: argparse.Namespace) -> None:
         if a.verb is not None or a.day is not None:
             print("dream: --catch-up takes no day; `dream day YYYY-MM-DD` dreams one", file=sys.stderr)
             sys.exit(2)
-        _catch_up(lb, a)
+        if a.no_write:
+            print(
+                "dream: --no-write goes with one unit; --catch-up --dry-run estimates the run",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        with spending.metered(lb, "dream --catch-up", a, "dream") as meter:
+            _catch_up(lb, a, meter)
         return
-    if a.verb == JOURNEY:
-        _dream_unit(lb, a, JOURNEY)
-        return
-    if a.verb == WEEK:
-        _dream_unit(lb, a, WEEK)
-        return
-    if a.verb == PERSON:
-        _dream_unit(lb, a, PERSON)
+    if a.verb in (JOURNEY, WEEK, PERSON):
+        with spending.metered(lb, f"dream {a.verb}", a, f"dream {a.verb}") as meter:
+            _dream_unit(lb, a, a.verb, meter)
         return
     if a.verb in (MONTH, CHAPTER):
-        _dream_arc(lb, a, a.verb)
+        with spending.metered(lb, f"dream {a.verb}", a, f"dream {a.verb}") as meter:
+            _dream_arc(lb, a, a.verb, meter)
         return
     if a.verb != VERB or a.day is None:
         print("dream: the day is needed: logbook dream day 2026-06-13, or dream --catch-up", file=sys.stderr)
         sys.exit(2)
+    with spending.metered(lb, "dream day", a, "dream") as meter:
+        _dream_day(lb, a, meter)
+
+
+def _words(a: argparse.Namespace, unit: str) -> list[str]:
+    """The words of a one-unit dream, to say how to run it again."""
+    words = ["dream", unit] + ([a.day] if a.day is not None else [])
+    if a.window is not None:
+        words += ["--window", *a.window]
+    if a.evening:
+        words.append("--evening")
+    return words
+
+
+def _dream_day(lb: Logbook, a: argparse.Namespace, meter: spend.Meter) -> None:
     day = (date.today() - timedelta(days=1)).isoformat() if a.day == "yesterday" else a.day
     try:
         found = dreaming.dream(
             lb,
             day,
             airports=_airports(a.airports),
-            dry_run=a.dry_run,
+            dry_run=a.no_write,
             say=print if a.show_prompt else None,
             evening=a.evening,
         )
     except (dreaming.DreamError, HeadMoved, ValueError, stays.SettingsError) as e:
+        spending.stopped(meter, spending.again(_words(a, VERB), a.ceiling))
         print(f"dream: {e}", file=sys.stderr)
         sys.exit(1 if isinstance(e, dreaming.AnswerError) else 2)
     p = found.payload
@@ -178,7 +202,7 @@ def cmd_dream(a: argparse.Namespace) -> None:
     if p["extra"].get("evening"):
         counts += f"{drafts.DOT}{drafts.EVENING}, read until {p['extra']['read_until']}"
     if found.line is None:
-        print(f"{found.day}: dry run, nothing written{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
+        print(f"{found.day}: {NOT_WRITTEN}{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
     else:
         line = found.line
         print(
@@ -206,9 +230,10 @@ def cmd_dream(a: argparse.Namespace) -> None:
     if found.proposals and found.line is not None:
         print(f"  `logbook day sign {found.day} --accept N` writes a proposed event into the record")
     print("  a draft is a proposal: your signature and your notes are the facts (`day sign`)")
+    spending.spent(meter)
 
 
-def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
+def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str, meter: spend.Meter) -> None:
     """`dream journey ID`, `dream week [DAY|YYYY-Www]`: one draft line, or nothing and one sentence why;
     exit 1 when the model's answer failed, 2 for every other refusal (the policy, the endpoint, a journey
     that has not closed, a week that is not over or lacks a day's draft)."""
@@ -227,7 +252,7 @@ def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
                 lb,
                 a.day,
                 None if a.window is None else (a.window[0], a.window[1]),
-                dry_run=a.dry_run,
+                dry_run=a.no_write,
                 say=print if a.show_prompt else None,
             )
         elif unit == JOURNEY:
@@ -235,7 +260,7 @@ def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
                 lb,
                 a.day,
                 airports=_airports(a.airports),
-                dry_run=a.dry_run,
+                dry_run=a.no_write,
                 say=print if a.show_prompt else None,
             )
         else:
@@ -243,10 +268,11 @@ def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
                 lb,
                 a.day,
                 airports=_airports(a.airports),
-                dry_run=a.dry_run,
+                dry_run=a.no_write,
                 say=print if a.show_prompt else None,
             )
     except (dreaming.DreamError, HeadMoved, ValueError, stays.SettingsError) as e:
+        spending.stopped(meter, spending.again(_words(a, unit), a.ceiling))
         print(f"dream {unit}: {e}", file=sys.stderr)
         sys.exit(1 if isinstance(e, dreaming.AnswerError) else 2)
     p = found.payload
@@ -254,7 +280,7 @@ def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
     unsupported = sum(1 for s in p["segments"] if s.get("unsupported"))
     counts = f"{n} segment{'s' if n != 1 else ''}" + (f", {unsupported} unsupported" if unsupported else "")
     if found.line is None:
-        print(f"{found.day}: dry run, nothing written{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
+        print(f"{found.day}: {NOT_WRITTEN}{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
     else:
         line = found.line
         print(
@@ -272,9 +298,10 @@ def _dream_unit(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
     for text in drafts.extra_rows(p, indent="  "):
         print(text)
     print("  a draft is a proposal: your notes, your stars, your names and your reviews are the facts")
+    spending.spent(meter)
 
 
-def _dream_arc(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
+def _dream_arc(lb: Logbook, a: argparse.Namespace, unit: str, meter: spend.Meter) -> None:
     """`dream month [YYYY-MM|DAY]`, `dream chapter [ID]`: one draft line, or nothing and one sentence
     why, as `_dream_unit`; with `--json`, the standing draft as a reader shows it after the write
     (`dream_month.for_month`, `dream_chapter.for_chapter`), or the payload under `--dry-run`. Exit 1
@@ -286,15 +313,16 @@ def _dream_arc(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
                 lb,
                 a.day,
                 airports=_airports(a.airports),
-                dry_run=a.dry_run,
+                dry_run=a.no_write,
                 say=print if a.show_prompt else None,
                 today=today,
             )
         else:
             found = dream_chapter.run(
-                lb, a.day, dry_run=a.dry_run, say=print if a.show_prompt else None, today=today
+                lb, a.day, dry_run=a.no_write, say=print if a.show_prompt else None, today=today
             )
     except (dreaming.DreamError, HeadMoved, ValueError, stays.SettingsError) as e:
+        spending.stopped(meter, spending.again(_words(a, unit), a.ceiling))
         print(f"dream {unit}: {e}", file=sys.stderr)
         sys.exit(1 if isinstance(e, dreaming.AnswerError) else 2)
     p = found.payload
@@ -310,12 +338,14 @@ def _dream_arc(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
             )
             out |= {"draft": draft, "draft_withheld": withheld}
         print(json.dumps(out, ensure_ascii=False, indent=2))
+        if meter.calls:
+            print(meter.summary(), file=sys.stderr)  # stdout is the JSON
         return
     n = len(p["segments"])
     unsupported = sum(1 for s in p["segments"] if s.get("unsupported"))
     counts = f"{n} segment{'s' if n != 1 else ''}" + (f", {unsupported} unsupported" if unsupported else "")
     if found.line is None:
-        print(f"{found.day}: dry run, nothing written{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
+        print(f"{found.day}: {NOT_WRITTEN}{drafts.DOT}tier {found.tier}{drafts.DOT}{counts}")
     else:
         line = found.line
         print(
@@ -335,9 +365,10 @@ def _dream_arc(lb: Logbook, a: argparse.Namespace, unit: str) -> None:
     print(
         "  a draft is a proposal: your signatures, your notes, your reviews and your chapters are the facts"
     )
+    spending.spent(meter)
 
 
-def _catch_up(lb: Logbook, a: argparse.Namespace) -> None:
+def _catch_up(lb: Logbook, a: argparse.Namespace, meter: spend.Meter) -> None:
     """The days, one row each; then each week whose seven days are among them (`dream_week.catch_up`,
     which reads the days' drafts); then each call of the last `synthesis.WINDOW_DAYS` days (from
     `--since` when given) that no model has synthesized, one row each sent (`synthesis.catch_up`); then
@@ -346,7 +377,14 @@ def _catch_up(lb: Logbook, a: argparse.Namespace) -> None:
     (`dream_chapter.catch_up_arcs`, which read the days' and the weeks' drafts); then the count,
     with the transcripts the ceiling held back and those without their text; then one line for the
     calls before the window that have no synthesis, never sent. Exit 1 when a day, a week, a
-    transcript, a journey, a month or a chapter was refused."""
+    transcript, a journey, a month or a chapter was refused.
+
+    Under the ceiling (`meter`): a unit the ceiling held is a `left` row, and once one is held every
+    later one is; the run then says what it spent, what is left and the command that continues it,
+    and exits `spending.STOPPED`. Under `--dry-run` each unit that would be sent is a `would-send` row
+    and the run ends with the estimate; the units that wait on this run's own drafts (a week on its
+    days', a journey on its calls', a month or chapter on its weeks') are not counted, since those
+    drafts are not made."""
     if a.days < 1:
         print("dream: --days N is at least 1", file=sys.stderr)
         sys.exit(2)
@@ -368,10 +406,19 @@ def _catch_up(lb: Logbook, a: argparse.Namespace) -> None:
     except dreaming.DreamError as e:
         print(f"dream: {e}", file=sys.stderr)
         sys.exit(2)
-    for row in outcomes:
-        print(f"{row.day}  {row.state:<9} {row.detail}")
-    states = ("dreamed", "unchanged", "empty", synthesis.SYNTHESIZED, "refused")
-    counted = {state: sum(1 for row in outcomes if row.state == state) for state in states}
+    shown = [(row, spending.state_of(row.state, row.detail)) for row in outcomes]
+    for row, state in shown:
+        print(f"{row.day}  {state:<9} {row.detail}")
+    states = (
+        "dreamed",
+        "unchanged",
+        "empty",
+        synthesis.SYNTHESIZED,
+        "refused",
+        spending.WOULD_SEND,
+        spending.LEFT,
+    )
+    counted = {state: sum(1 for _row, said in shown if said == state) for state in states}
     said = [f"{n} {state}" for state, n in counted.items() if n]
     if caught.held_back:
         n = caught.held_back
@@ -383,5 +430,18 @@ def _catch_up(lb: Logbook, a: argparse.Namespace) -> None:
     left = None if caught.left is None else synthesis.before_text(caught.left)
     if left is not None:
         print(left)
+    if meter.dry_run:
+        print(meter.estimate())
+        print(
+            "  not counted: the weeks, journeys, months and chapters that wait on the drafts this run"
+            " would make"
+        )
+        return
+    if meter.stopped:
+        words = ["dream", "--catch-up", "--days", str(a.days)] + (["--since", a.since] if a.since else [])
+        for text in meter.stop_text(spending.again(words, a.ceiling)):
+            print(text)
+        sys.exit(spending.STOPPED)
+    spending.spent(meter)
     if counted["refused"]:
         sys.exit(1)

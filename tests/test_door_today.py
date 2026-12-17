@@ -596,3 +596,22 @@ def test_what_is_open_reads_the_fortnight_and_never_a_promise_years_old(lb: Logb
     assert html.escape(OLD_PROMISE, quote=False) in shelf or OLD_PROMISE in html.unescape(shelf)
     near = day_rhythm.promises_near(lb, TODAY, None)
     assert {p.match.quote for p in door_today.open_promises(near)} <= {p.match.quote for p in near}
+
+
+# -- the morning's run (docs/spend.md) ---------------------------------------------------------------------
+
+
+def test_today_says_in_one_line_that_the_morning_s_dream_was_refused_and_why(lb: Logbook):
+    from logbook.contrib import spend
+
+    assert "morning's dream" not in _today(_site(lb)), "no count, no line"
+    refused = spend.refusal(spend.CATCH_UP, spend.NO_CEILING, _at(TODAY, "06:01"))
+    spend.append_log(lb.root, refused)
+    page = _today(_site(lb))
+    assert "The morning&#x27;s dream did not run" in page and "no ceiling is set" in page
+    assert "policy/spend.json" in page and "logbook doctor" in page
+    assert "morning&#x27;s dream" not in _today(_site(lb, day="2026-06-21")), "a refusal days old is doctor's"
+    ran = {**refused, "at": _at(TODAY, "06:30").isoformat(), "calls": 3, "cost_usd": 0.01}
+    del ran["refused"]
+    spend.append_log(lb.root, ran)
+    assert "morning&#x27;s dream" not in _today(_site(lb)), "the last run went through"

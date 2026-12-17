@@ -74,8 +74,9 @@ the record and writes one `draft/v1` line about the person, as `dream day` write
 passed between you, the threads still open, the promises, two questions, every sentence citing their
 lines or marked unsupported, refused when more than 30 % is unsupported. It is a proposal, never a fact.
 Dreaming the same person over the same window at the same head writes nothing; another window, or a
-record that moved, writes a new draft that supersedes the standing one. `--dry-run` asks and writes
-nothing. No page shows a person draft yet.
+record that moved, writes a new draft that supersedes the standing one. `--no-write` asks and writes
+nothing; `--dry-run` sends nothing and says what the call would cost. `dream person` and `people ask`
+run under your ceiling ([What a model may cost](spend.md)). No page shows a person draft yet.
 
 A person draft follows the `relationship` entry it was written under, never the `dream` entry: once the
 entry's `until` has passed, or its `max_tier` is below the draft's tier, the door holds it back as a line

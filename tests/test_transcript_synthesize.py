@@ -367,12 +367,12 @@ def test_the_log_never_holds_the_call(lb: Logbook, monkeypatch: pytest.MonkeyPat
     assert PERSONAL not in text and "U3" not in text and "example.org" not in text
 
 
-def test_dry_run_asks_the_model_and_writes_nothing(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):
+def test_no_write_asks_the_model_and_writes_nothing(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):
     call = _transcript(lb)
     seen = _fake(monkeypatch)
     seq = lb.meta["seq"]
-    code, out, _err = _cli("transcript", "synthesize", call["id"], "--dry-run", "--show-prompt")
-    assert code == 0 and "dry run, nothing written" in out and "Work only." in out
+    code, out, _err = _cli("transcript", "synthesize", call["id"], "--no-write", "--show-prompt")
+    assert code == 0 and "asked, nothing written (--no-write)" in out and "Work only." in out
     assert len(seen["calls"]) == 1 and lb.meta["seq"] == seq
 
 
@@ -413,7 +413,7 @@ def test_a_transcript_is_named_by_its_id_its_seq_or_the_end_of_its_id(
     call = _transcript(lb)
     _fake(monkeypatch, lambda _m: "not json")
     for name in (f"#{call['seq']}", call["id"][-8:], f"…{call['id'][-8:]}"):
-        code, _out, err = _cli("transcript", "synthesize", name, "--dry-run")
+        code, _out, err = _cli("transcript", "synthesize", name, "--no-write")
         assert code == 1 and "not one JSON object" in err, name  # found, sent, refused
     code, _out, err = _cli("transcript", "synthesize", f"#{note['seq']}")
     assert code == 2 and "not a transcript" in err
@@ -478,7 +478,7 @@ def test_a_home_videos_soundtrack_named_by_id_is_refused_before_any_request(
     _never(monkeypatch)
     seq = lb.meta["seq"]
     for name in (video["id"], f"#{video['seq']}", video["id"][-8:], f"…{video['id'][-8:]}"):
-        for extra in ((), ("--dry-run",), ("--again",)):
+        for extra in ((), ("--no-write",), ("--again",)):
             code, out, err = _cli("transcript", "synthesize", name, *extra)
             assert code == 2, (name, extra, err)
             assert out == "" and len(err.strip().splitlines()) == 1, err

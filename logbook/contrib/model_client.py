@@ -16,7 +16,11 @@ variables and no code change.
 5xx or 429, once more after a short pause; a 4xx is the request's fault and is said at once, a 400
 about the temperature with what to set (it is never retried without one: the owner sets it). The
 answer is the first choice's content. `send` is the one place a connection is opened; the tests
-replace it with an in-process fake and never open one (`tests/test_dream.py`)."""
+replace it with an in-process fake and never open one (`tests/test_dream.py`).
+
+While a command runs, `METER` holds its meter (`logbook.contrib.spend`): `from_env` asks it whether
+the model has a price, and `complete` asks it before each send (it may refuse: the run's ceiling, or a
+dry run that sends nothing) and tells it what came back, so every call a command makes is counted."""
 
 from __future__ import annotations
 
@@ -26,8 +30,9 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 ENDPOINT_ENV = "LOGBOOK_DREAM_ENDPOINT"
@@ -49,6 +54,21 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 class ModelError(Exception):
     """The endpoint could not be reached, refused the request, or answered something that is not
     a completion; the message says which and names no key."""
+
+
+class Meter(Protocol):
+    """What `complete` asks before a call and tells after it (`logbook.contrib.spend.Meter`)."""
+
+    def allow(self, model: str) -> None: ...
+
+    def before(self, endpoint: Endpoint, messages: Sequence[Mapping[str, str]]) -> None: ...
+
+    def after(
+        self, endpoint: Endpoint, messages: Sequence[Mapping[str, str]], answer: Mapping[str, Any]
+    ) -> None: ...
+
+
+METER: ContextVar[Meter | None] = ContextVar("logbook_model_meter", default=None)
 
 
 @dataclass(frozen=True)
@@ -73,6 +93,9 @@ def from_env(env: Mapping[str, str] | None = None, model: str | None = None) -> 
     if not name:
         raise ModelError(f"{MODEL_ENV} is not set and the policy names no model; one of them names the model")
     key = (found.get(KEY_ENV) or "").strip() or None
+    meter = METER.get()
+    if meter is not None:  # a model with no price is refused before anything is read
+        meter.allow(name)
     return Endpoint(completions_url(url), name, key, temperature_of(found.get(TEMPERATURE_ENV)))
 
 
@@ -177,7 +200,11 @@ def complete(
     pause: Callable[[float], None] = time.sleep,
 ) -> str:
     """The model's answer to `messages` (`[{role, content}, ...]`), as text. One retry after a
-    network failure, a timeout, a 429 or a 5xx; a 4xx is said at once."""
+    network failure, a timeout, a 429 or a 5xx; a 4xx is said at once. Under a command's `METER`,
+    the meter is asked first (a refusal is its `ModelError`, nothing sent) and counts the answer."""
+    meter = METER.get()
+    if meter is not None:
+        meter.before(endpoint, messages)
     body = request_body(endpoint, messages)
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if endpoint.key:
@@ -187,7 +214,7 @@ def complete(
     while attempt <= RETRIES:
         attempt += 1
         try:
-            return content_of(post(endpoint.url, body, headers, timeout))
+            answer = post(endpoint.url, body, headers, timeout)
         except urllib.error.HTTPError as e:
             if e.code not in RETRY_STATUSES:
                 hint = f"; {TEMPERATURE_HINT}" if about_temperature(e.code, refusal_text(e)) else ""
@@ -196,6 +223,10 @@ def complete(
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             reason = getattr(e, "reason", None) or e
             last = f"{type(e).__name__}: {reason}"
+        else:
+            if meter is not None:  # counted whatever the answer holds: the tokens were spent
+                meter.after(endpoint, messages, answer)
+            return content_of(answer)
         if attempt <= RETRIES:
             pause(RETRY_PAUSE_S)
     raise ModelError(f"the endpoint could not be reached in {attempt} attempts ({last}); nothing was written")

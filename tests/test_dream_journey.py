@@ -110,8 +110,8 @@ def test_dream_journey_by_any_day_of_it_and_again_supersedes_as_a_day_s_dream_do
 ):
     _closed(lb, monkeypatch)
     seen = fake(monkeypatch)
-    code, out, err = run_cli("dream", "journey", "2026-06-16", "--dry-run")
-    assert code == 0 and "dry run, nothing written" in out and _journey_drafts(lb) == [], err
+    code, out, err = run_cli("dream", "journey", "2026-06-16", "--no-write")
+    assert code == 0 and "asked, nothing written (--no-write)" in out and _journey_drafts(lb) == [], err
     code, out, err = run_cli("dream", "journey", "2026-06-16")
     assert code == 0 and f"{JOURNEY}: dreamed as #" in out, err
     assert "name" in out and NAME in out and "proposed" in out

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core import gifts, people, policy, reading, stays
 from ..core.store import Logbook
+from . import spending
 from .common import Subparsers, _plural
 from .mail import cmd_people_mail
 from .review import Queue
@@ -90,6 +91,18 @@ def people_arguments(sub: Subparsers) -> None:
     )
     s.add_argument(
         "--show-prompt", action="store_true", help="ask: print the prompt and the lines sent to the model"
+    )
+    s.add_argument(
+        "--ceiling",
+        type=float,
+        metavar="USD",
+        help="ask: what the question may spend on the model, in US dollars; else `ceiling_usd` of"
+        " policy/spend.json",
+    )
+    s.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="ask: send nothing; print the call it would make and its estimated tokens and cost",
     )
     s.add_argument(
         "--window",
@@ -211,6 +224,9 @@ def cmd_people(a: argparse.Namespace) -> None:
     `people merge` the duplicates (`_people_merge`)."""
     from . import who
 
+    if (a.ceiling is not None or a.dry_run) and a.name != ASK:
+        print("people: --ceiling and --dry-run go with `people ask NAME QUESTION`", file=sys.stderr)
+        sys.exit(2)
     if a.name in who.PEOPLE_FORMS:
         who.people_form(a)
         return
@@ -508,15 +524,25 @@ def _relationship(lb: Logbook, a: argparse.Namespace) -> None:
             raise reader.RelationshipError("say the question: `people ask NAME QUESTION`")
         if a.show_prompt and a.json:
             raise reader.RelationshipError("--show-prompt prints the prompt as text; leave out --json")
-        answer = ask.ask(lb, a.place, a.question, say=print if a.show_prompt else None)
     except (ValueError, stays.SettingsError, policy.PolicyError) as e:
         print(f"people {word}: {e}", file=sys.stderr)
         sys.exit(1 if isinstance(e, AnswerFailed) else 2)
-    if a.json:
-        print(json.dumps(answer.to_json(), indent=2, ensure_ascii=False))
-        return
-    for text in ask.rows(answer):
-        print(text)
+    a.no_write = False  # `people ask` writes nothing either way
+    with spending.metered(lb, "people ask", a, "people ask") as meter:
+        try:
+            answer = ask.ask(lb, a.place, a.question, say=print if a.show_prompt else None)
+        except (ValueError, stays.SettingsError, policy.PolicyError) as e:
+            spending.stopped(meter, spending.again(["people", ASK, a.place, a.question], a.ceiling))
+            print(f"people {word}: {e}", file=sys.stderr)
+            sys.exit(1 if isinstance(e, AnswerFailed) else 2)
+        if a.json:
+            print(json.dumps(answer.to_json(), indent=2, ensure_ascii=False))
+            if meter.calls:
+                print(meter.summary(), file=sys.stderr)  # stdout is the JSON
+            return
+        for text in ask.rows(answer):
+            print(text)
+        spending.spent(meter)
 
 
 def people_drift_default(what: str) -> str:

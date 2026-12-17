@@ -370,11 +370,11 @@ def test_a_fenced_answer_is_read(lb: Logbook, monkeypatch: pytest.MonkeyPatch, n
     assert _cli("dream", "day", DAY)[0] == 0 and len(_draft_lines(lb)) == 1
 
 
-def test_dry_run_asks_the_model_and_writes_nothing(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):
+def test_no_write_asks_the_model_and_writes_nothing(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):
     seen = _fake(monkeypatch)
     seq = lb.meta["seq"]
-    code, out, _err = _cli("dream", "day", DAY, "--dry-run", "--show-prompt")
-    assert code == 0 and "dry run, nothing written" in out
+    code, out, _err = _cli("dream", "day", DAY, "--no-write", "--show-prompt")
+    assert code == 0 and "asked, nothing written (--no-write)" in out
     assert len(seen["calls"]) == 1 and lb.meta["seq"] == seq
     assert "Rules, each of them strict" in out and NOTE_TEXT in out  # the prompt and the material shown
 

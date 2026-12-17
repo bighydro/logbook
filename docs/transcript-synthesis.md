@@ -12,10 +12,11 @@ logbook transcript synthesize 01a1377b-5609-7db6-955c-a2a2b3db9660   # one call,
 logbook transcript synthesize '#5432'                                 # by its seq
 logbook transcript synthesize a2b3db9660                              # by the end of its id, as the Day shortens it
 logbook transcript synthesize --day 2026-06-10                        # every call of a day
-logbook transcript synthesize --day yesterday --dry-run               # ask the model, check the answer, write nothing
+logbook transcript synthesize --day yesterday --dry-run               # send nothing: the calls and their estimated cost
+logbook transcript synthesize --day yesterday --no-write              # ask the model, check the answer, write nothing
 ```
 
-`--show-prompt` prints the prompt and the material as they are sent; `--again` asks once more when
+Every run is under your ceiling ([What a model may cost](spend.md)). `--show-prompt` prints the prompt and the material as they are sent; `--again` asks once more when
 this model has already synthesized the call. The morning's `dream --catch-up` synthesizes every call of
 the last 7 days that has no synthesis yet, or whose synthesis was made under another version of the
 `dream` entry, and never an older one unless you ask with `--since` ([*The week the close

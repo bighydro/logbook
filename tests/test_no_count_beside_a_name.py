@@ -287,7 +287,7 @@ def test_no_reader_of_the_week_prints_a_number_beside_a_name(
         "a week with people, so the readers have some to print"
     )
 
-    code, out, err = run_cli("dream", "week", W25, "--dry-run")  # `dream week`'s text, as it writes one
+    code, out, err = run_cli("dream", "week", W25, "--no-write")  # `dream week`'s text, as it writes one
     assert code == 0 and "  with      " in out and "Kari Nordmann" in out, out + err
     assert beside(out) == [], beside(out)
 

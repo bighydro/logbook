@@ -186,6 +186,7 @@ addopts = "-q --dist loadfile"  # with -n: a file's tests stay on one worker, so
 markers = [
   "slow: takes more than about five seconds; skipped unless LOGBOOK_SLOW=1 (CI sets it on push to main and nightly, not on a pull request)",
   "stress: generated millions-of-lines tests with timing and memory assertions; skipped unless LOGBOOK_STRESS=1, never in CI",
+  "spend_unset: the record has no policy/spend.json and none is assumed (tests/conftest.py `_spend_allowed`)",
 ]
 # The 0.5 import paths (`logbook._shim`, `layout.MOVED`) warn once where they are imported, so the
 # warning is attributed to the importing test, not to the shim: the filter matches its message. In
