@@ -385,6 +385,37 @@ entry's, not the command's, so it holds for every crossing that reads the entry,
 the bundle, the vault, the site and the MCP read tools included, and `--unsigned` does not lift it;
 the tier ceiling and `until` apply on top, as always.
 
+## How far you have come
+
+`logbook show progress` counts, from the index and what is kept beside it:
+
+```
+progress on 2025-12-31: the record runs 2022-01-03 to 2025-12-31
+  days signed    12 of 1,459
+    2022         12 of 363
+    2023         0 of 365
+    2024         0 of 366
+    2025         0 of 365
+  journeys       1 of 3 named, 1 with a draft
+  promises open  2 you made, 0 asked of you
+    over 7 days  -1 you made, 0 asked of you (open on 2025-12-24: 3 and 0)
+    over 30 days  -1 you made, 0 asked of you (open on 2025-12-01: 3 and 0)
+```
+
+- **days signed**: the days with a standing signature, out of the record's days from its first day to
+  its last, never past today;
+- **journeys**: those `show trips` derives over the whole track (begun by today), how many have a name,
+  and how many a dream draft today's `dream` entry lets you see;
+- **promises open**: what `logbook promises --open` lists, yours and those asked of you, and how each
+  number moved: the count now against the count open at the end of the day 7 and 30 days ago, the
+  record read as it stands now.
+
+`--json` is the same as one object (`progress/v1`, a reader's shape, never a line). It is a command
+only: no page of `logbook serve` shows it, since the doors show no counts. They are
+counts, not a score: no percentage, no streak (RULES 7). Deriving the journeys reads every point of the
+track, so their bounds are kept beside the index and read again only when a location line or a
+retraction comes in; the first count after an import takes as long as `show trips`.
+
 ## In the conformance sample
 
 `conformance/sample-logbook` signs its first day on its last evening, so a verifier meets the
