@@ -6403,16 +6403,19 @@ def own_slot(path: str) -> bool:
 
 def _cut(connection: socket.socket) -> None:
     """A connection ended from another thread, wherever its handler is: shut both ways, which wakes a
-    `recv` or `send` under way on Linux and macOS, then its handle closed, which is what wakes one on
-    Windows (a shutdown there leaves a blocked `recv` waiting until the socket's timeout, `IDLE_S`).
-    The handle is taken from the socket first (`detach`), so the handler's own close later finds none
-    and never closes a handle the system has since given another connection."""
+    `recv` or `send` under way on Linux and macOS. On Windows a shutdown leaves a blocked `recv`
+    waiting until the socket's timeout (`IDLE_S`); closing its handle is what wakes it there, so on
+    Windows alone the handle is then closed, taken from the socket first (`detach`) so the handler's
+    own close finds none and never closes a handle since given to another connection. Never on macOS:
+    a descriptor closed under a thread blocked in `poll` there wakes nothing, and that thread would
+    wait out the same timeout (both seen on CI, 17 Dec 2026)."""
     with contextlib.suppress(OSError):
         connection.shutdown(socket.SHUT_RDWR)
-    with contextlib.suppress(OSError):
-        handle = connection.detach()
-        if handle >= 0:
-            socket.close(handle)
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError):
+            handle = connection.detach()
+            if handle >= 0:
+                socket.close(handle)
 
 
 class Server(ThreadingHTTPServer):
