@@ -260,6 +260,47 @@ opened it. Recordings with no date come last, by tape and start. `--json` is the
 walks the tapes from the first recording to the last. It writes nothing. One `review video --accept N`
 confirms a card's year and place together.
 
+## The labelling game, on the television
+
+`logbook serve` has a page for a television, `/videos/label` (the gear links it: *Label the family's
+videos, on the television*). It is `review video` played one scene at a time, large. It is made for this
+set-up: the record and its Library stay on one computer (ADR 0022); the television is a laptop that
+opens the Library through Tailscale Serve, signed in as you (`logbook setup phone`); and the tapes' files
+are on that laptop, downloaded from Drive.
+
+- **Every open scene comes with the page.** It loads the whole list once, in `review video`'s order, and
+  moves between scenes in place.
+- **Your tape folder, chosen once.** *Your tape folder* asks for the laptop's folder of tapes. Each scene's
+  file is found there by the name and the size its video line holds, and the browser plays it straight
+  from the laptop's disk, from the scene's start, stopping at its end. Nothing is uploaded, and the
+  record's computer serves no tape. A scene whose tape is not in the folder says so in one sentence and
+  can still be labelled. The page asks again each time it is opened.
+- **Three fields: where, when and who.** Where is a place of `places.json`, an asset of `assets.json`, or
+  any other name, kept as written (a written place, with no position on a map); when is `1994`,
+  `1994-07`, `summer 1994` or `A..B` (as `--date` takes it); and who is the names of people the record
+  already names, with commas. Any of the three, at least one.
+- **The machine's proposal stays hidden** until you answer: the page and its JSON
+  (`/videos/label.json`) leave it out. Once your answer is written, the page shows it and, beside it,
+  what the machine proposed. The machine never proposes who.
+- **An answer is `review video`'s**: one `attribution/v1` line, yours (`method` `owner`), written on the
+  record's computer through the same writer as `--accept` with `--place` and `--date`, with `who` as RFC
+  0040's amendment of 16 December 2026 has it. The scene leaves the list.
+- **Answers wait while the connection is down.** An answer goes into the browser's own storage first and
+  is sent from there, oldest first; while the record's computer cannot be reached, or another command is
+  writing, it waits, and the screen says how many wait (*2 answers wait in this browser for the record*).
+  They go when the browser is back online, and every 15 seconds. One the record cannot write (a name that
+  is nobody, a scene answered since) is not kept: its reason is shown, and a scene refused for its answer
+  comes back to answer again.
+- **Keys**: → or n the next scene, ← or b the one before, s skip, r play the scene again. Not while a
+  field has the focus. Without the script, the page is one scene, its form and its links.
+
+**What the page may do** (its security policy): play a file the viewer picked (`media-src blob:`) and send
+answers to the record's computer (`connect-src 'self'`), nothing more; no other page may connect. The
+answers are sent by the page's script, which the write gate takes for this one act only (`Sec-Fetch-Dest:
+empty` from the same origin), with every other check of the phone's: the tailnet name, your login, never
+Funnel. Scene mode only: a mode that shows a group of faces to name waits for the record to hold face
+groups, and it holds none.
+
 ## Tiers
 
 The video line, its transcript and the transcript's text, the scene drafts with their frame

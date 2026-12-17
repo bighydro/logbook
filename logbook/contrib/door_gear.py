@@ -93,6 +93,7 @@ SHELVES = (  # the old shelves, a link away
     ("/promises", "Every promise"),
     ("/ideas", "The Ideas shelf"),
     ("/gaps", "Where each source went quiet, as a table"),
+    ("/videos/label", "Label the family's videos, on the television"),
 )
 NEVER_BUILT = (
     "Nothing is built ahead on this machine: the Library renders every page live, as it is asked for, and"

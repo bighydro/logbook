@@ -14,7 +14,9 @@ standard normalisation (the scheme, the host case-insensitive, the port, 443 wri
 one `Host`, the setting's host (a page of another tailnet name proxied in is not the phone's); exactly
 one `Tailscale-User-Login`, the header Tailscale Serve sets on a request from a tailnet user's device,
 equal to the setting's login; and no `Sec-Fetch-Dest` but `document`, so a form posted from inside a
-frame (a page that frames the Day to borrow a click) is not. A process on this machine could forge
+frame (a page that frames the Day to borrow a click) is not. One act alone may be sent by a page's own
+script instead (`by_script`: `empty`, from the same origin): the labelling game's answer, which waits in
+the browser while the connection is down (`serve.LABEL_ANSWER`). A process on this machine could forge
 every one of these headers, but such a process can already write through the gate today. A
 `Tailscale-User-Login` sent by the phone itself is not trusted on its own: it is tailscaled's to set
 (it sets it from the device's identity and sends none for a tagged device or a Funnel request, so
@@ -160,6 +162,17 @@ def cross(asked: Asked | None) -> bool:
     dest = [d.strip().lower() for d in asked.dest]
     site = [s.strip().lower() for s in asked.site]
     return dest not in ([], ["document"]) or site not in ([], ["same-origin"], ["none"])
+
+
+def by_script(asked: Asked) -> bool:
+    """Whether the browser says a request was sent by a script of the same origin (`fetch`): exactly one
+    `Sec-Fetch-Dest`, `empty`, and exactly one `Sec-Fetch-Site`, `same-origin`. A page of another site
+    sends `cross-site` or `same-site`, and a frame `iframe`. The labelling game's waiting answers are sent
+    so (`serve.LABEL_ANSWER`), the one act a script may send; `cross` and `allows` refuse it anywhere
+    else."""
+    dest = [d.strip().lower() for d in asked.dest]
+    site = [s.strip().lower() for s in asked.site]
+    return dest == ["empty"] and site == ["same-origin"]
 
 
 def party(asked: Asked | None) -> tuple[bool, tuple[str, ...]]:

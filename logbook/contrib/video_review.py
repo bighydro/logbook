@@ -386,6 +386,7 @@ class Answer:
     verb: str  # accept, reject, ask
     place: dict[str, Any] | None = None
     when: dict[str, Any] | None = None
+    who: list[dict[str, Any]] = field(default_factory=list)  # people the owner named (the labelling game)
 
 
 @dataclass
@@ -475,7 +476,9 @@ def _write(lb: Logbook, queue: Queue, answer: Answer) -> Iterator[Written]:
     tz = str(row.video.line.get("tz") or lb.meta["timezone"])
     if answer.verb == "accept":
         payload: dict[str, Any] = {"schema": videos.ATTRIBUTION_SCHEMA}
-        bound = {"place": answer.place, "when": answer.when}
+        bound: dict[str, Any] = {"place": answer.place, "when": answer.when}
+        if answer.who:  # only when given: an answer without it keeps the raw id it always had
+            bound["who"] = answer.who
         digest = hashlib.sha256(canonical_json(bound).encode("utf-8")).hexdigest()[:12]
         payload["raw_id"] = f"{row.ref}@{digest}"
         payload["ref"] = {"kind": videos.SCENE, "value": row.ref}
@@ -484,6 +487,8 @@ def _write(lb: Logbook, queue: Queue, answer: Answer) -> Iterator[Written]:
             payload["place"] = answer.place
         if answer.when is not None:
             payload["when"] = answer.when
+        if answer.who:
+            payload["who"] = answer.who
         payload.update(
             {"method": "owner", "draft": str(row.draft["id"]), "evidence": evidence, "logbook_head": head}
         )
@@ -500,10 +505,14 @@ def _write(lb: Logbook, queue: Queue, answer: Answer) -> Iterator[Written]:
         payload["extra"] = {
             "proposal": proposal,
             "changed": proposal is None
-            or bound != {"place": proposal.get("place"), "when": proposal.get("when")},
+            or bound != {"place": proposal.get("place"), "when": proposal.get("when")},  # never proposes who
         }
         line = lb.append(now, "manual", videos.ATTRIBUTION_KIND, tier, payload, tz=tz)
-        yield Written(row, "accept", line, f"confirmed {_bound_text(answer.place, answer.when)}")
+        said = _bound_text(answer.place, answer.when) if answer.place or answer.when or not answer.who else ""
+        if answer.who:
+            with_ = "with " + ", ".join(str(w.get("label") or w.get("id")) for w in answer.who)
+            said = f"{said}, {with_}" if said else with_
+        yield Written(row, "accept", line, f"confirmed {said}")
         if ask is not None:
             yield _close_ask(lb, row, ask, now, tz)
     elif answer.verb == "reject":

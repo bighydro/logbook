@@ -210,6 +210,7 @@ from . import (
     ideas,
     journeys,
     keep,
+    label_game,
     library_build,
     orgs,
     phone,
@@ -304,7 +305,10 @@ IDEAS_REVIEW = "/ideas/review"  # the Ideas shelf's queue: `review idea --accept
 IDEAS_STATUS = "/ideas/status"  # an idea's page: `status idea IDEA DISPOSITION`
 IDEAS_PATHS = (IDEAS_REVIEW, IDEAS_STATUS)  # likewise: a 409 when another command writes
 # the Library's forms
-WRITE_PATHS = (REVIEW_PATH, NAME_PATH, PEOPLE_REVIEW_PATH, *MANIFEST_PATHS, *IDEAS_PATHS)
+LABEL_PATH = "/videos/label"  # the labelling game for a television, scene mode (`label_game`)
+LABEL_ANSWER = "/videos/label/answer"  # its form: POST only, as every act's
+LABEL_TWIN = "/videos/label.json"  # the same scene, or the answered one, as JSON
+WRITE_PATHS = (REVIEW_PATH, NAME_PATH, PEOPLE_REVIEW_PATH, *MANIFEST_PATHS, *IDEAS_PATHS, LABEL_ANSWER)
 DAY_ACT = re.compile(r"^/day/(\d{4}-\d{2}-\d{2})/(reflect|sign)$")  # the Day's two acts: POST only, likewise
 REFLECT, HEAR, SIGN = "reflect", "hear", "sign"  # the acts a Day's forms name
 DREAM = "dream"  # the evening's *Dream the day so far*, posted to the Day's reflect route (`Site._dream`)
@@ -458,6 +462,20 @@ ul.strip img{display:block;max-width:100%;width:8rem;height:auto;border-radius:1
 ul.strip li.mute{align-self:center}
 img.map{display:block;width:100%;max-width:30rem;height:auto;margin:.6rem 0;border:1px solid var(--line);
 border-radius:16px}
+"""
+LABEL_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(label_game.SCRIPT.encode("utf-8")).digest()).decode()
+)
+# the labelling game: a tape the viewer picked on the laptop, played by the browser (`blob:`), and its
+# answers sent to this server by the script (`connect-src 'self'`); nothing else
+LABEL_CSP = CSP.replace(
+    "default-src 'none';", "default-src 'none'; media-src blob:; connect-src 'self';"
+).replace("style-src", f"script-src '{LABEL_SCRIPT_HASH}'; style-src")
+LABEL_STYLE = """
+video.scene{display:block;width:100%;max-height:62vh;background:#000;border-radius:16px}
+form.label{display:grid;gap:.6rem;margin:1rem 0;font-size:1.25rem}
+form.label input{font-size:1.25rem;padding:.4rem .6rem}
+div.beside{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem}
 """
 DOOR_CSP = doors.CSP.replace("style-src", f"script-src '{DAY_SCRIPT_HASH}'; style-src")  # Today, recording
 # the Places door: the doors' policy and its queue's keys
@@ -844,6 +862,8 @@ class Site:
             return self._today(meta)
         if (photo := PHOTO_PATH.match(path)) is not None:
             return self._photo(unquote(photo.group(1)), if_none_match)
+        if path == LABEL_TWIN:
+            return self._label_twin({k: v[-1] for k, v in parse_qs(query).items()})
         etag = self.etag(path, query, meta)
         if etag is not None and if_none_match is not None and _matches(if_none_match, etag):
             return Response(304, b"", etag=etag)
@@ -855,6 +875,8 @@ class Site:
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
+        if path == LABEL_PATH:  # the game's keys and its scene's video
+            csp = LABEL_CSP
         if path == "/places" or PLACE_PATH.match(path) is not None:  # the Places door: the doors' policy
             csp = PLACES_DOOR_CSP if path == "/places" else doors.CSP
         if DAY_PATH.match(path) is not None:
@@ -1067,6 +1089,10 @@ class Site:
                 f" /day/YYYY-MM-DD/reflect and /day/YYYY-MM-DD/sign, {STAR_PATH} and {WITH_PATH}, a"
                 " week's to /week/YYYY-Www/close",
             )
+        if path == LABEL_ANSWER and asked is not None and phone.by_script(asked):
+            # the game's answers, sent by its own script from the browser's waiting list: as its form's,
+            # and every other check stands (the Origin, the Host, the login, never Funnel)
+            asked = asked._replace(dest=())
         # through Tailscale Serve (or any proxy): the phone's checks, or nothing
         proxied = phone.proxied(asked)
         if (
@@ -1095,6 +1121,8 @@ class Site:
                 " own pages or `logbook review idea`",
                 IDEAS_STATUS: "an idea's status is set from this machine only, through the server's own"
                 " pages or `logbook status idea`",
+                LABEL_ANSWER: "a scene is labelled from this machine only, through the server's own pages or"
+                " `logbook review video`",
             }.get(
                 path,
                 "a week is closed from this machine only, through the server's own pages or `logbook goal"
@@ -1118,6 +1146,8 @@ class Site:
                 return self._write_manifest(path, form)
             if path in IDEAS_PATHS:
                 return self._write_ideas(path, form)
+            if path == LABEL_ANSWER:
+                return self._label(form)
             acts = {
                 REVIEW_PATH: self._write_place,
                 NAME_PATH: self._write_name,
@@ -1963,6 +1993,193 @@ class Site:
             return Response(304, b"", etag=etag)
         return Response(200, data, stored.media_type, etag=etag)
 
+    def _label_read(self, params: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+        """The game's reading for a query: the place `at` in the queue, and the scene there or, with
+        `answered=REF`, the scene answered and the machine's proposal beside it."""
+        from . import video_review
+
+        text = params.get("at") or "1"
+        if not text.isdigit() or int(text) < 1:
+            raise NotFound(f"no scene at {text!r}: a scene's place in the queue is 1 or more")
+        at = int(text)
+        queue = video_review.read(self.lb)
+        data = label_game.read(self.lb, at, queue)
+        if params.get("answered"):
+            data["answered"] = label_game.answered(self.lb, params["answered"], queue)
+            if data["answered"] is None:
+                raise NotFound(f"no answer for the scene {params['answered']}")
+        return at, data
+
+    def _label_twin(self, params: Mapping[str, str]) -> Response:
+        """`/videos/label.json`: the game's reading as JSON (`label_game.read`, `answered`)."""
+        try:
+            _at, data = self._label_read(params)
+        except NotFound as e:
+            return self._error(404, str(e))
+        body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+        return Response(200, body, "application/json; charset=utf-8")
+
+    def page_label(self, params: Mapping[str, str]) -> str:
+        """The labelling game, scene mode (`label_game`): one scene large and a form of three fields, where,
+        when and who, that writes through `review video`'s writer. The page holds every open scene
+        (`data-scenes`, no proposal) and a chooser of the laptop's tape folder, both for its script
+        (`label_game.SCRIPT`), which shows the scenes in place, plays each from its file in that folder,
+        and sends the answers, waiting in the browser while the connection is down (`waiting` counts
+        them). Without the script it is one scene, its form and links. The machine's proposal is shown
+        only once the scene is answered (`?answered=REF`, or the script's reply), beside the answer."""
+        at, data = self._label_read(params)
+        here = LABEL_PATH
+        pager = []
+        if data["previous"]:
+            pager.append(
+                f'<a rel="prev" href="{escape(self.href(f"{here}?at={data['previous']}") or "")}">← back</a>'
+            )
+        if data.get("answered"):
+            parts = [self._label_answered(data["answered"])]
+            nxt = at  # the answered scene left the queue: the next one is at its place now
+            label = "next scene"
+        else:
+            parts = [self._label_scene(data)]
+            nxt = data["next"]
+            label = "next"
+            if data["scene"] is not None and data["next"]:
+                skip = self.href(f"{here}?at={data['next']}") or ""
+                pager.append(f'<a id="skip" href="{escape(skip)}">skip</a>')
+            if data["scene"] is not None and not self.static:  # for the script: the list and the folder
+                scenes = escape(json.dumps(data["scenes"], ensure_ascii=False), quote=True)
+                parts = [
+                    f'<p id="folder" class="folder" hidden data-at="{at}" data-scenes="{scenes}">'
+                    '<label>Your tape folder <input type="file" id="tapes" webkitdirectory multiple></label> '
+                    f'<span id="found" class="mute">{escape(label_game.CHOOSE)}</span></p>\n'
+                    '<p id="waiting" class="busy" hidden></p>\n',
+                    *parts,
+                    '<div id="last" class="beside" hidden></div>\n',
+                ]
+        if nxt and (data.get("answered") or data["scene"] is not None):
+            pager.append(
+                f'<a rel="next" href="{escape(self.href(f"{here}?at={nxt}") or "")}">{label} {ARROW}</a>'
+            )
+        parts.append(f'<p class="pager">{DOT.join(pager)}</p>\n')
+        parts.append('<p class="mute">→ next · ← back · s skip · r play again</p>\n')
+        return self.document(
+            "label the videos",
+            "".join(parts),
+            script=None if self.static else label_game.SCRIPT,
+            style=LABEL_STYLE,
+            writes=None if self.static else "An answer writes one line to your record, as review video does",
+        )
+
+    def _label_scene(self, data: Mapping[str, Any]) -> str:
+        s = data["scene"]
+        if s is None:
+            said = "No scene waits for an answer." if not data["of"] else "That was the last scene."
+            return f"<h1>Label the videos</h1>\n<p>{said}</p>\n"
+        head = f'<h1 id="scene-head">Scene {data["at"]} of {data["of"]}</h1>\n'
+        place = f"{escape(s['name'])}{DOT}scene {s['n']} of {s['of']}{DOT}{escape(s['span'])}"
+        where = f'<p id="scene-where" class="mute">{place}</p>\n'
+        # the tape plays from the laptop's folder alone (`label_game.SCRIPT`); until then, the sentence
+        player = f'<p id="not-here">{escape(label_game.NOT_HERE)}</p>\n' + (
+            "" if self.static else '<video class="scene" hidden controls preload="metadata"></video>\n'
+        )
+        people = "".join(f'<option value="{escape(n)}">' for n in label_game.names(self.lb))
+        form = (
+            f'<form class="label" method="post" action="{LABEL_ANSWER}">'
+            f'<input type="hidden" name="scene" value="{escape(s["ref"])}">'
+            f'<input type="hidden" name="row" value="{escape(s["id"])}">'
+            f'<input type="hidden" name="at" value="{int(data["at"])}">'
+            '<label>Where <input name="where" autocomplete="off"></label>'
+            '<label>When <input name="when" autocomplete="off"'
+            ' placeholder="1994, 1994-07, summer 1994"></label>'
+            '<label>Who <input name="who" list="people" autocomplete="off"'
+            ' placeholder="names, with commas"></label>'
+            f'<datalist id="people">{people}</datalist>'
+            "<button>Answer</button></form>\n"
+        )
+        return head + where + player + ("" if self.static else form)
+
+    def _label_answered(self, a: Mapping[str, Any]) -> str:
+        """The answer and, beside it, the machine's proposal; the machine never proposes who."""
+        you, machine = label_game.said(a["you"]), label_game.said(a["proposal"])
+
+        def rows(said: Mapping[str, str | None], nobody: str) -> str:
+            out = []
+            for key, word in (("where", "Where"), ("when", "When"), ("who", "Who")):
+                value = said[key]
+                text = (
+                    escape(value) if value else f'<span class="mute">{nobody if key == "who" else "—"}</span>'
+                )
+                out.append(f"<dt>{word}</dt><dd>{text}</dd>")
+            return "<dl>" + "".join(out) + "</dl>"
+
+        proposed = (
+            rows(machine, escape(label_game.NOBODY))
+            if a["proposal"] is not None
+            else '<p class="mute">The machine had nothing to go on.</p>'
+        )
+        return (
+            "<h1>Answered</h1>\n"
+            '<div class="beside">'
+            f'<section class="answer"><h2>You said</h2>{rows(you, "—")}</section>'
+            f'<section class="proposal"><h2>The machine proposed</h2>{proposed}</section>'
+            "</div>\n"
+        )
+
+    def _label(self, form: Mapping[str, str]) -> Response:
+        """The game's answer (`label_game.answer`), written through `review video`'s writer
+        (`video_review.write`) under the record's writer lock, never waiting for it: one `attribution/v1`
+        line, the owner's. A scene answered since the page was read, or whose proposal changed, is a 409;
+        an answer that cannot be written a 400, and nothing is written. Done, a 303 to the answer beside
+        the proposal. With `reply=json` (the page's script, sending from the browser's waiting list) the
+        same answers as JSON: written, a 200 with the answer and the proposal in words (`label_game.said`);
+        a 400 or that 409, `{"error", "keep": false}`, so the browser stops sending it. Another command
+        writing is the Library's one 409 (`_busy`), not JSON: the browser keeps the answer and sends it
+        again."""
+        from . import video_review
+
+        ref, row_id, at = form.get("scene") or "", form.get("row") or "", form.get("at") or "1"
+        at = at if at.isdigit() and int(at) >= 1 else "1"
+        as_json = form.get("reply") == "json"
+
+        def refused(status: int, said: str) -> Response:
+            if not as_json:
+                return self._error(status, said)
+            body = json.dumps({"error": said, "keep": False}, ensure_ascii=False).encode("utf-8")
+            return Response(status, body, "application/json; charset=utf-8")
+
+        with self._write_lock, self._review_lock, self.lb.writer(command="logbook serve", wait=False):
+            self.current()
+            queue = video_review.read(self.lb)
+            row = label_game.row_of(queue, ref, row_id)
+            if row is None:
+                return refused(
+                    409,
+                    "this scene was answered since the page was read, or its proposal changed;"
+                    " nothing was written: read the page again",
+                )
+            try:
+                today = datetime.now(ZoneInfo(str(self.lb.meta["timezone"]))).date()
+                answer = label_game.answer(
+                    self.lb,
+                    row,
+                    form.get("where") or "",
+                    form.get("when") or "",
+                    form.get("who") or "",
+                    today,
+                )
+                video_review.write(self.lb, queue, [answer])
+            except video_review.ReviewError as e:
+                return refused(400, f"{e}; nothing was written")
+        if as_json:
+            found = label_game.answered(self.lb, ref)
+            words = {
+                "you": label_game.said(found["you"] if found else None),
+                "proposal": label_game.said(found["proposal"]) if found and found["proposal"] else None,
+            }
+            body = json.dumps({"answered": words}, ensure_ascii=False).encode("utf-8")
+            return Response(200, body, "application/json; charset=utf-8")
+        location = f"{LABEL_PATH}?answered={quote(ref, safe='')}&at={at}"
+        return Response(303, b"", location=location)
+
     def page_line(self, line_id: str) -> str:
         """`/line/ID`: one line as the record holds it, read-only: what it is, when, from which
         source and at which tier, the day it is on (a link to that Day), whether it was retracted,
@@ -2059,6 +2276,8 @@ class Site:
             return self.page_assets()
         if path == "/gaps":
             return self.page_gaps(params.get("since") or None)
+        if path == "/videos/label":  # LABEL_PATH: the labelling game, scene mode
+            return self.page_label(params)
         if path == "/world":
             return self.page_world(params.get("from") or None, params.get("to") or None)
         if (m := WEEK_PATH.match(path)) is not None:

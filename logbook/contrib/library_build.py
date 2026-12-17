@@ -113,7 +113,9 @@ EACH = 60  # detail pages of one kind the build follows from the doors
 ASKED = 500  # addresses the server added on demand, the latest kept and rebuilt
 DETAIL = re.compile(r"^/(people|places|journeys|org|idea|goals|promises|day)/")
 HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
-LIVE_PREFIXES = ("/photo/",)  # pixels from the attachment store: cheap, and not a page
+# pixels from the attachment store (cheap, and not a page); the labelling game, whose queue an answer moves,
+# and a video's file
+LIVE_PREFIXES = ("/photo/", "/videos/")
 LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
 NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins

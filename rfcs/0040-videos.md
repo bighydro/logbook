@@ -225,3 +225,24 @@ Status: accepted by the captain, 16 December 2026; built with `videos infer` (ru
 8. **The rules' version.** The rules become `video-rules/2` and the draft's source `model:video-rules/2`; the inference key changes, so a file inferred under `/1` is inferred again only when it is fetched again (`videos fetch --again`), and each new draft supersedes the earlier draft of a scene cut the same way (§3); a scene cut differently is a new scene, and an attribution of the old one stands (§4 rule 5).
 
 Not proposed: a further model (the card is found by ffmpeg and read by the vision model already fetched); any network at inference; any change to who writes a place or a date (only the owner's answer in `review video`).
+
+## Amendment 2026-12-16: who was in a scene, from the owner
+
+Asked by the captain on 16 December 2026, for the labelling game (`/videos/label`): "add who to a scene's
+answer. Names come only from me, never from faces." Additive: `attribution/v1` gains one field. It changes
+no other field, no envelope and no SPEC, and a line written before it is read as it says.
+
+| Field | Type | Req | Meaning |
+|---|---|---|---|
+| `who` | array of object | one of | `[{ type: "person", id, registry: "logbook", label }]`: the people the owner says were in the scene, each a canonical person of the record (an entity id the resolution lines name, RFC 0037 §3.3), in the order the owner gave them, each once |
+
+1. **From the owner alone.** A `who` is written only by the owner's answer (`method` `owner`, `source`
+   `manual`). No draft proposes one: `extra.proposal` never carries `who`, and no face, voice or model
+   is read to fill it. A name the record does not already name, or that names several people or the
+   owner, is refused, and nothing is written.
+2. **A line carries `place`, `when` or `who`, at least one** (the schema's `anyOf` gains `who`).
+3. **`raw_id`** hashes `{place, when}` as before, and `{place, when, who}` only when `who` is given, so
+   an answer without it is the same line it always was.
+4. **Not presence.** A scene's time is the owner's statement, never a stay's: `who` places nobody on a
+   day, and the stays, Day and company readers do not read it. Open question 2 (§9) is answered for the
+   owner's own word only; a face's binding stays nobody's.

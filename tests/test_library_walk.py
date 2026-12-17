@@ -86,6 +86,7 @@ ROUTES = frozenset(
         "/journeys",
         "/journeys/A/B",
         "/journeys/A/B/relive",
+        "/videos/label",
         "/people",
         "/people/ID",
         "/manifest",
@@ -429,7 +430,9 @@ def test_every_act_answers_a_busy_record_one_way_and_writes_nothing(
     assert found is not None, serve.DAY_ACT.pattern
     day_acts = {f"/day/D/{act}" for act in found.group(1).split("|")}
     assert day_acts == {"/day/D/reflect", "/day/D/sign"}
-    every = {*serve.WRITE_PATHS, *serve.LINE_ACTS, *day_acts, "/week/W/close"}
+    # the labelling game's answer: no record walked here holds a video, so its form is on no page;
+    # `test_label_game.py` holds it to the same busy answer
+    every = {*serve.WRITE_PATHS, *serve.LINE_ACTS, *day_acts, "/week/W/close"} - {serve.LABEL_ANSWER}
     assert {_path(a) for a in acts} == every, "every act's path"
     assert {_kind(a) for a in acts} >= {
         f"{serve.REVIEW_PATH} name",
