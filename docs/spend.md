@@ -14,11 +14,12 @@ The commands that call a model:
 | `dream --catch-up` | every day, call, week, journey, month and chapter that needs it; the 06:00 close runs it |
 | `transcript synthesize ID` or `--day DAY` | one call, or each call of a day ([the synthesis](transcript-synthesis.md)) |
 | `people ask NAME QUESTION` | one question about one person |
+| `promises --judge --engine endpoint` | one commitment and the sentences around it, per candidate ([judging with your cloud model](promises.md#judging-with-your-cloud-model)) |
 | `serve`: *Dream the day so far* | today, from the Day page |
 
 `doctor --packet` sends one six-word probe ("Reply with the single word ready."), nothing of the
-record; it is not under the ceiling. `promises --judge` and the labs' `transcribe`, `describe` and
-`speakers` run their models on this machine and send nothing anywhere.
+record; it is not under the ceiling. `promises --judge --engine local` and the labs' `transcribe`,
+`describe` and `speakers` run their models on this machine and send nothing anywhere.
 
 ## Setting it
 
@@ -116,7 +117,8 @@ count line (`over_usd`).
 ## Which models your runs use
 
 The model is the `model` of the `dream` entry in `policy/crossing.json` when the entry names one (and of
-the `relationship` entry, for `dream person` and `people ask`); otherwise `LOGBOOK_DREAM_MODEL`. The
+the `relationship` entry, for `dream person` and `people ask`, and of the `promise_judge` entry, for
+`promises --judge`); otherwise `LOGBOOK_DREAM_MODEL`. The
 06:00 run reads `LOGBOOK_DREAM_MODEL` from `~/.config/logbook/sync.env`. Three ways to see it:
 
 - `logbook doctor`: the `spend` line names each model and whether it has a price.

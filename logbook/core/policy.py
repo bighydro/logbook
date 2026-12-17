@@ -71,6 +71,7 @@ WORLD_DEFAULT_TIER = 1  # the ceiling for a record whose file does not name it: 
 DREAM_DESTINATION = "dream"  # `logbook dream`: the model that reads a day and drafts it (RFC 0036)
 HEARD_DESTINATION = "heard"  # `sync heard`'s fetches: each tells a transcript's host what the owner played
 FETCH = "fetch"  # the `heard` entry's switch: true lets `sync heard` fetch a feed's transcript
+PROMISE_JUDGE_DESTINATION = "promise_judge"  # `promises --judge --engine endpoint`: the owner's model
 NOTION_DESTINATION = "notion"  # `logbook export notion`: the record's facts for the owner's Notion
 INCLUDE_UNSIGNED = "include_unsigned"  # an entry's optional key: `--include-unsigned` may lift the gate
 MODEL = "model"  # an entry's optional key: the one model the destination is
@@ -92,6 +93,7 @@ RESERVED = (
     "chat",
     "phone",
     NOTION_DESTINATION,
+    PROMISE_JUDGE_DESTINATION,
     "letter",
     "relationship",
 )
@@ -422,6 +424,53 @@ def dream_entry(root: Path) -> Ceiling:
             " until there or remove the entry"
         )
     return found
+
+
+PROMISE_JUDGE_DOCS = "docs/promises.md, Judging with your cloud model"
+
+
+def promise_judge_entry(root: Path) -> Ceiling:
+    """The `promise_judge` entry of the policy, held against today (`logbook promises --judge
+    --engine endpoint`): sending a candidate sentence and the sentences around it to the owner's
+    model is a crossing like the dream's, so a record whose file does not name the destination, or
+    whose entry has expired, sends nothing. Shaped like the `dream` entry: `max_tier` (the gate is
+    every tier from 1 to it), an optional `until` and an optional `model`. The judge writes nothing,
+    so an entry that names write tools is refused. The owner writes it by hand; nothing here does."""
+    path = policy_path(root)
+    entry = read(root).get(PROMISE_JUDGE_DESTINATION)
+    if entry is None:
+        raise PolicyError(
+            f"{path} names no {PROMISE_JUDGE_DESTINATION!r} entry, so no candidate goes to a model; add"
+            f' {{"{PROMISE_JUDGE_DESTINATION}": {{"max_tier": 2, "model": "<your model>"}}}} to it to allow'
+            f" the judge ({PROMISE_JUDGE_DOCS}), or judge on this machine with --engine local"
+        )
+    if not isinstance(entry, dict) or entry.get("max_tier") not in TIERS:
+        raise PolicyError(
+            f'{path}: {PROMISE_JUDGE_DESTINATION!r} must be {{"max_tier": 1, 2 or 3}}, with an optional'
+            ' "until" date and an optional "model"; or judge on this machine with --engine local'
+        )
+    found = _entry(path, PROMISE_JUDGE_DESTINATION, entry, today())
+    if found.write:
+        raise PolicyError(
+            f"{path}: the {PROMISE_JUDGE_DESTINATION!r} entry names write tools; the judge writes nothing,"
+            " so remove its write list; or judge on this machine with --engine local"
+        )
+    if found.expired and found.until is not None:
+        raise PolicyError(
+            f"{path}: the {PROMISE_JUDGE_DESTINATION!r} entry expired on {found.until.isoformat()} and counts"
+            " as max_tier 0, so no candidate goes to a model; write a new until there or remove the entry,"
+            " or judge on this machine with --engine local"
+        )
+    return found
+
+
+def promise_judge_written(root: Path) -> bool:
+    """Whether the owner has written a `promise_judge` entry at all, whatever its shape: what makes
+    the owner's model the judge's default engine. A file that is not a policy counts as none."""
+    try:
+        return PROMISE_JUDGE_DESTINATION in read(root)
+    except PolicyError:
+        return False
 
 
 @dataclass(frozen=True)

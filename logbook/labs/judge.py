@@ -8,16 +8,29 @@ proposal, its id nor what `promises done` writes. Each candidate is shown with t
 either side of it, its speaker as the report names them, the day, the title and the names the
 record resolves in that line, and answers one JSON object at temperature 0.
 
-**Nothing leaves the machine.** The engine is `mlx-lm` on Apple silicon, an optional extra
+**The local engine sends nothing anywhere.** It is `mlx-lm` on Apple silicon, an optional extra
 (`openlogbook[judge]`) imported only when `--judge` runs, with a small 4-bit instruct model
 (`DEFAULT_MODEL`; `--model` names another). While it runs the Hugging Face hub is told it is
 offline (`transcribe.offline`), so no socket is opened for any reason; a model not on the machine
 stops the command with the one flag that fetches it, `--fetch-model`, as `transcribe` has it.
 
+**The endpoint engine** (`--engine endpoint`, `EndpointJudge`) is the owner's own model, at the
+endpoint `dream` uses (`logbook.contrib.model_client`: `LOGBOOK_DREAM_ENDPOINT`, `LOGBOOK_DREAM_MODEL`),
+through the gate of the `promise_judge` entry of `policy/crossing.json` (`policy.promise_judge_entry`)
+and inside one spending meter (`logbook.contrib.spend`). The command reads the candidates a second
+time through the entry's tiers (`promises.extract(admit=...)`): a candidate whose line is above
+`max_tier` is never sent, and no name the record learned above it is in a prompt. What is sent is
+the prompt above: the candidate, the two sentences either side, the day, the title and the names,
+never the whole thread. A candidate held back is counted (`Judged.above_tier`) and left for the local
+engine. The sampling is the endpoint's as the owner set it (`LOGBOOK_DREAM_TEMPERATURE`): a model that
+takes no temperature is sent none.
+
 A judgement is kept in the record, outside the chain, in `policy/promises-cache.json` keyed by the
-candidate's id, with the engine and model that gave it: a candidate is judged once, however often
-the command runs and whatever model is set later. The cache is written after every verdict, so an
-interrupted run keeps what it did. The chain is never written here; only `promises done` appends."""
+candidate's id, with the engine and model that gave it (the endpoint's in
+`policy/promises-cache.endpoint.json`, the same shape, so the two engines can be compared): a
+candidate is judged once, however often the command runs and whatever model is set later. The
+cache is written after every verdict, so an interrupted run keeps what it did. The chain is never
+written here; only `promises done` appends."""
 
 from __future__ import annotations
 
@@ -26,20 +39,36 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 from platform import machine
 from typing import Any, Protocol
 
-from ..contrib.promises import OWNER, THRESHOLD, UNKNOWN, Judgement, Proposal, Report
+from ..contrib import model_client, spend
+from ..contrib.promises import (
+    ASKED,
+    OWNER,
+    PROMISE,
+    THRESHOLD,
+    UNKNOWN,
+    Judgement,
+    Proposal,
+    Report,
+    with_judgements,
+)
 from ..core.store import now_utc
 from . import transcribe
 
 DEFAULT_MODEL = "mlx-community/Qwen2.5-7B-Instruct-4bit"
 EXTRA = "openlogbook[judge]"
 CACHE_FILE = PurePosixPath("policy/promises-cache.json")  # record-relative, beside the other policy files
+LOCAL = "local"  # `--engine local`: the MLX model on this machine
+ENDPOINT = "endpoint"  # `--engine endpoint`: the owner's model, through the gate and the ceiling
+ENGINES = (LOCAL, ENDPOINT)
+CACHE_FILES = {LOCAL: CACHE_FILE, ENDPOINT: PurePosixPath("policy/promises-cache.endpoint.json")}
 CACHE_VERSION = 1
 MAX_TOKENS = 240
 KIND_WORDS = {"transcript": "Transcript", "note": "Note", "mail": "Mail", "message": "Message"}
@@ -92,18 +121,31 @@ class Judged:
 
     engine: str
     model: str
-    candidates: int  # unjudged candidates when the run began
+    candidates: int  # unjudged candidates when the run began (those the gate lets go, at the endpoint)
     judged: int = 0
     unparsed: int = 0  # answers with no whole verdict in them; not cached, tried again next run
+    above_tier: int = 0  # unjudged candidates above the entry's max_tier: never sent, left for --engine local
+    max_tier: int | None = None  # the endpoint's gate; None for the local engine
+    withheld: int = 0  # unjudged candidates the gated reading lost otherwise (a voice known only above it)
+    held: int = 0  # calls the ceiling stopped: nothing sent
+    planned: int = 0  # calls a dry run counted: nothing sent
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "engine": self.engine,
             "model": self.model,
             "candidates": self.candidates,
             "judged": self.judged,
             "unparsed": self.unparsed,
         }
+        if self.max_tier is not None:
+            out |= {
+                "max_tier": self.max_tier,
+                "above_tier": self.above_tier,
+                "withheld": self.withheld,
+                "held": self.held,
+            }
+        return out
 
 
 # -- the prompt ------------------------------------------------------------------------------------
@@ -230,15 +272,17 @@ def _who(value: str) -> str:
 # -- the cache -------------------------------------------------------------------------------------
 
 
-def cache_path(root: Path) -> Path:
-    return Path(root).joinpath(*CACHE_FILE.parts)
+def cache_path(root: Path, engine: str = LOCAL) -> Path:
+    """The engine's cache: `policy/promises-cache.json` for the local judge, `…cache.endpoint.json`
+    for the owner's model."""
+    return Path(root).joinpath(*CACHE_FILES[engine].parts)
 
 
-def read_cache(root: Path) -> dict[str, Judgement]:
-    """candidate id → its judgement, from `policy/promises-cache.json`; empty when there is no file;
+def read_cache(root: Path, engine: str = LOCAL) -> dict[str, Judgement]:
+    """candidate id → its judgement, from the engine's cache file; empty when there is no file;
     CacheError naming the file when it is not JSON or not the documented shape. An entry that is not
     a whole judgement is left out, never a traceback."""
-    path = cache_path(root)
+    path = cache_path(root, engine)
     if not path.is_file():
         return {}
     shape = f'{path} must be {{"version": {CACHE_VERSION}, "judgements": {{"<id>": {{...}}}}}}'
@@ -261,10 +305,10 @@ def read_cache(root: Path) -> dict[str, Judgement]:
     return out
 
 
-def write_cache(root: Path, judgements: Mapping[str, Judgement]) -> Path:
-    """The whole cache, written once and atomically (a temp file beside it, then replaced), the
-    ids sorted so two writes of the same verdicts are the same bytes."""
-    path = cache_path(root)
+def write_cache(root: Path, judgements: Mapping[str, Judgement], engine: str = LOCAL) -> Path:
+    """The engine's whole cache, written once and atomically (a temp file beside it, then replaced),
+    the ids sorted so two writes of the same verdicts are the same bytes."""
+    path = cache_path(root, engine)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "version": CACHE_VERSION,
@@ -289,13 +333,35 @@ def run(
     fetch_model: bool = False,
     progress: Callable[[str], None] | None = None,
     clock: Callable[[], str] = now_utc,
+    cache: str = LOCAL,
+    gated: Report | None = None,
+    max_tier: int | None = None,
+    above_lines: Collection[str] = (),
 ) -> Judged:
-    """Judge every candidate of `report` that the cache holds no verdict for, oldest first, at most
-    `limit`; the cache is rewritten after each verdict. `progress` gets one line per candidate.
-    Nothing is appended to the chain."""
-    kept = read_cache(root)
-    todo = [p for p in report.proposals if p.id not in kept]
-    judged = Judged(engine.name, engine.model, len(todo))
+    """Judge every commitment of `report` that the engine's cache holds no verdict for (a request
+    never), oldest first,
+    at most `limit`; the cache is rewritten after each verdict. `progress` gets one line per
+    candidate. Nothing is appended to the chain.
+
+    With `gated` (the same candidates read through a crossing's tiers, `max_tier` its ceiling), only
+    a candidate `gated` holds is judged, and its prompt is built from `gated`'s reading of it, so no
+    line and no name above the ceiling is in it; the others are never sent, and are counted in
+    `above_tier` when their line is one of `above_lines` (above the ceiling), else in `withheld` (the
+    gated reading lost them another way, a speaker known only above the ceiling). Under a spending
+    meter a call the ceiling holds is counted in `held` and one a dry run counts in `planned`;
+    neither is sent, and the run goes on so the meter sees every call. Any other
+    `model_client.ModelError` stops the run; what was judged before it is kept."""
+    kept = read_cache(root, cache)
+    # a request is never judged: the question is whether a sentence is a commitment (`Report.unjudged`)
+    todo = [p for p in report.unjudged if p.id not in kept]
+    allowed = None if gated is None else {p.id: p for p in gated.proposals}
+    lost = [] if allowed is None else [p for p in todo if p.id not in allowed]
+    above = sum(1 for p in lost if p.line in set(above_lines))
+    if allowed is not None:
+        todo = [allowed[p.id] for p in todo if p.id in allowed]
+    judged = Judged(
+        engine.name, engine.model, len(todo), above_tier=above, max_tier=max_tier, withheld=len(lost) - above
+    )
     if limit is not None:
         todo = todo[: max(0, limit)]
     if not todo:
@@ -307,21 +373,34 @@ def run(
                 " (the only time this command uses the network)"
             )
         engine.fetch()
+    owner = report.owner if gated is None else gated.owner
     total = len(todo)
-    with transcribe.offline():
+    local = getattr(engine, "local", True)
+    with transcribe.offline() if local else _nothing():
         for n, p in enumerate(todo, 1):
-            verdict = judgement_of(
-                engine.answer(messages_of(p, report.owner)), engine.model, clock(), engine.name
-            )
+            try:
+                text = engine.answer(messages_of(p, owner))
+            except spend.NotSent:
+                judged.planned += 1
+                continue
+            except spend.CeilingReached:
+                judged.held += 1
+                continue
+            verdict = judgement_of(text, engine.model, clock(), engine.name)
             if verdict is None:
                 judged.unparsed += 1
             else:
                 kept[p.id] = verdict
                 judged.judged += 1
-                write_cache(root, kept)
+                write_cache(root, kept, cache)
             if progress is not None:
                 progress(f"  {n}/{total}  {_progress(p, verdict)}")
     return judged
+
+
+@contextmanager
+def _nothing() -> Iterator[None]:
+    yield
 
 
 def _progress(p: Proposal, verdict: Judgement | None) -> str:
@@ -389,3 +468,97 @@ class MlxLm:
                 model, tokenizer, prompt=prompt, max_tokens=MAX_TOKENS, sampler=sampler, verbose=False
             )
         )
+
+
+class EndpointJudge:
+    """The owner's model at the endpoint `dream` uses (`model_client.complete`): every call asks the
+    run's spending meter first. The endpoint is described by the environment and the policy entry's
+    model (`model_client.from_env`), which also asks the meter whether the model has a price."""
+
+    name = ENDPOINT
+    local = False
+
+    def __init__(self, endpoint: model_client.Endpoint) -> None:
+        self.endpoint = endpoint
+        self.model = endpoint.model
+
+    def ready(self) -> bool:
+        return True
+
+    def fetch(self) -> None:  # nothing to fetch: the model is the endpoint's
+        return None
+
+    def answer(self, messages: Sequence[Mapping[str, str]]) -> str:
+        return model_client.complete(self.endpoint, messages)
+
+
+def merged(root: Path, first: str) -> dict[str, Judgement]:
+    """Every judgement kept, the `first` engine's where both judged a candidate, the other's where
+    only it did: what the report shows."""
+    other = ENDPOINT if first == LOCAL else LOCAL
+    return read_cache(root, other) | read_cache(root, first)
+
+
+# -- how good it is ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Two engines on the same candidates: how many both judged, how many they agree on (whether it
+    shows), and the ids where they do not, by which engine shows it."""
+
+    both: int
+    agree: int
+    first_only: tuple[str, ...]  # the first engine shows it, the second sets it aside
+    second_only: tuple[str, ...]
+
+    @property
+    def disagree(self) -> list[str]:
+        return sorted([*self.first_only, *self.second_only])
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "both": self.both,
+            "agree": self.agree,
+            "disagree": self.disagree,
+            "first_only": list(self.first_only),
+            "second_only": list(self.second_only),
+        }
+
+
+def compare(report: Report, first: Mapping[str, Judgement], second: Mapping[str, Judgement]) -> Comparison:
+    """Where two engines' verdicts on the report's candidates differ in what shows."""
+    both = [p.id for p in report.proposals if p.id in first and p.id in second]
+    first_only = tuple(i for i in both if first[i].shows() and not second[i].shows())
+    second_only = tuple(i for i in both if second[i].shows() and not first[i].shows())
+    return Comparison(len(both), len(both) - len(first_only) - len(second_only), first_only, second_only)
+
+
+@dataclass(frozen=True)
+class Score:
+    """What the sections show against labelled answers: `shown` the candidates listed as the owner's
+    promises and requests, `right` those that are labelled, `labelled` every labelled one."""
+
+    shown: int
+    right: int
+    labelled: int
+
+    @property
+    def precision(self) -> float:
+        return self.right / self.shown if self.shown else 0.0
+
+    @property
+    def recall(self) -> float:
+        return self.right / self.labelled if self.labelled else 0.0
+
+    def text(self) -> str:
+        return f"{self.right} right of {self.shown} shown, {self.labelled} labelled"
+
+
+def score(report: Report, judgements: Mapping[str, Judgement], truth: Collection[tuple[str, str]]) -> Score:
+    """Precision and recall of the two sections, the report read with `judgements` (none: the rules
+    alone), against `truth`, the labelled (line id, sentence) pairs."""
+    read = with_judgements(report, judgements)
+    shown = [p for p in read.proposals if p.role in (PROMISE, ASKED) and p.shows]
+    right = sum(1 for p in shown if (p.line, p.match.quote) in truth)
+    return Score(len(shown), right, len(truth))

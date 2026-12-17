@@ -1421,6 +1421,17 @@ def rows(
         out.append(
             f"judged {_plural(int(judge['judged']), 'candidate')} with {judge['engine']} ({judge['model']})"
         )
+    if judge is not None and judge.get("above_tier"):
+        out.append(
+            f"{_plural(int(judge['above_tier']), 'candidate')} above tier {judge.get('max_tier')} not sent"
+            " (the `promise_judge` entry); `logbook promises --judge --engine local` judges them on this"
+            " machine"
+        )
+    if judge is not None and judge.get("withheld"):
+        out.append(
+            f"{_plural(int(judge['withheld']), 'candidate')} not sent: read through the entry's tiers, the"
+            " line no longer gives them (a speaker known only above them); `--engine local` judges them"
+        )
     if not proposals:
         if open_only and report.proposals:
             out.append(f"no open promises or requests proposed{since}; every proposal is done")
