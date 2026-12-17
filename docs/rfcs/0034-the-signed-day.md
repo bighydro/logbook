@@ -1,6 +1,6 @@
 # RFC 0034 — The signed day: `signed-day/v1`, and the gate on the crossing
 
-Status: draft · 2026-10-07 · comment period: two weeks · amendment 1 (dispositions) 2026-10-08 · amendment 2 (an empty confirmation and the owner's clock) 2026-10-09 · amendment 3 (signing through the door) 2026-10-12 · amendment 4 (a re-sign keeps your confirmations) 2026-10-18
+Status: draft · 2026-10-07 · comment period: two weeks · amendment 1 (dispositions) 2026-10-08 · amendment 2 (an empty confirmation and the owner's clock) 2026-10-09 · amendment 3 (signing through the door) 2026-10-12 · amendment 4 (a re-sign keeps your confirmations) 2026-10-18 · amendment 5 (a journey signed in one act) 2026-12-16
 
 Agents draft; the owner signs; only signed days cross. This RFC adds one payload profile, `signed-day/v1`, the line the owner appends when they have read a day's page and confirm it as the day's facts; one default for the crossing package (RFC 0005, ADR 0016), which now crosses the lines of signed days unless the owner asks for the rest; one header for `show`; and one block in the Day reader, `readiness`, which says per class of source whether the day's lines are in and which usual sources have not delivered. Nothing in the envelope (SPEC §2–3) changes, nothing is rewritten, and no agent can sign.
 
@@ -204,6 +204,118 @@ written. `signed-day/v1` is, with this amendment, still a new profile and not a 
 change while this RFC is a draft, and it becomes frozen only by RFC 0031's process, a reader, a fixture in
 both implementations, a schema pass and one dated amendment to that RFC.
 
+## Amendment 5 — a journey signed in one act
+
+Dated 2026-12-16. The owner OK'd the proposal's three recommendations: a day already signed whose page has
+not changed is skipped; the flag names stay; a dry run with `--expect` is enough of a reading. In his own words
+the same day he added four changes, written into the text below: a signature written by a run says so in a
+field of its own; `--confirm all` is refused in a run, like the other one-page flags; the dry run shows, per
+day, the count of open promises and requests made that day, and signing closes none of them; and a run is the
+owner's own act, by hand, which no schedule and no agent runs. The owner is going
+through the record journey by journey, years of it, and today signs one day at a time: a fortnight away is
+fourteen commands. Rule 1 names `logbook day sign` the one producer (and the door's `sign_day`, amendment 3),
+and every rule above is about one page: one reading, one signature. This amendment lets one act write the
+signatures of a run of days, and adds one optional field that says a signature was written so.
+
+**A run is the owner's own act, by hand.** No schedule, no agent and no door runs it: the MCP server has
+no tool for it, `sign_day` takes no run, and the writer signs only at a terminal (its standard input is
+one), so a job, a pipe or an agent's shell is refused in one sentence with nothing written. The dry run
+writes nothing and may run anywhere.
+
+**What it signs.** Two runs of days, both derived by the readers that already exist and never written:
+
+- a **journey**: a trip as `show trips` derives it (`trips.trips`, the id `trip:<start>:<end>`), its days
+  from `start` to its return day `until`, both included (the return day is the trip's: its flights out are
+  dated on it);
+- a **home stretch**: the days after one journey's return day and before the next journey's first day,
+  both excluded; before the record's first journey, from the record's first day; after its last, up to
+  yesterday. A stretch with no day in it signs nothing and says so.
+
+Today is never in the run (the day is not over), nor is a day after it.
+
+**The writer.** Still `logbook day sign`, with a run in place of the day: `logbook day sign --journey
+trip:2026-06-09:2026-06-14`, `logbook day sign --home-after trip:2026-06-09:2026-06-14` (the stretch that
+follows that journey) and `--home-before ID` (the stretch that ends the day before it starts, the only way to
+name the stretch before the first journey). One run per act: two of these flags, or one beside a day, are
+refused. The id is the one `show trips` and the journeys shelf print; a journey that the
+record no longer derives (the track changed and the trip with it) is refused in one sentence, naming the
+trips nearest to it.
+
+**One signature per day, the same reading.** For each day of the run, in day order, the act writes the
+`signed-day/v1` line `logbook day sign DAY` writes over the same page at the same moment, through the same
+code (`sign_again.again` then `signing.sign`), with one field more, `run` (below): the same page and digest,
+the same pencil
+rule (a draft, a derived note, a line of source `description` or `mcp` is never confirmed), the same
+supersession, and amendment 4's rule for a day signed before, which keeps what its standing signature
+confirmed and still on the page, its dispositions and its note, and confirms nothing added since. A day not
+signed yet confirms its whole page but pencil, as `day sign DAY` does. No new profile, and no line for the run itself.
+
+**A signature says it was written by a run.** The payload gains one OPTIONAL field:
+
+| Field | Type | Req | Meaning |
+|---|---|---|---|
+| `run` | object | MAY | present only on a signature a run wrote: `{ kind, trip, first, last }`, `kind` `journey` or `home`, `trip` the journey's id the run was named by (for a home stretch, the journey it follows or precedes), `first` and `last` the run's first and last day. A signature `day sign DAY`, `day reflect --sign`, the Library's Sign or `sign_day` writes has none |
+
+So a later reader tells a day read alone from a day signed in a run. A run's signature is otherwise
+byte for byte the one `day sign DAY` writes over the same page at the same moment. The field is optional,
+so every line written before stays valid and its hash does not move; it is not in the page digest. A day
+signed in a run and then signed alone carries no `run` on its new signature; one signed alone and then in
+a run carries it. `show` says `in a run` on the signature's row, `day` after the signed time, and `day
+--json` carries it under `signed.run`, a key there only on such a signature, so every other Day's object
+is unchanged.
+
+**What a run takes, and what it refuses.** A run takes `--at` (one moment for every signature it writes,
+checked by amendment 2's rule against each day; a run's days are all past, so only the clock check and the
+shape bite), `--dry-run`, `--include-unready` and `--expect` (below). The flags that name lines or speak for
+one page are refused beside a run, each in one sentence and nothing written: `--confirm` in every form
+(`all`, `none`, ids: a fresh reading of a page is a reading of that page alone), `--kept`, `--missed`,
+`--dropped`, `--carried`, `--note`, `--accept`, `--keep`, `--mend`, `--revisit`, `--word`, `--done`,
+`--tomorrow` and `--let-go`. Those are a reading of one page; the owner signs that day alone with them, before
+or after the run. `day reflect` and the door's `sign_day` take no run.
+
+**Which days are signed, which are skipped.** Each day of the run is one of:
+
+| State | What the run does |
+|---|---|
+| unsigned | signs it |
+| signed, `page_matches` false (the day grew, or `day_start` moved its lines) | signs it again, keeping (amendment 4) |
+| signed, the page unchanged | skips it, `signed, unchanged`: a second line would say nothing new; `day sign DAY` still re-signs it alone |
+| not ready (the Day's `readiness.ready` is false: a usual source has not delivered) | skips it, listing the class and the source missing, unless `--include-unready` |
+
+Readiness stays advice, never a gate on `day sign DAY` (the section above); a run only uses it to choose
+which days to leave for the owner to look at, because a run is where an unread gap would slip through. The
+empty day (no line on it) is signed like any other: an empty page, digest over nothing, as rule 4 allows.
+
+**`--dry-run`.** Reads the run and prints, writing nothing: per day, its state from the table, how many lines
+it would confirm of how many on the page and how many are pencil, the signature it would supersede, amendment
+4's sentence about what it keeps, how many promises and how many requests made that day are open (as
+`logbook promises --open` lists them; a run closes none of them, since a run gives no disposition, and the
+owner disposes of them on that day alone), and why a skipped day is skipped; then the totals (`would sign 12, re-sign
+1, skip 2: 1 signed and unchanged, 1 not ready`), and the run's digest, the SHA-256 of the canonical JSON of
+the list of each day to be signed with its page digest. A run given `--expect DIGEST` (the dry run's) signs
+only when the pages it reads under the lock give that same digest, and is refused in one sentence otherwise:
+the pages signed are the pages the owner reviewed, not pages that grew between the review and the click.
+`--expect` is optional, as `--at` is.
+
+**One lock, all checked first.** Every refusal above is checked before the first line is written. Then,
+under one hold of the writer lock, each day's page is read and its line appended, in day order, with the
+head read again before each append as `signing.sign` does; the run's own signatures are on no page, so they
+never change a later day's digest. A busy record (`--no-wait`, another writer) is refused in one sentence
+and nothing is written. An append that fails partway (a full disk) stops the run: the days written are
+signed, each a whole signature, the rest are not, and the command says which; running it again picks up
+the rest, since a day signed and unchanged is skipped. The chain is append-only; there is no undo but
+retracting each signature (`repair retract SEQ`), as for any signature.
+
+**What it prints.** One row per day as the dry run does, with the seq of each line written, and the totals.
+`--json` carries the same: `run` (`kind` `journey` or `home`, the trip id, `first`, `last`), `days` (each with
+`day`, `state`, `line`, `seq`, `confirmed`, `lines`, `pencil`, `supersedes`, `kept`, `skipped`, `promises_open`,
+`requests_open`), `totals` and `digest`.
+
+What does not change: the payload but the optional `run`, the page digest, rule 3's standing signature, the crossing
+(rule 5 gates on the standing signature of each day, however it was written), the door and the Library's
+Sign. Every line written before this amendment stays as it was written. `signed-day/v1` is, with this
+amendment, still a new profile and not a frozen one.
+
 ## Conformance
 
 `conformance/sample-logbook` carries one `signed-day/v1` line, the first day of the week signed on its last evening, as its 32nd line; the sealed sample carries the same, with the page digest the sealed lines give (a sealed line's hash is of its reference, so the two samples' digests differ, as their heads do). An implementation that reproduces the head reproduces the line; one that carries `show` prints `signed` in the first day's header. Neither sample carries `dispositions`: the field is optional, and the heads recorded before amendment 1 stand.
@@ -233,4 +345,12 @@ Nothing in §2–3. In §3.2.1 (`show`), one sentence: the header says whether t
   Confirming the whole page again would confirm the late line unread; confirming nothing would undo
   the reading they did. Keeping what they said and adding nothing is the one choice that never
   speaks for them, and `--confirm all` is one word away when the whole page is what they mean.
+- **Why a run writes one line per day and not one line for the run (amendment 5).** Every reader, the
+  crossing's gate and `signed_within_days` ask a day for its standing signature; a run line would be a second
+  shape every one of them, and a second implementation, must learn, and retracting one day of it would mean
+  retracting the run. N signatures each carrying `run` keep every reader as it is and still let one that cares
+  tell a page read alone from a page signed in a run (the owner's change of 16 December).
+- **Why a run skips a signed, unchanged day (amendment 5).** Its standing signature already says what a
+  re-sign with amendment 4 would say; a second line adds a seq and refreshes `signed_within_days` without a
+  new reading. The owner who wants the refresh signs that day alone.
 - **Why exactly four values.** Kept and missed are the two outcomes; dropped is the owner's decision that there is no outcome to wait for; carried is the one that keeps the promise open. A fifth word would be a comment, and the note is for that.
