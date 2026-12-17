@@ -643,7 +643,10 @@ def _library(site: Site) -> library_build.Library:
 def _build_state(site: Site, today: str) -> str:
     if not library_build.allowed(site.lb):
         return "A sealed record builds nothing: every page renders live."
-    built = _library(site).built()
+    library = _library(site)
+    built = library.built()
+    if (going := _underway(library, site.tz, today)) is not None:
+        return going
     if not built.get("when"):
         return "Every page renders live; nothing is built ahead."
     when = stays.instant(str(built["when"]))
@@ -665,8 +668,12 @@ def page_build(site: Site) -> str:
     else:
         library = _library(site)
         built = library.built()
-        if not built.get("when"):
+        if (going := _underway(library, tz, today)) is not None:
+            parts.append(f'<p class="building">{escape(going)}</p>\n')
+        if not built.get("when") and going is None:
             parts.append(f'<p class="empty">{NEVER_BUILT}</p>\n')
+        elif not built.get("when"):
+            parts.append(_built_pages(site, library.pages(), built, tz, today))
         else:
             parts.append(_built_card(built, tz, today))
             parts.append(_built_pages(site, library.pages(), built, tz, today))
@@ -676,6 +683,35 @@ def page_build(site: Site) -> str:
         " them again."
     )
     return _frame(site, BUILD, "The build", lede, "".join(parts))
+
+
+def _underway(library: library_build.Library, tz: Any, today: str) -> str | None:
+    """A build that has not ended, in one sentence: being built since when and how far, or stopped
+    there with its process gone, and that the next build goes on from it. None once the last build
+    ended. The pages it wrote are served meanwhile."""
+    found = library.underway()
+    if found is None:
+        return None
+    progress, alive = found
+    since = stays.instant(str(progress.get("since") or ""))
+    at = "" if since is None else f" since {_moment(since, tz, today)}"
+    done, of = int(progress.get("done") or 0), int(progress.get("of") or 0)
+    if alive and isinstance(progress.get("from"), dict):
+        before = progress["from"]
+        return (
+            f"Being built{at}, going on from a build that stopped at {int(before.get('done') or 0):,} of"
+            f" {int(before.get('of') or 0):,} pages. The pages written so far are served; the rest render"
+            " as they are asked for."
+        )
+    if alive:
+        return (
+            f"Being built{at}: {done:,} of {of:,} pages so far. The pages written so far are served;"
+            " the rest render as they are asked for."
+        )
+    return (
+        f"A build{at} stopped at {done:,} of {of:,} pages: its process is gone. The pages it wrote are"
+        " served, and the next build goes on from there."
+    )
 
 
 def _built_card(built: Mapping[str, Any], tz: Any, today: str) -> str:

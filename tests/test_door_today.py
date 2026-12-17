@@ -465,7 +465,8 @@ def test_a_built_today_is_served_only_on_its_own_day(lb: Logbook) -> None:
     clock = [_at(TODAY, "07:00")]
     site = serve.Site(lb, now=lambda: clock[0])
     library = library_build.Library(lb, now=lambda: clock[0])
-    library.put("/", site.respond("/"), str(lb.meta["head"]))
+    # kept as the build and the server keep a page: at the stamp it was rendered under
+    library.put("/", site.respond("/"), str(lb.meta["head"]), settled=library_build.settled(lb, site))
     served = serve.Site(lb, now=lambda: clock[0], library=library)
     built = served.respond("/").body
     assert built == library_build.stamped(site.respond("/").body, "07:00"), "the build's, on its day"
