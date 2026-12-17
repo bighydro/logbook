@@ -1005,6 +1005,13 @@ def _day_reflect(lb: Logbook, a: argparse.Namespace) -> None:
     dispositions in the signature, at `--at` (when the owner spoke) or now; a day signed already is
     signed again, keeping what its standing signature said. Every number and every flag is checked
     before anything is written; with no input and no draft, the reflection on the day is the one read."""
+    run = [flag for flag, _ in _runs(a)]
+    run += [f for f, given in (("--include-unready", a.include_unready), ("--expect", a.expect)) if given]
+    if run:  # RFC 0034 amendment 5: `day reflect` takes no run
+        _refuse(
+            f"{_listed(run)} belong to a run, which `day reflect` takes none of; a run is"
+            " `day sign --journey`, `--home-after` or `--home-before ID`"
+        )
     if a.signed_day is None or a.signed_day == REFLECT_VERB:
         _refuse('the day, YYYY-MM-DD, is needed: logbook day reflect 2026-06-09 --text "..."')
     signs = [

@@ -249,6 +249,10 @@ def test_the_command_signs_the_run(lb: Logbook, capsys: pytest.CaptureFixture[st
         ("--keep", "1"),
         ("--word", "calm"),
         ("--done", "1"),
+        ("--mend", '1="The ferry."'),
+        ("--revisit", "1=2027-01-01"),
+        ("--tomorrow", "1"),
+        ("--let-go", "1"),
     ],
 )
 def test_the_flags_of_one_page_are_refused_beside_a_run(
@@ -256,6 +260,56 @@ def test_the_flags_of_one_page_are_refused_beside_a_run(
 ) -> None:
     err = _refused(capsys, "--journey", BERGEN_WINTER, *flags)
     assert flags[0] in err and "one day" in err
+    assert _signatures(lb) == []
+
+
+def test_every_day_of_the_dry_run_says_its_open_promises_and_requests(
+    lb: Logbook, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Amendment 5: the dry run shows, per day, how many promises and requests made that day are open,
+    a skipped day too, and a day with none says so."""
+    _run(capsys, "2022-01-10", "--at", AT)  # signed alone, so the run skips it: signed, unchanged
+    out, _ = _run(capsys, "--journey", BERGEN_WINTER, "--dry-run", "--include-unready")
+    rows = [row for row in out.splitlines() if row.startswith("  2022-")]
+    assert len(rows) == JOURNEY_DAYS
+    assert all("open" in row for row in rows), "every day says what is open, none or some"
+    skipped = next(row for row in rows if row.startswith("  2022-01-10"))
+    assert "signed, unchanged" in skipped and "1 promise open" in skipped
+    assert sum("no promise or request open" in row for row in rows) == JOURNEY_DAYS - 1
+
+
+@pytest.mark.parametrize("flag", ["--journey", "--home-after", "--home-before"])
+def test_day_reflect_takes_no_run(lb: Logbook, capsys: pytest.CaptureFixture[str], flag: str) -> None:
+    """Amendment 5: `day reflect` takes no run; refused before anything is written."""
+    before = len(list(Logbook(lb.root).lines()))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["day", "reflect", "2022-01-10", flag, BERGEN_WINTER, "--text", "A calm day."])
+    assert e.value.code == 2
+    assert flag in capsys.readouterr().err
+    assert len(list(Logbook(lb.root).lines())) == before, "nothing written"
+
+
+@pytest.mark.parametrize("flags", [("--include-unready",), ("--expect", "0" * 64)])
+def test_day_reflect_takes_no_flag_of_a_run(
+    lb: Logbook, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+) -> None:
+    before = len(list(Logbook(lb.root).lines()))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["day", "reflect", "2022-01-10", *flags, "--text", "A calm day."])
+    assert e.value.code == 2
+    assert flags[0] in capsys.readouterr().err
+    assert len(list(Logbook(lb.root).lines())) == before, "nothing written"
+
+
+def test_no_tool_of_the_door_runs_a_run(lb: Logbook) -> None:
+    """Amendment 5: no door runs a run; `sign_day` takes no run and the door has no tool for one."""
+    from logbook.contrib import mcp_server
+
+    run_words = {"run", "journey", "home_after", "home_before", "home-after", "home-before"}
+    for name, tool in mcp_server.TOOLS.items():
+        assert not run_words & set(tool.properties), name
+    with pytest.raises(mcp_server.ToolError, match="takes no argument"):
+        mcp_server.call(lb.root, "sign_day", {"day": "2022-01-10", "journey": BERGEN_WINTER})
     assert _signatures(lb) == []
 
 

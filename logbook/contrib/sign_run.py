@@ -346,6 +346,23 @@ def rows(run: Run, written: bool) -> list[str]:
 
 
 def _row(d: Day, written: bool) -> str:
+    return f"{_state(d, written)} · {_open(d)}"
+
+
+def _open(d: Day) -> str:
+    """What the day left open, said on every row, a skipped day too (amendment 5): the promises and
+    requests made that day that are open, which a run closes none of."""
+    opened = []
+    if d.promises:
+        opened.append(f"{d.promises} promise{'s' if d.promises != 1 else ''}")
+    if d.requests:
+        opened.append(f"{d.requests} request{'s' if d.requests != 1 else ''}")
+    if not opened:
+        return "no promise or request open"
+    return f"{' and '.join(opened)} open, signing closes none"
+
+
+def _state(d: Day, written: bool) -> str:
     if d.state == UNCHANGED:
         return "skip  signed, unchanged"
     if d.state == NOT_READY:
@@ -358,11 +375,4 @@ def _row(d: Day, written: bool) -> str:
         text += f" · #{d.seq}"
     if d.supersedes is not None:
         text += f" · supersedes #{d.supersedes}"
-    opened = []
-    if d.promises:
-        opened.append(f"{d.promises} promise{'s' if d.promises != 1 else ''}")
-    if d.requests:
-        opened.append(f"{d.requests} request{'s' if d.requests != 1 else ''}")
-    if opened:
-        text += f" · {' and '.join(opened)} open, signing closes none"
     return text

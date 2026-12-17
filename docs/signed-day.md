@@ -370,13 +370,14 @@ logbook day sign --home-before trip:2022-11-03:2023-07-31        # the home days
   whose usual sources are not all in (*readiness*, below) is listed with what is missing and skipped,
   unless you add `--include-unready`.
 - **The dry run.** `--dry-run` prints every day: sign, re-sign or skip and why, how many lines it would
-  confirm, how much pencil is left out, and the promises and requests made that day that are still open.
+  confirm, how much pencil is left out, and on every day, a skipped one too, the promises and requests
+  made that day that are still open (or that none is).
   A run closes none of them: settle them on that day alone (`--kept`, `--missed`, …). It ends with the
   command that signs exactly these pages: `--expect DIGEST` refuses, writing nothing, when a page changed
   since. `--json` gives the same as one object.
 - **What it refuses.** `--confirm` in every form, `--note`, the four dispositions, `--accept` and the keep
   flags each speak for one page, so beside a run each is refused in one sentence; sign that day alone with
-  them, before or after. Two runs at once, or a run beside a day, are refused too.
+  them, before or after. Two runs at once, or a run beside a day, are refused too, and `day reflect` takes no run.
 - **By hand.** A run is your own act: it signs only at a terminal. A schedule, a pipe or an agent's shell
   is refused with nothing written, and no MCP tool runs it; the dry run runs anywhere.
 
