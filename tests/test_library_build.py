@@ -751,3 +751,560 @@ def test_the_server_s_rebuild_renders_in_processes_of_its_own(
     alone = serve.Site(lb, now=lambda: JUNE, voice=voice).respond("/day/2026-06-20")
     assert page[1] == library_build.stamped(alone.body, "12:00"), "the server's page, byte for byte"
     assert b"To reflect by voice here: the model is not on this machine." in page[1]
+
+
+# -- a build that does not end (session 05 of the life review, 16 Dec 2026) --------------------------------
+
+
+class _Stop(BaseException):
+    """The build's process gone in the middle of a build (a restart, a crash): nothing after it runs."""
+
+
+def _stopped_build(lb: Logbook, monkeypatch: pytest.MonkeyPatch, after: int) -> library_build.Library:
+    """A first full build that stops after `after` pages, `pages.json` written every two, as a server
+    restarted in the middle of its build leaves it: its pages kept, no last build, the lock gone."""
+    library = library_build.Library(lb, now=lambda: JUNE)
+    monkeypatch.setattr(library_build, "SAVE_EVERY", 2)
+    real = library_build.Library.put
+    count = {"n": 0}
+
+    def put(self: library_build.Library, *args: Any, **kwargs: Any) -> Any:
+        count["n"] += 1
+        if count["n"] > after:
+            raise _Stop()
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(library_build.Library, "put", put)
+    with pytest.raises(_Stop):
+        library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    monkeypatch.setattr(library_build.Library, "put", real)
+    return library_build.Library(lb, now=lambda: JUNE)  # what the stopped process left on disk
+
+
+def test_a_build_says_how_far_it_got_and_the_gear_never_says_nothing_is_built(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = _stopped_build(lb, monkeypatch, after=9)
+    built = library.built()
+    assert "when" not in built, "the build did not end"
+    progress = built["building"]
+    assert progress["done"] == 8 and progress["of"] > 8 and progress["full"] is True
+    assert len(library.pages()) == 8, "the pages written so far are named, and served"
+    assert not (library.folder / library_build.LOCK).exists(), "the lock goes with the build"
+    found = library.underway()
+    assert found is not None and found[1] is False, "stopped: no live process holds the lock"
+    page = serve.Site(lb, now=lambda: JUNE, library=library).respond("/gear/build").body.decode("utf-8")
+    assert "Nothing is built ahead" not in page
+    assert "stopped at 8 of" in page and "the next build goes on from there" in page
+
+    # a live process holding the lock (here, this one): being built, how far so far
+    lock = library.folder / library_build.LOCK
+    lock.write_text(json.dumps({"pid": os.getpid(), "since": "2026-06-21T10:00:00Z", "by": "another"}))
+    try:
+        page = serve.Site(lb, now=lambda: JUNE, library=library).respond("/gear/build").body.decode("utf-8")
+        assert "Being built since today 12:00: 8 of" in page and "pages so far" in page
+    finally:
+        lock.unlink()
+
+
+def test_a_build_that_stopped_goes_on_from_there_and_ends_as_a_whole_build(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The next build renders the doors and what the stopped one had not written, not every page
+    again; the pages it leaves are a whole build's, byte for byte, and the build has ended."""
+    whole = library_build.Library(lb, folder=tmp_path / "whole", now=lambda: JUNE)
+    every = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), whole)
+    library = _stopped_build(lb, monkeypatch, after=len(library_build.DOORS) + 6)
+    said: list[str] = []
+    resumed = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library, say=said.append)
+    assert said[0] == "library: a build began at 12:00: going on from the build that stopped at" + (
+        f" {len(library_build.DOORS) + 6} of {every.pages} pages"
+    )
+    assert resumed.failed == {} and resumed.pages == every.pages - (len(library_build.DOORS) + 6), (
+        "nothing appended since it stopped: only what it had not written yet"
+    )
+    built = library.built()
+    assert built.get("when") and "building" not in built and built["full"] is True
+    assert library.underway() is None
+    assert set(library.pages()) == set(whole.pages())
+    for target in whole.pages():
+        mine, theirs = library.page(target), whole.page(target)
+        assert mine is not None and theirs is not None and mine[1] == theirs[1], target
+
+
+def test_a_stopped_build_under_other_settings_is_built_whole_again(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = _stopped_build(lb, monkeypatch, after=len(library_build.DOORS) + 6)
+    places = lb.root / "places.json"
+    data = json.loads(places.read_text(encoding="utf-8")) if places.exists() else {}
+    data["The quay"] = {"lat": 59.9, "lon": 10.74, "radius_m": 80}
+    places.write_text(json.dumps(data), encoding="utf-8")
+    said: list[str] = []
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library, say=said.append)
+    assert said[0] == "library: a build began at 12:00: every page"
+
+
+def test_the_server_starts_a_stopped_build_again_and_says_when_it_begins_and_ends(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = _stopped_build(lb, monkeypatch, after=len(library_build.DOORS) + 2)
+    said: list[str] = []
+    server = serve.make_server(lb, port=0, built=True, say=said.append)
+    try:
+        assert server.rebuilder is not None
+        _wait_for(server.rebuilder, 1)
+    finally:
+        server.server_close()
+    assert said[0].startswith("library: a build began at ") and "going on from the build" in said[0]
+    assert said[-1].startswith("library: ") and " pages, " in said[-1] and " written, in " in said[-1]
+    assert library_build.Library(lb).underway() is None and library_build.Library(lb).built().get("when")
+    assert library.folder == library_build.Library(lb).folder
+
+
+def _never_leaves() -> None:
+    """A build worker's start that leaves a thread of its own running: the process cannot exit."""
+    threading.Thread(target=threading.Event().wait, daemon=False).start()
+
+
+def _nothing() -> int:
+    return 1
+
+
+def test_a_worker_that_never_leaves_does_not_hold_the_build_open(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build's last write and its lock come after its workers leave: one that cannot is stopped
+    after `LEAVE_S`, never waited for (a build left holding its lock for hours, 16 Dec 2026)."""
+    import concurrent.futures
+    import multiprocessing
+    import time
+
+    monkeypatch.setattr(library_build, "LEAVE_S", 1.0)
+    render = library_build._Renderer(serve.Site(lb, now=lambda: JUNE), 1, apart=False)
+    render.pool = concurrent.futures.ProcessPoolExecutor(
+        1, mp_context=multiprocessing.get_context("spawn"), initializer=_never_leaves
+    )
+    assert render.pool.submit(_nothing).result(timeout=within(60)) == 1
+    processes = list(render.pool._processes.values())  # type: ignore[attr-defined]
+    began = time.monotonic()
+    render.__exit__(None, None, None)
+    assert time.monotonic() - began < within(15)
+    assert processes and not any(p.is_alive() for p in processes), "stopped, not left running"
+
+
+def test_a_stopped_build_goes_on_after_a_sync_and_ends_as_a_whole_build_of_the_new_head(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    library = _stopped_build(lb, monkeypatch, after=len(library_build.DOORS) + 6)
+    _note(lb, "2026-06-20T09:00:00Z", "Kari Nordmann rowed out to the skerry.")
+    resumed = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    whole = library_build.Library(lb, folder=tmp_path / "whole", now=lambda: JUNE)
+    every = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), whole)
+    assert resumed.failed == {} and library.underway() is None
+    assert set(library.pages()) == set(whole.pages())
+    head = re.compile(rb"head <code>[0-9a-f]+")  # a Day no line landed on keeps the head it was read at,
+    for target in whole.pages():  # as after every build that renders what changed
+        mine, theirs = library.page(target), whole.page(target)
+        assert mine is not None and theirs is not None, target
+        assert head.sub(b"", mine[1]) == head.sub(b"", theirs[1]), target
+    assert every.pages == len(whole.pages())
+
+
+# -- resuming never serves a page from an older build as new (the desk's look, 17 Dec 2026) ----------------
+
+BUILT_NOTE = re.compile(rb'<span class="built">built [^<]*</span>')
+HEAD_NOTE = re.compile(rb"head <code>[0-9a-f]+")
+
+
+def _cut_off(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, library: library_build.Library, stop: Any, every: int = 2
+) -> None:
+    """A build of `library` whose process is gone at the page `stop(n, target)` names, `pages.json`
+    written every `every` pages: what it wrote so far stays, and its lock goes with it."""
+    monkeypatch.setattr(library_build, "SAVE_EVERY", every)
+    real = library_build.Library.put
+    count = {"n": 0}
+
+    def put(self: library_build.Library, target: str, *args: Any, **kwargs: Any) -> Any:
+        count["n"] += 1
+        if stop(count["n"], target):
+            raise _Stop()
+        return real(self, target, *args, **kwargs)
+
+    monkeypatch.setattr(library_build.Library, "put", put)
+    with pytest.raises(_Stop):
+        library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    monkeypatch.setattr(library_build.Library, "put", real)
+
+
+def _change_places(lb: Logbook) -> None:
+    places = lb.root / "places.json"
+    data = json.loads(places.read_text(encoding="utf-8")) if places.exists() else {}
+    data["The quay"] = {"lat": 59.9, "lon": 10.74, "radius_m": 80}
+    places.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _change_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logbook
+
+    monkeypatch.setattr(logbook, "__version__", logbook.__version__ + ".post1")
+
+
+@pytest.mark.parametrize("change", ["settings", "logbook version"])
+def test_a_build_cut_off_after_a_change_with_no_new_lines_never_reuses_the_older_build_s_pages(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
+) -> None:
+    """A build ends (10:00); the settings change, or logbook is upgraded, and no line is appended; the
+    build at the new stamp starts at the same seq and is cut off (11:00); the next start (12:00) goes on
+    from it. No page of the 10:00 build is served or counted: each is rendered again, and the build is
+    whole only when every page it names was written at its stamp."""
+    first = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=2))
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), first)
+    assert first.built()["full"] is True
+    seq = lb.meta["seq"]
+    if change == "settings":
+        _change_places(lb)
+    else:
+        _change_version(monkeypatch)
+    after = len(library_build.DOORS) + 6
+    cut = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=1))
+    _cut_off(lb, monkeypatch, cut, lambda n, _target: n > after)
+    assert Logbook(lb.root).meta["seq"] == seq, "no line appended"
+    progress = cut.built()["building"]
+    assert progress["full"] is True and progress["done"] == after
+
+    whole = library_build.Library(lb, folder=tmp_path / "whole", now=lambda: JUNE)
+    every = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), whole)
+    library = library_build.Library(lb, now=lambda: JUNE)
+    resumed = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    assert resumed.failed == {}
+    assert resumed.pages == every.pages - after, "every page the cut-off build had not written, again"
+    stamp = library_build.settled(lb, serve.Site(lb, now=lambda: JUNE))
+    built = library.built()
+    assert built["full"] is True and built["settled"] == stamp and "building" not in built
+    assert set(library.pages()) == set(whole.pages())
+    served = _served(lb, library)
+    for target, page in library.pages().items():
+        assert page.settled == stamp, f"{target}: counted, written under another stamp"
+        found = library.page(target)
+        assert found is not None, target
+        assert b"built 10:00" not in found[1], f"{target}: the older build's page, kept as new"
+        mine, theirs = found[1], (whole.page(target) or pytest.fail(target))[1]
+        assert BUILT_NOTE.sub(b"", mine) == BUILT_NOTE.sub(b"", theirs), target
+        path, _, query = target.partition("?")
+        assert b"built 10:00" not in served.respond(path, query).body, (
+            f"{target}: served from the older build"
+        )
+
+
+def test_a_page_of_another_stamp_is_rendered_again_by_every_build_and_never_counted(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Logbook is upgraded, a build at the new version is cut off, and the old version comes back
+    (nothing on the disk moves, so the stamp is the last ended build's again): the build that follows
+    goes on from the last that ended, at its stamp, and renders again every page the cut-off one wrote
+    under the other."""
+    import logbook
+
+    first = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=2))
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), first)
+    stamp = library_build.settled(lb, serve.Site(lb, now=lambda: JUNE))
+    assert first.built()["settled"] == stamp
+    was = logbook.__version__
+    _change_version(monkeypatch)
+    cut = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=1))
+    _cut_off(lb, monkeypatch, cut, lambda n, _target: n > len(library_build.DOORS) + 6)
+    assert cut.built()["building"]["settled"] != stamp, "cut off under the other version"
+    monkeypatch.setattr(logbook, "__version__", was)
+    assert library_build.settled(lb, serve.Site(lb, now=lambda: JUNE)) == stamp, "the same stamp again"
+    library = library_build.Library(lb, now=lambda: JUNE)
+    said: list[str] = []
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library, say=said.append)
+    assert said[0] == "library: a build began at 12:00: what changed since the last build"
+    assert library.built()["settled"] == stamp
+    for target, page in library.pages().items():
+        assert page.settled == stamp, target
+        found = library.page(target)
+        assert found is not None and b"built 11:00" not in found[1], f"{target}: another stamp's page"
+
+
+def test_a_page_the_server_reads_while_the_settings_change_is_not_kept(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page the build does not hold, read for a request while the settings change, is of neither
+    stamp: answered, never kept, so no build reuses it as of the new settings."""
+    library = library_build.Library(lb, now=lambda: JUNE)
+    site = _served(lb, library)
+    real = serve.Site._page
+
+    def page(self: serve.Site, path: str, params: Any) -> str:
+        found = real(self, path, params)
+        _change_places(lb)  # while it is read
+        return found
+
+    monkeypatch.setattr(serve.Site, "_page", page)
+    assert site.respond("/people").status == 200
+    assert "/people" not in library.pages(), "read under the old settings: never kept as the new"
+    monkeypatch.setattr(serve.Site, "_page", real)
+    assert site.respond("/shelves").status == 200
+    kept = library.pages().get("/shelves")
+    assert kept is not None and kept.settled == library_build.settled(lb, site), "kept at its stamp"
+
+
+def test_an_incremental_build_cut_off_before_a_year_page_leaves_no_old_pager_after_it_goes_on(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A line in a year the track had not reached is appended after a build ends; the build that
+    follows (what changed) is cut off before it reaches a year's page. The next goes on from it, and
+    compares the years with those of the last build that ended: each year's pager names the new year."""
+    from persona import point
+
+    first = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=2))
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), first)
+    assert first.built()["years"] == ["2026", "2026"]
+    lb.append(**point("2025-08-01T10:00:00Z", (59.9139, 10.7522)))
+    cut = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=1))
+    _cut_off(
+        lb, monkeypatch, cut, lambda _n, target: library_build.YEAR_PAGE.match(target) is not None, every=1
+    )
+    progress = cut.built()["building"]
+    assert progress["full"] is False and progress["years"] == ["2025", "2026"]
+
+    library = library_build.Library(lb, now=lambda: JUNE)
+    resumed = library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    whole = library_build.Library(lb, folder=tmp_path / "whole", now=lambda: JUNE)
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), whole)
+    assert resumed.failed == {} and library.underway() is None
+    years = [t for t in whole.pages() if library_build.YEAR_PAGE.match(t)]
+    assert "/trips?year=2026" in years
+    for target in years:
+        mine, theirs = library.page(target), whole.page(target)
+        assert mine is not None and theirs is not None, target
+        assert b"built 10:00" not in mine[1], f"{target}: its pager as the last build that ended left it"
+        assert HEAD_NOTE.sub(b"", BUILT_NOTE.sub(b"", mine[1])) == HEAD_NOTE.sub(
+            b"", BUILT_NOTE.sub(b"", theirs[1])
+        ), target
+
+
+# -- the server serves no page of another stamp, and builds when the stamp changes (the desk, 17 Dec) -------
+
+
+def _ended_at_ten(lb: Logbook) -> library_build.Library:
+    """A build that ended at 10:00 (`built 10:00` in each page's footer), under today's settings."""
+    first = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=2))
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), first)
+    assert first.built()["full"] is True
+    return first
+
+
+def _served_none_older(
+    lb: Logbook, library: library_build.Library, older: bytes, render: bool = True
+) -> list[str]:
+    """Every page the build names, asked of a server that answers from it: none is the `older` build's
+    page; the addresses it answered from the build. With `render`, each is also asked whole
+    (`respond`), which renders, and keeps, a page the build may not answer with."""
+    site = _served(lb, library)
+    stamp = library_build.settled(lb, site)
+    from_build = []
+    for target in sorted(library.pages()):
+        path, _, query = target.partition("?")
+        found = site.quick(path, query)
+        if found is not None and found.status == 200 and b'class="built"' in found.body:
+            assert older not in found.body, f"{target}: the older build's page, served as current"
+            page = library.pages().get(target)
+            assert page is not None and page.settled == stamp, f"{target}: served at another stamp"
+            from_build.append(target)
+        if render:
+            body = site.respond(path, query).body
+            assert older not in body, f"{target}: the older build's page, served as current"
+    return from_build
+
+
+@pytest.mark.parametrize("change", ["settings", "logbook version"])
+def test_after_a_change_with_no_new_lines_no_page_of_the_older_stamp_is_served(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    library = _ended_at_ten(lb)
+    seq = lb.meta["seq"]
+    if change == "settings":
+        _change_places(lb)
+    else:
+        _change_version(monkeypatch)
+    assert Logbook(lb.root).meta["seq"] == seq, "no line appended"
+    assert _served_none_older(lb, library, b"built 10:00") == [], "every page of the older stamp refused"
+
+
+def test_between_a_cut_off_and_the_end_of_the_resume_no_page_of_the_older_stamp_is_served(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build ends (10:00); the settings change; the build at the new stamp is cut off (11:00); the
+    one that goes on from it is cut off too (11:30), then ends (12:00). At each step the server answers
+    from the pages of the new stamp, and never from one of 10:00."""
+    _ended_at_ten(lb)
+    _change_places(lb)
+    after = len(library_build.DOORS) + 6
+    cut = library_build.Library(lb, now=lambda: JUNE - timedelta(hours=1))
+    _cut_off(lb, monkeypatch, cut, lambda n, _target: n > after)
+    library = library_build.Library(lb, now=lambda: JUNE)
+    assert _served_none_older(lb, library, b"built 10:00", render=False), "the cut-off build's are served"
+    again = library_build.Library(lb, now=lambda: JUNE - timedelta(minutes=30))
+    _cut_off(lb, monkeypatch, again, lambda n, _target: n > 6)
+    assert again.underway() is not None
+    library = library_build.Library(lb, now=lambda: JUNE)
+    assert _served_none_older(lb, library, b"built 10:00", render=False)
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    assert library.underway() is None and library.built()["full"] is True
+    assert _served_none_older(lb, library, b"built 10:00")
+
+
+def test_a_page_with_no_stamp_or_from_an_older_manifest_is_never_served(lb: Logbook) -> None:
+    """A `pages.json` written before pages carried their stamp: a page that names none is rendered,
+    and a manifest of the version before is not read at all."""
+    library = _ended_at_ten(lb)
+    manifest = library.folder / library_build.MANIFEST
+    data = json.loads(manifest.read_bytes())
+    for entry in data["pages"].values():
+        entry.pop("settled", None)
+    manifest.write_bytes(json.dumps(data).encode("utf-8"))
+    assert _served_none_older(lb, library_build.Library(lb, now=lambda: JUNE), b"built 10:00") == []
+    data["version"] = 1
+    manifest.write_bytes(json.dumps(data).encode("utf-8"))
+    older = library_build.Library(lb, now=lambda: JUNE)
+    assert library_build.VERSION > 1 and older.pages() == {}, "a manifest of the version before is not read"
+    assert older.built() == {}, "no build: the server starts one"
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), older)
+    names = {p.file for p in older.pages().values()}
+    left = [f.name for f in older.folder.glob("*.html") if f.name not in names]
+    assert left == [], "the files of the manifest not read are swept by the first build"
+
+
+def test_the_server_starts_a_build_when_it_finds_the_build_of_another_stamp(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library_build.build(lb, serve.Site(lb), library_build.Library(lb))
+    _change_places(lb)
+    said: list[str] = []
+    server = serve.make_server(lb, port=0, built=True, say=said.append)
+    try:
+        assert server.rebuilder is not None
+        _wait_for(server.rebuilder, 1)
+        stamp = library_build.settled(lb, server.site)
+    finally:
+        server.server_close()
+    assert said[0].startswith("library: a build began at ") and said[0].endswith(": every page")
+    built = library_build.Library(lb).built()
+    assert built["settled"] == stamp and built["full"] is True
+
+
+def test_a_running_server_starts_a_build_when_the_stamp_changes(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built at the stamp it starts under: no build. The settings change while it runs, with no line
+    appended: the next page asked of it starts one build at the new stamp, and no page of the older
+    one is answered meanwhile."""
+    library_build.build(lb, serve.Site(lb), library_build.Library(lb))
+    server = serve.make_server(lb, port=0, built=True)
+    try:
+        assert server.rebuilder is not None and server.rebuilder.wanted() == 0, "built at its stamp"
+        before = server.site.quick("/people")
+        assert before is not None and b'class="built"' in before.body, "served from the build"
+        _change_places(lb)
+        assert server.site.quick("/people") is None, "the older stamp's page refused: rendered"
+        for target in ("/shelves", "/days"):
+            server.site.quick(target)  # one build, however many pages find the stamp changed
+        _wait_for(server.rebuilder, 1)
+        stamp = library_build.settled(lb, server.site)
+        assert library_build.Library(lb).built()["settled"] == stamp
+        after = server.site.quick("/people")
+        assert after is not None and b'class="built"' in after.body, "served from the new build"
+        assert server.rebuilder.builds == 1
+    finally:
+        server.server_close()
+
+
+def test_a_record_that_may_not_keep_pages_asks_for_no_build_at_each_request(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sealed since the build (the owner turned `plaintext_cache` off): no page is answered from the
+    build, and no request asks for a build at the stamp, which would only be cleared again."""
+    library, _site, _result = _built(lb)
+    asked: list[str] = []
+    site = serve.Site(lb, now=lambda: JUNE, library=library, on_restamp=asked.append)
+    _change_places(lb)
+    monkeypatch.setattr(library_build, "allowed", lambda _lb: False)
+    for target in ("/people", "/shelves", "/days"):
+        assert site.quick(target) is None
+    assert asked == [], "a build that cannot keep a page is never asked for"
+
+
+def test_a_stamp_asked_for_and_overtaken_is_built_when_it_comes_back(lb: Logbook) -> None:
+    """A request finds stamp A; before its build begins the settings move on, and the build is of the
+    stamp then. When A is found again, it is built: the ask for A is not left standing."""
+    library = library_build.Library(lb, now=lambda: JUNE)
+    rebuilder = library_build.Rebuilder(lb, serve.Site(lb, now=lambda: JUNE), library)
+    rebuilder.restamp("a stamp the settings moved on from")
+    rebuilder.start()
+    try:
+        _wait_for(rebuilder, 1)
+        assert library.built()["settled"] != "a stamp the settings moved on from"
+        rebuilder.restamp("a stamp the settings moved on from")
+        _wait_for(rebuilder, 2)
+    finally:
+        rebuilder.stop()
+
+
+def test_a_build_that_fails_is_not_asked_again_at_each_request(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build at a stamp fails (a full disk, a settings file that does not read): the requests that
+    find the stamp ask again only after `RETRY_S`, never once each."""
+    import time
+
+    tries: list[int] = []
+
+    def fails(*_args: Any, **_kwargs: Any) -> library_build.Result:
+        tries.append(1)
+        raise RuntimeError("the disk is full")
+
+    monkeypatch.setattr(library_build, "build", fails)
+    library = library_build.Library(lb, now=lambda: JUNE)
+    said: list[str] = []
+    rebuilder = library_build.Rebuilder(lb, serve.Site(lb, now=lambda: JUNE), library, said.append)
+    stamp = library_build.settled(lb, rebuilder.builder())
+    rebuilder.start()
+    try:
+        rebuilder.restamp(stamp)
+        wait_until(lambda: any("the build failed" in s for s in said), within(60), "the build did not fail")
+        for _ in range(5):
+            rebuilder.restamp(stamp)
+            time.sleep(0.1)
+        time.sleep(1.0)
+        assert len(tries) == 1, "asked again at each request"
+    finally:
+        rebuilder.stop()
+
+
+def test_a_page_asked_reads_the_settings_stamp_once_while_nothing_changes(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp hashes the settings files: worked out again only when one of them changed, not on
+    each request."""
+    from logbook.core import kept
+
+    library, _site, _result = _built(lb)
+    site = _served(lb, library)
+    real = kept.stamp
+    calls: list[int] = []
+
+    def counted(*args: Any) -> str:
+        calls.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(kept, "stamp", counted)
+    for _ in range(3):
+        for target in ("/people", "/shelves"):
+            assert site.quick(target) is not None
+    assert len(calls) <= 1, f"the settings hashed {len(calls)} times, nothing changed"
+    _change_places(lb)
+    assert site.quick("/people") is None, "a change is seen at once"

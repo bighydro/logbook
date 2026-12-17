@@ -349,6 +349,29 @@ When it is built:
   machine has, four at most; `LOGBOOK_BUILD_WORKERS` sets how many (1: one process). A page that fails is named and
   the command exits 1; while another process builds it exits 75.
 - **The first time.** A server that finds no build starts one when it starts.
+- **A build that stops.** Every 50 pages a build writes how far it got into `pages.json` (`building`:
+  since, done, of), and `/gear/build` says *Being built since 09:15: 150 of 300 pages so far*, never
+  that nothing is built; the pages written so far are served. A build whose process is gone (a restart,
+  a crash) is *stopped at 150 of 300 pages*: the next build, which a server starts when it starts, goes
+  on from there. It renders the pages the stopped one had not written and, when lines came since, what
+  they touched, as any build after the first does. Under other settings or another gate it builds every
+  page again. Each page is stamped with the settings and the logbook (its version and its code) it was
+  rendered under: a build reuses only a page of its own stamp, renders every other again, and is whole
+  only when every page it names was written at its stamp.
+  A restart is all it takes to go on: `sudo launchctl kickstart -k system/org.logbook.serve`
+  for a system-domain service on macOS, `launchctl kickstart -k gui/$(id -u)/org.logbook.serve` for
+  your own agent. The server's log says when a build began (`library: a build began at 09:15: every page`,
+  or `…: going on from the build that stopped at 150 of 300 pages`), how far it is every 50 pages, and
+  when it ended (`library: 300 pages, 300 written, in 240 s`). A build's worker processes are asked to
+  leave when it is done and stopped after 30 s if they do not: the lock and the build's last write never
+  wait on them.
+- **A page of another stamp is never served.** The server answers from a built page only when it was
+  rendered under the settings and the logbook it reads under now. After a settings change or an
+  upgrade, with no line appended, it renders each page the build holds at the older stamp as it is
+  asked for, and starts one build at the new stamp: when it starts, if the last build is of another
+  stamp, and while it runs, at the first request that finds the stamp changed. Between a build cut off
+  and the end of the one that goes on from it, the pages of the new stamp are served and the rest are
+  rendered. A `pages.json` written before pages named their stamp is not read: the server builds anew.
 - **Apart from the server.** The server's rebuild (after an act, or once a sync moved the head) renders
   its pages in processes of their own, as many as `logbook serve --build` uses (`LOGBOOK_BUILD_WORKERS`),
   never in the server's: the server only writes the files they render, so a rebuild never slows a page
@@ -466,7 +489,18 @@ The server keeps answering, whatever a page costs and whatever else writes the r
   an administrator, and the line says how.
 - **When it does hang anyway**, `kill -USR1 <pid>` writes every thread's stack to the log
   (`~/Library/Logs/logbook-serve.log` on macOS, the journal on Linux) while the server runs on: send
-  it, and the log says where it waits.
+  it, and the log says where it waits. Send it to the Library server's process alone: `serve mcp` has
+  no such handler, and USR1 ends it, as it ends any process that does not catch it. A service names
+  its own process. A system-domain service on macOS, run as the user `records`:
+
+  ```bash
+  sudo launchctl print system/org.logbook.serve | grep -E 'pid =|stderr path'  # its pid and its log
+  sudo -u records kill -USR1 <pid>                                              # that pid, no other
+  sudo launchctl kickstart -k system/org.logbook.serve                         # restarts it
+  ```
+
+  As your own agent: `launchctl print gui/$(id -u)/org.logbook.serve`, `kill -USR1 <pid>` and
+  `launchctl kickstart -k gui/$(id -u)/org.logbook.serve`.
 
 ## Performance
 

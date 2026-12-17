@@ -723,6 +723,7 @@ class Site:
         on_act: Callable[[], None] | None = None,
         read_later: bool = False,
         on_stale: Callable[[str], None] | None = None,
+        on_restamp: Callable[[str], None] | None = None,
     ):
         self.lb = lb
         self.airports = airports or Airports.load()
@@ -740,6 +741,8 @@ class Site:
         self.on_act = on_act  # told after an act changed the record: the server's rebuild, in the background
         # told the record's head when a built page older than it is served: the server's rebuild, once a head
         self.on_stale = on_stale
+        # told the stamp (`library_build.settled`) when it is not the build's: the rebuild, once a stamp
+        self.on_restamp = on_restamp
         self._lock = threading.Lock()
         # the review queues are read (their tables built once) and acted on under it
         self._review_lock = threading.Lock()
@@ -937,13 +940,15 @@ class Site:
         said = _READS.set(None)
         asked = _PATH.set(path)  # the header marks the door the page is in
         near = _OWNER.set(owner)
+        # the stamp the page is rendered under, taken before it is read (`_build_too`)
+        stamp = library_build.settled(self.lb, self) if self.library is not None else None
         try:
             rendered = self._page(path, params).encode("utf-8")
             response = Response(200, rendered, etag=etag, csp=csp, reads=_READS.get())
             if etag is not None:
                 self._keep(etag, response)
-            if self.library is not None:
-                self._build_too(path, query, meta, response)
+            if self.library is not None and stamp is not None:
+                self._build_too(path, query, meta, response, stamp)
             return response
         except NotFound as e:
             return self._error(404, str(e))
@@ -984,19 +989,29 @@ class Site:
 
     def _built(self, path: str, query: str, if_none_match: str | None) -> Response | None:
         """The page the build holds at this address, as it was written; None when it holds none, it
-        was built through another gate than this site's (`Page.serves`), or the page is one the server
-        always renders (`library_build.live`: today's Day, `/today`). A page of a build older than the
-        record's head is still the answer, its footer saying when it was built, and the rebuild is told
-        of the head (`on_stale`), which builds once for it."""
+        was built through another gate than this site's (`Page.serves`), it was rendered under another
+        stamp than the one the server reads under now (`library_build.settled`: the settings, logbook's
+        version and its code) or names none, or the page is one the server always renders
+        (`library_build.live`: today's Day, `/today`). A page of a build older than the record's head is
+        still the answer, its footer saying when it was built, and the rebuild is told of the head
+        (`on_stale`), which builds once for it. A build under another stamp is never the answer: the
+        page is rendered, and the rebuild is told of the stamp (`on_restamp`), which builds once for it."""
         assert self.library is not None
         try:
             meta = self.lb.meta
             today = day_start.of(meta).today(self.now()).isoformat()
-        except (day_start.DayStartError, KeyError, ValueError):
+            stamp = library_build.settled(self.lb, self)
+        except (day_start.DayStartError, KeyError, ValueError, OSError, ImportError):
             return None  # the page that says why is rendered
+        if (
+            self.on_restamp is not None
+            and library_build.allowed(self.lb)  # a record that may keep no page: no build to ask for
+            and self.library.built().get("settled") != stamp
+        ):
+            self.on_restamp(stamp)
         if library_build.live(path, today):
             return None
-        found = self.library.page(library_build.address(path, query))
+        found = self.library.page(library_build.address(path, query), stamp)
         if found is None:
             return None
         page, body = found
@@ -1036,9 +1051,13 @@ class Site:
             return Response(304, b"", etag=etag)
         return Response(200, data, doors.FONT_TYPE, etag=etag)
 
-    def _build_too(self, path: str, query: str, meta: Mapping[str, Any], response: Response) -> None:
+    def _build_too(
+        self, path: str, query: str, meta: Mapping[str, Any], response: Response, stamp: str
+    ) -> None:
         """A page the build did not hold, rendered for this request, added to it (`asked`): the next
-        visit is a file. Never today's Day, and never a page the clock alone moves faster than a build."""
+        visit is a file. Never today's Day, and never a page the clock alone moves faster than a build.
+        `stamp` is what it was rendered under (`library_build.settled`), taken before it was read: when
+        the settings changed while it was read, it is not kept, so no build reuses it as of either."""
         assert self.library is not None
         try:
             today = day_start.of(meta).today(self.now()).isoformat()
@@ -1053,7 +1072,11 @@ class Site:
         # a full disk or a cache folder gone, another process building, the record sealed since: the
         # page was answered, and is rendered again next time
         with contextlib.suppress(OSError, library_build.Busy, library_build.Sealed):
-            self.library.put(target, response, head, asked=True, tiers=self.tiers, seq=_seq(meta))
+            if library_build.settled(self.lb, self) != stamp:
+                return  # the settings changed while it was read: of neither stamp, never kept
+            self.library.put(
+                target, response, head, asked=True, tiers=self.tiers, seq=_seq(meta), settled=stamp
+            )
 
     def _after_act(self, path: str, form: Mapping[str, str], response: Response) -> None:
         """An act changed the record: the built pages it changed are dropped at once (the server renders
@@ -7241,8 +7264,16 @@ def make_server(
     server.rebuilder = library_build.Rebuilder(lb, site, library, say).start()
     site.on_act = server.rebuilder.kick
     site.on_stale = server.rebuilder.stale
-    if not library.built():
-        server.rebuilder.kick()  # never built on this machine: the first build starts with the server
+    site.on_restamp = server.rebuilder.restamp
+    built_at = library.built()
+    try:
+        stamp: str | None = library_build.settled(lb, site)
+    except (OSError, ValueError, ImportError):
+        stamp = None  # unreadable now: built anew, and the requests say why
+    if not built_at.get("when") or library.underway() is not None or built_at.get("settled") != stamp:
+        # never built, stopped before its end, or built under other settings or another logbook: it
+        # starts, or goes on, now
+        server.rebuilder.kick()
     return server
 
 
