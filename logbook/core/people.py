@@ -994,10 +994,17 @@ def _forward(
         appended = idx.appended(since)
         if any(kind in appended for kind in OVERLAY):
             return None
+        start = cut  # the first day whose days together are read again
         for kind in TRACKED:
             earliest, _n, superseding = appended.get(kind, ("9999-12-31", 0, 0))
-            if superseding or earliest < cut:
-                return None  # a correction of a line read, or a line of a day already read whole
+            if superseding:
+                return None  # a correction of a line read: every reading of it anew
+            if earliest < cut:  # a line of a day already read (a late sync, a backfill): that day, and
+                # the days before it whose stays and nights its points may still lengthen, read again
+                back = (date.fromisoformat(earliest) - timedelta(days=MARGIN_DAYS)).isoformat()
+                start = min(start, max(first, back))
+        if start < first:
+            return None  # a line before the window: the window itself moved
         _marks, retracted, identities, owner, _named = _context(lb, idx)
         known = _people_from(memo["people"])
         gather = _Gather(known, identities, owner, days, first, last)
@@ -1005,7 +1012,7 @@ def _forward(
         gather.unnamed = set(memo["unnamed"])
         gather.not_yet_named = int(memo["not_yet_named"])
         for channel in CHANNELS:
-            lines = _standing(idx, KIND_OF[channel], cut, spill, retracted, after=since)
+            lines = _standing(idx, KIND_OF[channel], start, spill, retracted, after=since)
             gather.stream(channel, _through(lines, seq))
         for person in known.values():  # in the order the whole reading meets them (`_whole`)
             person.channels = {name: person.channels[name] for name in CHANNELS if name in person.channels}
@@ -1014,12 +1021,27 @@ def _forward(
     for entity, before in memo["before"].items():
         if (them := known.get(entity)) is None:
             continue
-        for s in before["shared"]:
+        if start == cut:  # nothing before the cut appended: the days together kept stand as they are
+            for s in before["shared"]:
+                them.shared[(s["day"], s["stay"])] = _shared_from(s)
+            them.tier = max(them.tier, int(before["tier"]))
+            if before["real"] is not None:
+                them.contact(before["real"][0], MEETING, before["real"][1])
+            continue
+        # a line of an earlier day was appended: the days together from `start` are read again, and
+        # what was kept before it is what `_before` would keep at `start`
+        held = [s for s in before["shared"] if s["day"] < start]
+        for s in held:
             them.shared[(s["day"], s["stay"])] = _shared_from(s)
-        them.tier = max(them.tier, int(before["tier"]))
-        if before["real"] is not None:
-            them.contact(before["real"][0], MEETING, before["real"][1])
-    track = _track_back(lb, first, cut, last, airports)
+        if held:
+            them.tier = max(them.tier, max(int(s["tier"]) for s in held))
+        best: tuple[str, str] | None = None
+        for s in held:
+            if s["lines"] and (best is None or s["day"] > best[0]):
+                best = (s["day"], s["lines"][0])
+        if best is not None:
+            them.contact(best[0], MEETING, best[1])
+    track = _track_back(lb, first, start, last, airports)
     if track is None:
         return None
     with lb.index() as idx:
@@ -1029,7 +1051,7 @@ def _forward(
             for line in _through(_standing(idx, kind, track.first, spill, retracted), seq)
             if _names_someone(line)
         ]
-    _together(known, evidence, track, identities, owner, days.zone, cut, last, airports)
+    _together(known, evidence, track, identities, owner, days.zone, start, last, airports)
     new_cut = max(cut, (date.fromisoformat(last) - timedelta(days=MARGIN_DAYS)).isoformat())
     memo = {
         "version": MEMO_VERSION,
