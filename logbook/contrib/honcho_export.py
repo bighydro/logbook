@@ -21,9 +21,9 @@ the record."""
 from __future__ import annotations
 
 import json
-from datetime import UTC
 import os
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +48,9 @@ class NothingNew(Exception):
 @dataclass(frozen=True)
 class Request:
     entry: policy.Ceiling
-    after_seq: int | None  # signatures with a seq above this are new; None: every signed day (`--again`, first run)
+    after_seq: (
+        int | None
+    )  # signatures with a seq above this are new; None: every signed day (`--again`, first run)
     open_sealed: bool = False
 
     @property
@@ -153,7 +155,9 @@ def export(lb: Logbook, built: Built, out: Path, force: bool = False) -> Result:
     manifest = crossing.build_manifest(lb, built.req, built.sel, generated_at, bundle_id, head)
     manifest["honcho"] = _extra(built)
     package_sha256 = crossing.write_bundle(lb, built.sel, manifest, out, built.req, force=force)
-    line = crossing.record(lb, built.req, built.sel, generated_at, bundle_id, head, package_sha256, _extra(built))
+    line = crossing.record(
+        lb, built.req, built.sel, generated_at, bundle_id, head, package_sha256, _extra(built)
+    )
     _write_mark(lb, int(line["seq"]), generated_at, bundle_id)
     return Result(out, manifest, package_sha256, line)
 
@@ -161,7 +165,12 @@ def export(lb: Logbook, built: Built, out: Path, force: bool = False) -> Result:
 def _extra(built: Built) -> dict[str, Any]:
     """What the crossing line and the manifest add: how many days, the first and the last, and the
     kinds Honcho reads. The days are dates, never what a line said."""
-    return {"days": len(built.days), "first_day": built.days[0], "last_day": built.days[-1], "kinds": sorted(KINDS)}
+    return {
+        "days": len(built.days),
+        "first_day": built.days[0],
+        "last_day": built.days[-1],
+        "kinds": sorted(KINDS),
+    }
 
 
 def _write_mark(lb: Logbook, seq: int, exported_at: str, bundle_id: str) -> None:
@@ -179,7 +188,8 @@ def _write_mark(lb: Logbook, seq: int, exported_at: str, bundle_id: str) -> None
 def rows(built: Built) -> list[str]:
     """What a run prints: counts only, never a word of a line."""
     counts = built.sel.counts()
-    days = f"{len(built.days)} signed day{'s' if len(built.days) != 1 else ''}, {built.days[0]} to {built.days[-1]}"
+    plural = "s" if len(built.days) != 1 else ""
+    days = f"{len(built.days)} signed day{plural}, {built.days[0]} to {built.days[-1]}"
     return [
         f"  {days}",
         f"  {counts['crossed']} line(s) cross; by tier {counts['by_tier']}; by kind {counts['by_kind']}",

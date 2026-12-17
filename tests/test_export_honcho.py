@@ -24,7 +24,13 @@ OLD_DAY, DAY, UNSIGNED_DAY = "2014-06-10", "2026-03-01", "2026-03-02"
 
 
 def _note(at: str, text: str, tier: int = 2) -> dict[str, Any]:
-    return {"at": at, "source": "manual", "kind": "note", "tier": tier, "payload": {"schema": "note/v1", "text": text}}
+    return {
+        "at": at,
+        "source": "manual",
+        "kind": "note",
+        "tier": tier,
+        "payload": {"schema": "note/v1", "text": text},
+    }
 
 
 def _message(at: str, phone: str, text: str) -> dict[str, Any]:
@@ -162,7 +168,18 @@ def test_an_entry_that_would_widen_what_leaves_is_refused(lb: Logbook, tmp_path:
 def test_honcho_is_reserved_for_its_own_reader(lb: Logbook, tmp_path: Path, capsys):
     _entry(lb)
     with pytest.raises(SystemExit) as e:
-        cli.main(["export", "crossing", "--to", "honcho", "--since", "2026-03-01T00:00:00Z", "--out", str(tmp_path / "x")])
+        cli.main(
+            [
+                "export",
+                "crossing",
+                "--to",
+                "honcho",
+                "--since",
+                "2026-03-01T00:00:00Z",
+                "--out",
+                str(tmp_path / "x"),
+            ]
+        )
     assert e.value.code == 2
     assert "reserved" in capsys.readouterr().err
 
@@ -233,7 +250,11 @@ def test_again_sends_every_signed_day(lb: Logbook, tmp_path: Path):
     signing.sign(lb, OLD_DAY, at="2026-12-16T20:00:00Z")
     _run(str(tmp_path / "first"))
     _run(str(tmp_path / "again"), "--again")
-    assert _texts(tmp_path / "again") == {"coffee by the harbour", "mooring photos sent", "the boat is in the water"}
+    assert _texts(tmp_path / "again") == {
+        "coffee by the harbour",
+        "mooring photos sent",
+        "the boat is in the water",
+    }
 
 
 # -- no network -----------------------------------------------------------------------------------

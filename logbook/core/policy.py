@@ -503,9 +503,14 @@ def honcho_entry(root: Path) -> Ceiling:
     that names the file and says what to write."""
     path = policy_path(root)
     entry = read(root).get(HONCHO_DESTINATION)
-    shape = f'{{"{HONCHO_DESTINATION}": {{"max_tier": 2, "until": "YYYY-MM-DD", "model": "<the model Honcho uses>"}}}}'
+    shape = (
+        f'{{"{HONCHO_DESTINATION}": {{"max_tier": 2, "until": "YYYY-MM-DD",'
+        ' "model": "<the model Honcho uses>"}}'
+    )
     if entry is None:
-        raise PolicyError(f"{path} names no {HONCHO_DESTINATION!r} entry, so nothing leaves for Honcho; add {shape}")
+        raise PolicyError(
+            f"{path} names no {HONCHO_DESTINATION!r} entry, so nothing leaves for Honcho; add {shape}"
+        )
     if not isinstance(entry, dict) or entry.get("max_tier") not in TIERS:
         raise PolicyError(f"{path}: {HONCHO_DESTINATION!r} must be {shape}")
     if entry.get("max_tier") == 3:
@@ -514,7 +519,10 @@ def honcho_entry(root: Path) -> Ceiling:
             " which sends what it reads to a model; write max_tier 1 or 2"
         )
     if entry.get(WRITE):
-        raise PolicyError(f"{path}: the {HONCHO_DESTINATION!r} entry names write tools; Honcho writes nothing to the record, remove {WRITE!r}")
+        raise PolicyError(
+            f"{path}: the {HONCHO_DESTINATION!r} entry names write tools; Honcho writes nothing to the"
+            f" record, remove {WRITE!r}"
+        )
     if entry.get(INCLUDE_UNSIGNED) is True:
         raise PolicyError(
             f"{path}: the {HONCHO_DESTINATION!r} entry says {INCLUDE_UNSIGNED}; only signed days leave for"

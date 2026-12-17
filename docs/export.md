@@ -48,6 +48,6 @@ there is none and the default applied, `{"file": "policy/crossing.json", "entry"
 1}`. `logbook doctor`'s `export-day` line says the same ([the doctor](doctor.md)).
 
 The other exports, each with its own page: [the crossing](crossing.md) (a circle member's package),
-[the vault](vault.md), [the site](site.md), [the world](world.md), [the letter](letter.md), [Notion](export-notion.md)
+[the vault](vault.md), [the site](site.md), [the world](world.md), [the letter](letter.md), [Notion](export-notion.md), [Honcho](export-honcho.md)
 and a trip's bundle ([shared trips](trips-shared.md)). `logbook export FILE.jsonl` writes the whole log,
 every line as it is, for re-entry: a copy of your own record, not a page that leaves.
