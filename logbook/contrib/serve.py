@@ -6401,6 +6401,20 @@ def own_slot(path: str) -> bool:
     return path in ("/", "/today") or DAY_PATH.match(path) is not None
 
 
+def _cut(connection: socket.socket) -> None:
+    """A connection ended from another thread, wherever its handler is: shut both ways, which wakes a
+    `recv` or `send` under way on Linux and macOS, then its handle closed, which is what wakes one on
+    Windows (a shutdown there leaves a blocked `recv` waiting until the socket's timeout, `IDLE_S`).
+    The handle is taken from the socket first (`detach`), so the handler's own close later finds none
+    and never closes a handle the system has since given another connection."""
+    with contextlib.suppress(OSError):
+        connection.shutdown(socket.SHUT_RDWR)
+    with contextlib.suppress(OSError):
+        handle = connection.detach()
+        if handle >= 0:
+            socket.close(handle)
+
+
 class Server(ThreadingHTTPServer):
     """A loopback-only HTTP server over one `Site`. Never resolves a name: `HTTPServer.server_bind`
     would look up the host's fully qualified name, and this one does not."""
@@ -6450,8 +6464,7 @@ class Server(ThreadingHTTPServer):
         """`connection` counted as open, until `ended`; shut at once when the server is closing."""
         with self.lock:
             if self.closing.is_set():
-                with contextlib.suppress(OSError):
-                    connection.shutdown(socket.SHUT_RDWR)
+                _cut(connection)
             else:
                 self.connections.add(connection)
 
@@ -6504,8 +6517,7 @@ class Server(ThreadingHTTPServer):
             for token in self.reading:
                 token.cancel("the server is closing")
             for connection in self.connections:
-                with contextlib.suppress(OSError):
-                    connection.shutdown(socket.SHUT_RDWR)
+                _cut(connection)
             self.quiet.wait_for(lambda: self.writing == 0, timeout=WRITE_WAIT_S)
         if self.rebuilder is not None:
             self.rebuilder.stop()
