@@ -9,9 +9,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from ..contrib import dream as dreaming
-from ..contrib import synthesis
+from ..contrib import spend, synthesis
 from ..core import day_start, drafts
 from ..core.store import HeadMoved, Logbook
+from . import spending
 from .common import Subparsers
 
 VERB = "synthesize"
@@ -39,7 +40,7 @@ def transcript_arguments(sub: Subparsers) -> None:
         help="the transcript line: its id, #seq, or the last 8 characters of its id",
     )
     s.add_argument("--day", metavar="YYYY-MM-DD", help="each transcript of this local day; `yesterday` works")
-    s.add_argument("--dry-run", action="store_true", help="ask the model and check its answer; write nothing")
+    spending.add_arguments(s)
     s.add_argument("--show-prompt", action="store_true", help="print the prompt and the material sent")
     s.add_argument(
         "--again",
@@ -64,42 +65,69 @@ def cmd_transcript(a: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(2)
+    if a.dry_run and a.no_write:
+        print(
+            "transcript synthesize: --dry-run sends nothing, --no-write sends and writes nothing; say one",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     lb = Logbook.find()
     say: Callable[[str], None] | None = print if a.show_prompt else None
-    if a.day is not None:
-        _day(lb, a, say)
-        return
-    try:
-        line = synthesis.find(lb, a.id)
-        made = synthesis.synthesize(lb, line, dry_run=a.dry_run, again=a.again, say=say)
-    except (dreaming.DreamError, HeadMoved, ValueError) as e:
-        print(f"transcript synthesize: {e}", file=sys.stderr)
-        sys.exit(1 if isinstance(e, dreaming.AnswerError) else 2)
-    for text in block(made, synthesis.head_of(lb, made.transcript)):
-        print(text)
+    with spending.metered(lb, "transcript synthesize", a, "transcript synthesize") as meter:
+        if a.day is not None:
+            _day(lb, a, say, meter)
+            return
+        words = ["transcript", VERB, a.id] + (["--again"] if a.again else [])
+        try:
+            line = synthesis.find(lb, a.id)
+            made = synthesis.synthesize(lb, line, dry_run=a.no_write, again=a.again, say=say)
+        except (dreaming.DreamError, HeadMoved, ValueError) as e:
+            spending.stopped(meter, spending.again(words, a.ceiling))
+            print(f"transcript synthesize: {e}", file=sys.stderr)
+            sys.exit(1 if isinstance(e, dreaming.AnswerError) else 2)
+        for text in block(made, synthesis.head_of(lb, made.transcript)):
+            print(text)
+        spending.spent(meter)
 
 
-def _day(lb: Logbook, a: argparse.Namespace, say: Callable[[str], None] | None) -> None:
+def _day(lb: Logbook, a: argparse.Namespace, say: Callable[[str], None] | None, meter: spend.Meter) -> None:
+    """Each transcript of the day: under the ceiling, one the ceiling held is `left` and every later
+    one too, and the run ends with what it spent, what is left and the command (exit
+    `spending.STOPPED`); under `--dry-run` each that would be sent is `would-send`, then the estimate."""
     day = a.day
     if day == "yesterday":
         day = (day_start.of(lb.meta).today(datetime.now(UTC)) - timedelta(days=1)).isoformat()
     try:
-        tried = synthesis.synthesize_day(lb, day, dry_run=a.dry_run, again=a.again, say=say)
+        tried = synthesis.synthesize_day(lb, day, dry_run=a.no_write, again=a.again, say=say)
     except (dreaming.DreamError, ValueError) as e:
         print(f"transcript synthesize: {e}", file=sys.stderr)
         sys.exit(2)
     if not tried:
         print(f"no transcript on {day}")
+        spending.spent(meter)
         return
+    states: list[str] = []
     for row in tried:
         head = synthesis.head_of(lb, row.transcript)
+        state = spending.state_of(row.state, row.detail)
+        states.append(state)
         if row.synthesis is not None:
             for text in block(row.synthesis, head):
                 print(text)
         else:
-            print(f"{head}: {row.state}: {row.detail}")
-    counted = {state: sum(1 for row in tried if row.state == state) for state in synthesis.STATES}
+            print(f"{head}: {state}: {row.detail}")
+    order = (*synthesis.STATES, spending.WOULD_SEND, spending.LEFT)
+    counted = {state: states.count(state) for state in order}
     print(drafts.DOT.join(f"{n} {state}" for state, n in counted.items() if n))
+    if meter.dry_run:
+        print(meter.estimate())
+        return
+    if meter.stopped:
+        words = ["transcript", VERB, "--day", day] + (["--again"] if a.again else [])
+        for text in meter.stop_text(spending.again(words, a.ceiling)):
+            print(text)
+        sys.exit(spending.STOPPED)
+    spending.spent(meter)
     if counted[synthesis.REFUSED]:
         sys.exit(1)
 
@@ -118,7 +146,9 @@ def block(made: synthesis.Synthesis, head: str) -> list[str]:
             f" (--again asks once more)"
         )
     elif made.line is None:
-        out.append(f"{head}: dry run, nothing written{drafts.DOT}tier {made.tier}{drafts.DOT}{counts}")
+        out.append(
+            f"{head}: asked, nothing written (--no-write){drafts.DOT}tier {made.tier}{drafts.DOT}{counts}"
+        )
     else:
         line = made.line
         utterances = (p.get("extra") or {}).get("utterances")

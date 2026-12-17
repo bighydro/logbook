@@ -353,14 +353,16 @@ def test_an_answer_that_is_not_segments_fails_and_shows_nothing(
 ) -> None:
     lb, _ids = june
     _ingest(lb)
-    head, before = lb.meta["head"], _files(lb.root)
+    spent = lb.root / "state" / "spend.jsonl"  # each run's count of what it sent (docs/spend.md)
+    head, before = lb.meta["head"], _files(lb.root, spent)
     for made in ("I think Saturday.", {"answer": "Saturday"}, {"answer": []}):
         _fake(monkeypatch, lambda _m, made=made: made)
         code, out, err = _ask(capsys)
         assert code == 1 and out == "" and "nothing is shown" in err, made
     _fake(monkeypatch, lambda m: [{"text": "Saturday.", "evidence": [m["lines"][0]["ref"]]}])
     assert _ask(capsys)[0] == 0, "a bare list of segments is taken"
-    assert lb.meta["head"] == head and _files(lb.root) == before, "asking writes nothing"
+    assert lb.meta["head"] == head and _files(lb.root, spent) == before, "asking writes nothing but the count"
+    assert len(spent.read_text(encoding="utf-8").splitlines()) == 4, "one count line per question asked"
 
 
 def test_the_policy_is_read_today(
@@ -446,3 +448,26 @@ def test_the_promises_of_his_lines_cross_and_no_other(
     body = json.dumps(seen["calls"])
     assert "test results" not in body and "cake" not in body and "regatta tomorrow" not in body
     assert _ask(capsys, "--json", "--show-prompt")[0] == 2, "the prompt would spoil the JSON"
+
+
+# -- the ceiling (docs/spend.md) ---------------------------------------------------------------------------
+
+
+def test_ask_takes_the_ceiling_and_a_dry_run_sends_nothing(
+    june: tuple[Logbook, dict[str, str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from logbook.contrib import spend
+
+    lb, _ids = june
+    _ingest(lb)
+    seen = _fake(monkeypatch)
+    code, out, _err = _ask(capsys, "--dry-run")
+    assert code == 0 and out.startswith("dry run: 1 call would be made") and seen["calls"] == []
+    assert not spend.log_path(lb.root).exists(), "a dry run counts nothing"
+    spend.path(lb.root).write_text(json.dumps({"ceiling_usd": None, "prices": {}}), encoding="utf-8")
+    code, _out, err = _ask(capsys)
+    assert code == 2 and "no ceiling" in err and seen["calls"] == []
+    code, _out, err = _ask(capsys, "--ceiling", "1")
+    assert code == 2 and "has no price" in err and seen["calls"] == []
+    code, _out, err = _run(capsys, "ingest", "Ola Nordmann", "--window", *WINDOW, "--dry-run")
+    assert code == 2 and "go with `people ask NAME QUESTION`" in err

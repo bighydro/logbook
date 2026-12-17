@@ -528,8 +528,8 @@ def test_read_count_is_the_week_s_own_lines_and_the_rest_is_counted_beside(
     payload = _week(lb, W25)["payload"]
     assert payload["read_count"] == len(read.made.ids) == read.made.read_count
     assert payload["extra"]["read_beside"] == read.beside > 0, "the days' drafts, the goals, the promises"
-    code, out, err = run_cli("dream", "week", W25, "--dry-run")
-    assert code == 0 and "dry run, nothing written" in out and len(_weeks(lb)) == 2, out + err
+    code, out, err = run_cli("dream", "week", W25, "--no-write")
+    assert code == 0 and "asked, nothing written (--no-write)" in out and len(_weeks(lb)) == 2, out + err
     assert len(seen["weeks"]) == 3
 
 

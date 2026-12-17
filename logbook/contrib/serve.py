@@ -221,6 +221,7 @@ from . import (
     shelf_agents,
     shelf_goals,
     shelf_promises,
+    spend,
     timeline_page,
     trip_page,
     week_close,
@@ -237,6 +238,7 @@ if TYPE_CHECKING:  # the review reads the adapters' phone rules: loaded by the P
 T = TypeVar("T")
 HOST = "127.0.0.1"  # the one host the server binds; anything else is refused
 PORT = 8765
+SERVE_DREAM = "serve: dream the day so far"  # its command in state/spend.jsonl
 LIMIT_S = 15.0  # a page read longer than this is stopped and said so (`serve --limit`)
 RENDERS = 2  # pages read at once; the rest wait their turn, within their limit
 # Today and the Days are read in a slot of their own (`own_slot`): never behind the heavy doors in the
@@ -372,6 +374,7 @@ STATE_FILES = (
     places_review.STATE_FILE,
     day_photos.STATE_FILE,
     *week_page.HOLD_FILES,  # Hold's reports, whose counts the week page reads
+    spend.LOG_FILE,  # Today says when the morning's dream was refused
 )  # record-relative bookkeeping the pages read, in the tag
 NO_MODEL = "No model touched this page. What a model drafted is marked as a draft."  # the Day's footer
 TIERS_SAID = (  # under the Day's header: what crosses where (SPEC §4), in the Library's words
@@ -1477,11 +1480,13 @@ class Site:
             try:
                 with self.lb.writer(command="logbook serve", wait=False):
                     self.current()
-                    dream.dream(self.lb, day, airports=self.airports, evening=True)
+                    # under the owner's ceiling, as `dream day` runs (docs/spend.md): none set, nothing sent
+                    with spend.run(self.lb.root, SERVE_DREAM):
+                        dream.dream(self.lb, day, airports=self.airports, evening=True)
             except HeadMoved as e:
                 return self._error(409, str(e))
             except dream.AnswerError as e:
-                return self._error(502, str(e))
+                return self._error(400 if spend.HELD in str(e) else 502, str(e))
             except (dream.DreamError, stays.SettingsError, ValueError) as e:
                 return self._error(400, str(e))
         return Response(303, b"", location=f"/day/{day}#{PENCIL}")

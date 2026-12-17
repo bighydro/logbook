@@ -466,7 +466,7 @@ def _fake_model(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 def test_the_dream_s_material(record: Record, monkeypatch: pytest.MonkeyPatch, no_network: list[str]) -> None:
     sent = _fake_model(monkeypatch)
-    said = [ran("dream", "day", DINNER_DAY, "--dry-run", "--show-prompt"), ran("dream", "day", DINNER_DAY)]
+    said = [ran("dream", "day", DINNER_DAY, "--no-write", "--show-prompt"), ran("dream", "day", DINNER_DAY)]
     assert len(sent) == 2 and no_network == []
     assert all(len(body["messages"]) == 2 and "Middag" in body["messages"][1]["content"] for body in sent)
     said.append(ran("day", DINNER_DAY, "--json"))  # the draft on its day

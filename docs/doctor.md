@@ -123,6 +123,19 @@ send them all to the model one morning. A record without a `dream` entry, or who
 synthesis, has no such line. A retracted or superseded call is not counted, nor a call whose synthesis
 was made under another version of the entry: it has one.
 
+## What the model cost
+
+A `spend` line sums `state/spend.jsonl`, one count per run that called a model: the last 7 days and the
+last 30, each by command, and the ceiling a run has ([What a model may cost](spend.md)):
+
+```
+pass  spend      last 7 days: 7 runs, 31 calls, 0.12 USD (dream --catch-up 0.11 USD, people ask 0.01 USD) · last 30 days: 26 runs, 140 calls, 0.53 USD (dream --catch-up 0.50 USD, people ask 0.03 USD) · ceiling 5.00 USD a run
+```
+
+It warns when `policy/crossing.json` has a `dream` or `relationship` entry and `policy/spend.json` sets
+no ceiling: every run that would call the model refuses until it does, the 06:00 close's dream among
+them. A record with neither an entry nor a count has no such line.
+
 ## The family's videos
 
 When the record names the family's videos (`sync drive --videos`) or the cache under `state/videos/`

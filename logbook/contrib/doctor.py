@@ -94,6 +94,11 @@ The checks, in the order they print:
   which it leaves, with the `dream --catch-up --since DAY` that reaches the oldest; and those above
   the entry's ceiling, which stay home. A pass; a record whose every call has a synthesis has no line.
   Read as the `drafts` line reads.
+- `spend`: what the runs that called a model spent in the last 7 and the last 30 days, and by command,
+  from `state/spend.jsonl` (docs/spend.md), and the ceiling a run has. A warn when the policy has a
+  `dream` or `relationship` entry and `policy/spend.json` sets no ceiling (every run that would call
+  the model refuses, the 06:00 close's dream among them), or when the file is not the shape. A record
+  with neither an entry nor a count has no line.
 - `videos`: when the record names the family's videos (`sync drive --videos`, RFC 0040) or the cache
   under `state/videos/` exists, how many video files the record holds and their size, how many `videos
   fetch` has fetched and `videos infer` has inferred and how many wait in the cache, how many scenes
@@ -162,7 +167,7 @@ from ..core import (
 )
 from ..core.chain import Line, is_sealed
 from ..core.store import RETRACTION, FormatError, Logbook, read_line_at, retractions
-from . import adapters, first_run, home, last_run, phone, schedule, serve, synthesis, videos
+from . import adapters, first_run, home, last_run, phone, schedule, serve, spend, synthesis, videos
 from . import service as serve_service
 from .adapters import service_account
 
@@ -1538,6 +1543,66 @@ def synthesis_check(lb: Logbook, state: str, now: datetime) -> Check | None:
     return Check("synthesis", "pass", synthesis.waiting_text(found))
 
 
+def spend_check(root: Path, now: datetime, env: Mapping[str, str] | None = None) -> Check | None:
+    """What the model cost and whether the next run may call it (docs/spend.md): the spend of the
+    last 7 and 30 days (`spend.spent`), the ceilings, and the models the runs use, each with its price
+    or its lack of one. A warn, in plain words, when a model may be called (a `dream` or
+    `relationship` entry) and no ceiling is set, when a model the runs use has no price, when the
+    setting is not the shape, or when the last `dream --catch-up` of the last 7 days was refused; None
+    when no model may be called and nothing was ever spent. Nothing is written."""
+    try:
+        data = policy.read(root)
+    except policy.PolicyError:
+        data = {}
+    named = any(key in data for key in (policy.DREAM_DESTINATION, "relationship"))
+    lines, bad = spend.history(root)
+    if not named and not lines and not spend.path(root).exists():
+        return None
+    warned: list[str] = []
+    said = [spend.spent_text(spend.spent(lines, now, days)) for days in spend.WINDOWS]
+    if bad:
+        said.append(f"{bad} line{'s' if bad != 1 else ''} of {spend.LOG_FILE.as_posix()} not read")
+    try:
+        settings = spend.read(root)
+    except spend.SpendError as e:
+        warned.append(f"{spend.SPEND_FILE.as_posix()} cannot be read, so no run may call a model: {e}")
+        settings = None
+    if settings is not None:
+        if settings.ceiling is None:
+            if named:
+                warned.append(
+                    f"No ceiling is set, so every run that would call the model refuses, the 06:00"
+                    f" dream among them. Set {spend.CEILING!r} in {spend.SPEND_FILE.as_posix()}."
+                )
+        else:
+            said.append(f"ceiling {spend.usd(settings.ceiling)} a run")
+        if settings.week_ceiling is not None:
+            week = spend.spent(lines, now, spend.WEEK_DAYS).cost
+            said.append(f"7-day ceiling {spend.usd(settings.week_ceiling)}, {spend.usd(week)} spent")
+            if week >= settings.week_ceiling:
+                warned.append(
+                    "The 7-day ceiling is reached: runs that call the model refuse until it frees up."
+                )
+        used = spend.models_named(data, os.environ if env is None else env)
+        for line in lines:
+            if spend.spent([line], now, 30).runs:
+                for model in line.get("models") or []:
+                    used.setdefault(str(model), "used in the last 30 days")
+        for model, where in sorted(used.items()):
+            if settings.prices.get(model) is not None:
+                said.append(f"model {model} ({where}): priced")
+            else:
+                warned.append(
+                    f"The model {model} ({where}) has no price, so every run with it refuses. Add it under"
+                    f" {spend.PRICES!r} in {spend.SPEND_FILE.as_posix()}."
+                )
+    refused = spend.morning_refusal(lines, now, hours=24 * spend.WEEK_DAYS)
+    if refused is not None:
+        warned.append(refused)
+    status: Status = "warn" if warned else "pass"
+    return Check("spend", status, " · ".join([*warned, *said]))
+
+
 def videos_check(lb: Logbook, state: str) -> Check | None:
     """The family's videos (RFC 0040): the files, what was fetched and inferred, the scenes proposed
     and confirmed, the cache against its cap. None when the record names no video and there is no
@@ -1892,6 +1957,9 @@ def run(
     calls = synthesis_check(lb, state, now or last_run.now())
     if calls is not None:
         checks.append(calls)
+    spent = spend_check(lb.root, now or last_run.now(), env)
+    if spent is not None:
+        checks.append(spent)
     family = videos_check(lb, state)
     if family is not None:
         checks.append(family)

@@ -434,7 +434,7 @@ def test_under_max_tier_1_the_month_reads_no_tier_2_line(
     dreamed_days(monkeypatch, lb)
     set_dream_entry(lb.root, {"max_tier": 1, "until": "2026-12-31"})
     today_is(monkeypatch, "2026-07-01")
-    code, out, err = run_cli("dream", "month", JUNE, "--dry-run")
+    code, out, err = run_cli("dream", "month", JUNE, "--no-write")
     assert code == 0 and "tier 1" in out, out + err
     (material,) = seen["months"]
     assert REFLECTION not in json.dumps(material), "a reflection is a tier-2 note"
