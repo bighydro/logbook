@@ -434,3 +434,27 @@ envelope and no SPEC, and it adds nothing to the record's state.
 3. **What it keeps.** Under §8's second rule, the journey's track, simplified the first time its relive
    page opens, is kept in one file beside the built pages in the cache folder, never in the record. A
    sealed record keeps it only when `plaintext_cache` is on, as it does the built pages (§15, 11).
+
+## Amendment 2026-12-16 (2): a cut of relive mode
+
+Asked by the captain on 16 December 2026, for a cut (`/relive/cut`): relive mode as a setting, a window of
+days and one person or none, starred photos only, for a family to watch. It adds one page to §3 and §8
+and one rule on tiers. It changes no line, no envelope and no SPEC, and it adds nothing to the record's
+state.
+
+1. **Its script.** The cut's page carries one inline script, named by its SHA-256 hash in the page's
+   policy, as the relive page's is. It shows one slide at a time, the next every few seconds, pauses and
+   plays on the space bar, moves on the arrow keys, and asks the browser for full screen on a key or a
+   click. It fetches nothing (no `connect-src`) and writes nothing; images come from the server alone.
+2. **Its tiers** (as changed by the captain later on 16 December 2026: the laptop holds no record, ADR
+   0022, and opens the Library on the record's computer through Tailscale Serve). A cut reads tier 1,
+   and tier 2 only on the live page asked by the owner's own login through Tailscale Serve, the path
+   `logbook setup phone` names (`phone.reads`: the setting's tailnet name, the setting's
+   `Tailscale-User-Login`, never Funnel), from any of the owner's devices. Every other request is tier 1:
+   another login, another proxy, a Funnel request, and a browser on the record's own computer.
+   An export of a cut is tier 1 or refused: a static rendering whose gate would let tier 2 or 3 in is a
+   403, whatever `policy/crossing.json` allows. Because whose asking it is decides what it holds, a cut is
+   never built ahead, kept by its tag, or served from the build (`library_build.LIVE_PREFIXES`).
+3. **Its budget.** On the four synthetic years with 200 starred photos, the whole life renders in under 2
+   seconds cold, its page is under 20 KB plus 800 bytes a slide and its JSON under 700 bytes a slide.
+   `tests/test_relive_cut.py` fails above any of these.

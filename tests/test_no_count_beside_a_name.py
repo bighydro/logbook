@@ -18,26 +18,37 @@ from typing import Any
 import letter_record
 import pytest
 from dream_fortnight import DAYS, ENV, KARI, MODEL, OLA, W25, fake, fortnight, run_cli, week_answer
-from persona import OLA_ID, attendee, event, resolution, utc
+from four_years import BY_NAME as FOUR_YEARS_BY_NAME
+from four_years import NAMES as FOUR_YEARS_NAMES
+from four_years import TRONDHEIM
+from library_record import PHOTO_A, PHOTO_B, PHOTO_HOME, library_record
+from persona import OLA_ID, attendee, event, photo, resolution, utc
 
 from logbook.contrib import digest, dream, dream_week, letter, serve, week_paper
 from logbook.core import day as day_reader
-from logbook.core import drafts, figures, policy, speakers
+from logbook.core import drafts, figures, policy, speakers, stars
 from logbook.core.store import Logbook
 
 NAMES = ("Kari Nordmann", "Ola Nordmann", "Per Hansen", "Kari", "Ola")
 MONDAY_AFTER = "2026-06-22"  # the close of Sunday 21 June: both weeks are over
 SUNDAY = "2026-06-21"
 CALL_DAY, RECORDING_DAY = "2026-06-17", "2026-06-19"
-_ALT = "|".join(re.escape(n) for n in NAMES)
 # the guard: a digit, then nothing but a separator, then a name; or a name, then a separator, then a digit.
 # A separator is a space, a bracket of either kind (a wikilink's too), a colon, a semicolon, a times sign,
 # a hash, the middle dot, a comma, a dash, a bar, a slash, an arrow, a quote: what `figures.SEPARATORS` holds;
 # or nothing at all; and no boundary is asked of the name on either side, so a digit stuck to it
 # (`Ola Nordmann2`, `3Ola`) or through a separator that is a letter (`3xOla`) is beside it
 SEP = figures.SEPARATORS
-_WORD = rf"(?<![^\W\d_xX])(?:{_ALT})(?![^\W\d_xX])"  # in another case: a word, or by an `x`
-GUARD = re.compile(rf"(\d{SEP}(?:{_ALT}))|((?:{_ALT})\??{SEP}\d)|(?i:\d{SEP}{_WORD}|{_WORD}\??{SEP}\d)")
+
+
+def guard(names: Iterable[str]) -> re.Pattern[str]:
+    """The guard for these names (`GUARD` is the fortnight's)."""
+    alt = "|".join(re.escape(n) for n in names)
+    word = rf"(?<![^\W\d_xX])(?:{alt})(?![^\W\d_xX])"  # in another case: a word, or by an `x`
+    return re.compile(rf"(\d{SEP}(?:{alt}))|((?:{alt})\??{SEP}\d)|(?i:\d{SEP}{word}|{word}\??{SEP}\d)")
+
+
+GUARD = guard(NAMES)
 
 
 RAW = re.compile(r'<a class="raw"[^>]*>#\d+</a>')  # a row's link to its line as written: an address
@@ -46,7 +57,7 @@ TOOLTIP_END = re.compile(
 )  # an SVG tooltip is a text of its own, as the Day page's guard reads it
 
 
-def beside(texts: str | Iterable[str]) -> list[str]:
+def beside(texts: str | Iterable[str], names: re.Pattern[str] = GUARD) -> list[str]:
     """Every place in `texts` where a number stands beside a person's name (`GUARD`), the markup taken
     out first; a date and a clock time are numbers too, each read as one figure (`figures.CALENDAR`, so
     `8 June` is as near a name as `8`; the owner, 27 October: words between are fine, separators
@@ -60,7 +71,7 @@ def beside(texts: str | Iterable[str]) -> list[str]:
     for text in [texts] if isinstance(texts, str) else texts:
         unmarked = re.sub(r"<[^>]*>", " ", TOOLTIP_END.sub("\n", RAW.sub(" ", text)))
         for row in html.unescape(unmarked).splitlines():
-            if GUARD.search(figures.CALENDAR.sub("0", row)):
+            if names.search(figures.CALENDAR.sub("0", row)):
                 found.append(row.strip())
     return found
 
@@ -458,3 +469,62 @@ def test_the_day_s_events_say_their_time_after_a_word_and_a_digit_stuck_to_a_nam
     assert code == 0 and beside(out) == [], beside(out) or err
     code, out, err = run_cli("show", DINNER_DAY)
     assert code == 0 and "Ola Nordmann2" not in out, out + err
+
+
+# -- a cut of relive mode: its presets and every cut they link to -------------------------------------------
+
+
+def _cut_record(root: Path) -> Logbook:
+    """The four synthetic years with starred photos in three years: Bergen with Astrid and Ingrid
+    (January and February 2022), Oslo in June 2022, Trondheim with Bjørn and Jon (January 2023) and
+    with six people (14 October 2024). Nobody here exists."""
+    lb = library_record(root)
+    lb.append_many([photo(utc(day, "13:00"), TRONDHEIM) for day in ("2023-01-05", "2024-10-14")])
+    later = [line["id"] for line in Logbook(root).lines() if line["kind"] == "photo" and line["at"] > "2023"]
+    for ref in (PHOTO_A, PHOTO_B, PHOTO_HOME, *later):
+        stars.star(Logbook(root), ref)
+    return Logbook(root)
+
+
+CUT_NAMES = guard(FOUR_YEARS_NAMES)
+
+
+def test_no_cut_page_sets_a_number_beside_a_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`/relive/cut` offers its presets by name only (the desk, 16 December): no count of starred photos
+    beside a year with a person, and none on the opening slide of a cut that names one; the whole life
+    names nobody, so it may keep its count. Every cut the page links to, both presets, and a window of
+    days with a person, each asked by the owner (tiers 1 and 2), by anyone else (tier 1), and exported
+    at tier 1; and their JSON twins."""
+    root = tmp_path / "lb"
+    monkeypatch.setenv("LOGBOOK_HOME", str(root))
+    lb = _cut_record(root)
+    astrid = FOUR_YEARS_BY_NAME["Astrid Bakke"]["id"]
+
+    def href(path: str) -> str:
+        return path.lstrip("/") + ".html"
+
+    sites = {"live": serve.Site(lb), "export": serve.Site(lb, tiers=(1,), href=href)}
+    menu = sites["live"].respond("/relive/cut", "", owner=True)
+    assert menu.status == 200
+    page = menu.body.decode("utf-8")
+    assert "2022 with Astrid Bakke" in page and "2024 with Kristin Haugen" in page, "people to choose"
+    assert beside(page, CUT_NAMES) == [], beside(page, CUT_NAMES)
+    queries = [html.unescape(q) for q in re.findall(r'href="/relive/cut\?([^"]*)"', page)]
+    assert "preset=life" in queries and sum(q.startswith("preset=year&") for q in queries) >= 10, queries
+    queries += [f"from=2022-01-01&to=2022-12-31&person={astrid}", "from=2022-01-01&to=2024-12-31"]
+    for query in queries:
+        for where, site in sites.items():
+            for owner in (True, False) if where == "live" else (False,):
+                for path in ("/relive/cut", "/relive/cut.json"):
+                    r = site.respond(path, query, owner=owner)
+                    assert r.status == 200, (path, query, where, r.status)
+                    text = r.body.decode("utf-8")
+                    assert beside(text, CUT_NAMES) == [], (path, query, where, owner, beside(text, CUT_NAMES))
+    for query in queries:  # the twin of a cut that names a person counts nothing; the whole life may
+        twin = json.loads(sites["live"].respond("/relive/cut.json", query, owner=True).body)
+        named = twin["cut"]["person"] is not None
+        assert (twin["photos"] is None and twin["not_here"] is None) == named, (query, twin["photos"])
+    year = sites["live"].respond("/relive/cut", f"preset=year&year=2022&person={astrid}", owner=True)
+    assert "2022 with Astrid Bakke" in year.body.decode("utf-8"), "the slide still names its person"
+    for menu_ in (sites["export"].respond("/relive/cut", ""), sites["live"].respond("/relive/cut", "")):
+        assert beside(menu_.body.decode("utf-8"), CUT_NAMES) == []

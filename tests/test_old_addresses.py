@@ -443,6 +443,9 @@ AFTER_THE_TABLE = (
     "/videos/label/answer",
     "/videos/label.json",
     "/videos/file/0a1b",
+    "/relive/cut",
+    "/relive/cut.json",
+    "/relive/cut/map/2022-01-03.svg",
 )
 
 
