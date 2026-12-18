@@ -345,6 +345,45 @@ the day did not hold back, or one kept already, is refused and nothing is writte
 the page, `--keep` keeps the dream's pencil in ink. The door's `sign_day` takes neither `--keep` nor
 any of these: agents propose, you keep.
 
+## A journey in one act
+
+Going back through years of record, a fortnight away is fourteen evenings of `day sign`. A run signs a
+whole journey, or the home days between two, in one act (RFC 0034 amendment 5):
+
+```bash
+logbook show trips                                               # the journeys and their ids
+logbook day sign --journey trip:2022-01-03:2022-03-31 --dry-run  # every day: what it would write, nothing written
+logbook day sign --journey trip:2022-01-03:2022-03-31 --expect 7ab3c37c…   # sign exactly the pages the dry run showed
+logbook day sign --home-after trip:2022-01-03:2022-03-31         # the home days until the next journey
+logbook day sign --home-before trip:2022-11-03:2023-07-31        # the home days before it (the first stretch too)
+```
+
+- **Which days.** A journey runs from its first day away to its return day; a home stretch from the day
+  after one journey's return day to the day before the next one starts (from the record's first day,
+  before the first journey; up to yesterday, after the last). Today is never in a run.
+- **One signature per day.** Each day gets the signature `day sign DAY` writes over the same page: the
+  whole page but pencil on a first signature, and on a day signed before, what its signature confirmed
+  (a line added since stays unconfirmed), its dispositions and its note. One field more, `run`, says the
+  signature was written by a run, so a day read alone and a day signed in a run can be told apart; `show`
+  and `day` say `in a run`.
+- **Skipped days.** A day signed and unchanged since is skipped: a second line would say the same. A day
+  whose usual sources are not all in (*readiness*, below) is listed with what is missing and skipped,
+  unless you add `--include-unready`.
+- **The dry run.** `--dry-run` prints every day: sign, re-sign or skip and why, how many lines it would
+  confirm, how much pencil is left out, and on every day, a skipped one too, the promises and requests
+  made that day that are still open (or that none is).
+  A run closes none of them: settle them on that day alone (`--kept`, `--missed`, …). It ends with the
+  command that signs exactly these pages: `--expect DIGEST` refuses, writing nothing, when a page changed
+  since. `--json` gives the same as one object.
+- **What it refuses.** `--confirm` in every form, `--note`, the four dispositions, `--accept` and the keep
+  flags each speak for one page, so beside a run each is refused in one sentence; sign that day alone with
+  them, before or after. Two runs at once, or a run beside a day, are refused too, and `day reflect` takes no run.
+- **By hand.** A run is your own act: it signs only at a terminal. A schedule, a pipe or an agent's shell
+  is refused with nothing written, and no MCP tool runs it; the dry run runs anywhere.
+
+Everything is checked before the first line is written (the moment `--at` against every day, the digest),
+then every day is signed under one hold of the writer lock, in day order.
+
 ## Readiness: is the day all in?
 
 Before signing you want to know whether everything that usually arrives has arrived. The Day's

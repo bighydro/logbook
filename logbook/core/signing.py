@@ -32,7 +32,12 @@ And `at` is the moment the owner clicked, which on a phone is hours before the c
 given as an RFC 3339 moment with an offset or Z, checked by `moment` (not beyond five minutes in
 the future, for clock skew; not before the day signed starts in the record's zone, at its
 `day_start`, RFC 0036) and stored in UTC as every `at` is. Without `at` the signing moment is now,
-as before."""
+as before.
+
+Amendment 5, a journey signed in one act: a run (`logbook.contrib.sign_run`) writes one signature per
+day through `sign`, each with the optional `run`, `{kind, trip, first, last}`, so a reader tells a day
+read alone from a day signed in a run. Nothing else in the line differs, and the page digest does not
+cover it."""
 
 from __future__ import annotations
 
@@ -62,6 +67,8 @@ SHA256_HEX = 64
 NOTHING = "none"  # `--confirm none`: nothing on the page is a fact of the day (amendment 2)
 SKEW = timedelta(minutes=5)  # how far ahead of this clock the owner's clock may be (amendment 2)
 AT_EXAMPLE = "2026-06-09T19:30:00+02:00"
+RUN_KINDS = ("journey", "home")  # amendment 5: what a run signed, a journey or a home stretch
+RUN_KEYS = ("kind", "trip", "first", "last")
 _MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})\Z")
 
 
@@ -160,6 +167,7 @@ def sign(
     at: str | None = None,
     recorded_at: str | None = None,
     dispositions: Mapping[str, Sequence[str]] | None = None,
+    run: Mapping[str, str] | None = None,
 ) -> Line:
     """Sign `day`: one `signed-day/v1` line appended, nothing else touched. `confirm` names the
     lines confirmed, each a `seq` or an id of a line on the page (a line not on the page, or a
@@ -171,7 +179,8 @@ def sign(
     refused. `note` is one line. `at` is when the owner signed, an RFC 3339 moment with an offset
     or Z, stored in UTC (amendment 2: not beyond five minutes ahead of this clock, not before the
     day starts in the record's zone, at its `day_start`); now by default. When the day has a
-    standing signature the new line supersedes it. `SignError` says why a signature is refused.
+    standing signature the new line supersedes it. `run`, given by a run alone (amendment 5), is the
+    run's `{kind, trip, first, last}`, kept under `run`. `SignError` says why a signature is refused.
 
     The page is read and the line appended under one hold of the writer lock (`Logbook.writer`), and
     the head is read again before the append: when another writer moved it in between, the page
@@ -184,8 +193,12 @@ def sign(
             raise SignError("a note is one line; put the rest in a note/v1 line on the day")
         if not note:
             note = None
+    if run is not None:
+        problem = _run_problem(run)
+        if problem:
+            raise SignError(problem)
     with lb.writer():
-        return _sign(lb, day, confirm, note, at, recorded_at, dispositions)
+        return _sign(lb, day, confirm, note, at, recorded_at, dispositions, run)
 
 
 def _sign(
@@ -196,6 +209,7 @@ def _sign(
     at: str | None,
     recorded_at: str | None,
     dispositions: Mapping[str, Sequence[str]] | None,
+    run: Mapping[str, str] | None = None,
 ) -> Line:
     meta = lb.meta
     owner, tz = str(meta["owner_id"]), str(meta["timezone"])
@@ -218,6 +232,8 @@ def _sign(
         payload["note"] = note
     if earlier is not None:
         payload["supersedes"] = str(earlier["id"])
+    if run is not None:
+        payload["run"] = {key: str(run[key]) for key in RUN_KEYS}
     now = lb.meta
     if now["head"] != meta["head"]:
         raise HeadMoved(
@@ -429,7 +445,33 @@ def validate(payload: Mapping[str, Any]) -> list[str]:
                     problems.append(f"dispositions names {id_}, which is not in confirmed")
                 if value not in DISPOSITIONS:
                     problems.append(f"the disposition of {id_} is {value!r}; a line is {DISPOSITION_WORDS}")
+    if "run" in payload:
+        problem = _run_problem(payload["run"])
+        if problem:
+            problems.append(problem)
     return problems
+
+
+def _run_problem(run: object) -> str | None:
+    """Why `run` is not amendment 5's `{kind, trip, first, last}`; None when it is."""
+    shape = "run must be {kind, trip, first, last}: journey or home, a journey's id, and two days"
+    if not isinstance(run, Mapping) or set(run) != set(RUN_KEYS):
+        return shape
+    if run.get("kind") not in RUN_KINDS or not str(run.get("trip", "")).startswith("trip:"):
+        return shape
+    try:
+        first, last = parse_day(str(run["first"])), parse_day(str(run["last"]))
+    except ValueError:
+        return shape
+    return None if first <= last else shape
+
+
+def run_of(payload: Mapping[str, Any]) -> dict[str, str] | None:
+    """The run a signature was written by (amendment 5), or None: absent, or not of its shape."""
+    found = payload.get("run")
+    if not isinstance(found, Mapping) or _run_problem(found) is not None:
+        return None
+    return {key: str(found[key]) for key in RUN_KEYS}
 
 
 def dispositions_of(payload: Mapping[str, Any]) -> dict[str, str]:
@@ -474,7 +516,7 @@ def signed_json(
     matches: bool | None = None
     if lines is not None and isinstance(digest, str):
         matches = page_digest(day or str(payload.get("day")), tz, lines) == digest
-    return {
+    out = {
         "at": at,
         "at_local": _instant(at).astimezone(ZoneInfo(tz)).isoformat(timespec="seconds"),
         "line": str(signature["id"]),
@@ -487,6 +529,10 @@ def signed_json(
         "supersedes": payload.get("supersedes"),
         "dispositions": dispositions_of(payload),
     }
+    run = run_of(payload)
+    if run is not None:  # amendment 5: the key is there only on a signature a run wrote
+        out["run"] = run
+    return out
 
 
 def state_text(signed: dict[str, Any] | None) -> str:
@@ -495,7 +541,7 @@ def state_text(signed: dict[str, Any] | None) -> str:
     if signed is None:
         return "unsigned"
     when = str(signed["at_local"])[:16].replace("T", " ")
-    text = f"signed {when}"
+    text = f"signed {when}" + (", in a run" if signed.get("run") else "")
     return f"{text}, the page has changed since" if signed.get("page_matches") is False else text
 
 
@@ -511,6 +557,8 @@ def row_text(payload: dict[str, Any]) -> str:
     counts = counts_text(dispositions_of(payload))
     if counts:
         text = f"{text} · {counts}"
+    if run_of(payload) is not None:
+        text = f"{text} · in a run"
     note = payload.get("note")
     return f"{text} · {note}" if isinstance(note, str) and note else text
 

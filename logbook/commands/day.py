@@ -465,6 +465,31 @@ def day_arguments(sub: Subparsers) -> None:
             metavar="ID,ID",
             help=f"sign: the commitments {meaning}, by seq or id; each is confirmed by that",
         )
+    run = s.add_argument_group(
+        "a run",
+        "`day sign` with one of these in place of the day signs every day of a journey, or the home days"
+        " between two, by hand at a terminal: one signature per day, each saying it was written by a run"
+        " (RFC 0034 amendment 5); --dry-run lists them and writes nothing",
+    )
+    run.add_argument(
+        "--journey", metavar="ID", help="the journey's days, first day to return day (trip:FIRST:LAST)"
+    )
+    run.add_argument(
+        "--home-after", metavar="ID", help="the home days after that journey, up to the next one"
+    )
+    run.add_argument(
+        "--home-before", metavar="ID", help="the home days before that journey, from the one before"
+    )
+    run.add_argument(
+        "--include-unready",
+        action="store_true",
+        help="sign a day whose usual sources are not all in too (else it is listed and skipped)",
+    )
+    run.add_argument(
+        "--expect",
+        metavar="DIGEST",
+        help="sign only if the pages are those the dry run printed this digest for",
+    )
     s.add_argument("--text", metavar="TEXT", help="reflect: the reflection, typed")
     s.add_argument(
         "--audio",
@@ -499,7 +524,7 @@ def day_arguments(sub: Subparsers) -> None:
     s.add_argument(
         "--dry-run",
         action="store_true",
-        help="reflect: print the reflection and its proposals; write nothing",
+        help="reflect: print the reflection and its proposals; sign with a run: list its days; write nothing",
     )
     s.add_argument(
         "--intention",
@@ -690,6 +715,75 @@ def _confirm(a: argparse.Namespace) -> tuple[list[str] | None, bool]:
     return sign_again.confirmation(entries, bool(_dispositions(a)))
 
 
+RUN_FLAGS = (("--journey", "journey"), ("--home-after", "home_after"), ("--home-before", "home_before"))
+
+
+def at_terminal() -> bool:
+    """Whether the owner is at the keyboard: a run signs only so (RFC 0034 amendment 5)."""
+    return sys.stdin.isatty()
+
+
+def _runs(a: argparse.Namespace) -> list[tuple[str, str]]:
+    """The run flags given, as (flag, the journey's id)."""
+    return [(flag, str(getattr(a, dest))) for flag, dest in RUN_FLAGS if getattr(a, dest, None) is not None]
+
+
+def _sign_run(lb: Logbook, a: argparse.Namespace) -> None:
+    """`day sign --journey ID | --home-after ID | --home-before ID [--dry-run] [--at RFC3339]
+    [--include-unready] [--expect DIGEST] [--json]` (RFC 0034 amendment 5, `logbook.contrib.sign_run`):
+    every day of a journey, or the home days between two, signed in one act, one signature per day
+    with `run` in it; a day signed and unchanged, and one not ready, listed and skipped. Every flag that
+    reads one page is refused beside it; it signs only at a terminal, and the dry run anywhere."""
+    from ..contrib import sign_run
+
+    given = _runs(a)
+    if len(given) > 1 or a.signed_day is not None:
+        print(
+            "day sign: one run per act, and no day beside it: --journey, --home-after or --home-before ID",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    flag, ref = given[0]
+    one_page = [
+        f for f, dest in (("--confirm", "confirm"), ("--note", "note")) if getattr(a, dest) is not None
+    ]
+    one_page += [f"--{value}" for value in _dispositions(a)]
+    one_page += [f for f in _reflect_flags(a) if f != "--dry-run"]
+    one_page += keep_sign.given(a)
+    if one_page:
+        print(
+            f"day sign: {_listed(one_page)} speak for one day's page, so they are refused beside a run;"
+            " sign that day alone with them, before or after the run",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if not a.dry_run and not at_terminal():
+        print(
+            "day sign: a run is signed by hand, at a terminal, never by a schedule or an agent; nothing was"
+            " signed (`--dry-run` lists it anywhere)",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    how = flag.removeprefix("--")
+    try:
+        policy.refuse_bad_owner(lb.root, "nothing is signed")
+        airports = _airports(a.airports)
+        if a.dry_run:
+            run = sign_run.plan(lb, how, ref, include_unready=a.include_unready, airports=airports)
+        else:
+            run = sign_run.sign(
+                lb, how, ref, at=a.at, expect=a.expect, include_unready=a.include_unready, airports=airports
+            )
+    except ValueError as e:  # RunError, SignError, a moment that is not one
+        print(f"day sign: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        print(json.dumps(run.to_json(), indent=2, ensure_ascii=False))
+        return
+    for text in sign_run.rows(run, written=not a.dry_run):
+        print(text)
+
+
 def _day_sign(lb: Logbook, a: argparse.Namespace) -> None:
     """`day sign YYYY-MM-DD [--note TEXT] [--confirm ID,ID|all|none] [--at RFC3339] [--kept ID,ID]
     [--missed ID,ID] [--dropped ID,ID] [--carried ID,ID]` (RFC 0034 and its amendments,
@@ -703,6 +797,16 @@ def _day_sign(lb: Logbook, a: argparse.Namespace) -> None:
     dispositions and its note, what is typed winning; a line added since stays unconfirmed. Only the
     owner signs: here, or through the MCP tool `sign_day` when the owner's policy allows it by name
     (ADR 0022), which signs through the same `sign_again` and `signing.sign`."""
+    if _runs(a):
+        _sign_run(lb, a)
+        return
+    alone = [f for f, given in (("--include-unready", a.include_unready), ("--expect", a.expect)) if given]
+    if alone:
+        print(
+            f"day sign: {_listed(alone)} belong to a run: --journey, --home-after or --home-before ID",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     if a.signed_day is None or a.signed_day == signing_verb:
         print("day sign: the day, YYYY-MM-DD, is needed: logbook day sign 2026-06-09", file=sys.stderr)
         sys.exit(2)
@@ -901,6 +1005,13 @@ def _day_reflect(lb: Logbook, a: argparse.Namespace) -> None:
     dispositions in the signature, at `--at` (when the owner spoke) or now; a day signed already is
     signed again, keeping what its standing signature said. Every number and every flag is checked
     before anything is written; with no input and no draft, the reflection on the day is the one read."""
+    run = [flag for flag, _ in _runs(a)]
+    run += [f for f, given in (("--include-unready", a.include_unready), ("--expect", a.expect)) if given]
+    if run:  # RFC 0034 amendment 5: `day reflect` takes no run
+        _refuse(
+            f"{_listed(run)} belong to a run, which `day reflect` takes none of; a run is"
+            " `day sign --journey`, `--home-after` or `--home-before ID`"
+        )
     if a.signed_day is None or a.signed_day == REFLECT_VERB:
         _refuse('the day, YYYY-MM-DD, is needed: logbook day reflect 2026-06-09 --text "..."')
     signs = [
