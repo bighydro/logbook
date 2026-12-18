@@ -1457,7 +1457,7 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     t = thread(site, found, near, RECENT, words=True)
     from . import together  # it reads this module: imported here, never at this one's import
 
-    shared = together.read(site, p.entity)
+    shared = together.places_of(site, p.entity)  # no line read: the people are read already
     at = params.get("at") or None
     out = [
         '<div class="door-people one">\n',

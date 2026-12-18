@@ -132,8 +132,10 @@ def test_the_person_page_lists_the_journeys_you_shared_each_opening_relive_from_
     assert winter["days"] == [d for d in A_DAYS if FIRST <= d <= LAST]
     assert winter["relive"] == f"{RELIVE}?with={ASTRID['id']}"
     assert [p["id"] for p in winter["photos"]] == [PHOTO_A], "its starred photos of your days together"
-    page = _page(_site(lb), f"/people/{ASTRID['id']}")
-    assert "<h2>Journeys together</h2>" in page
+    person = _page(_site(lb), f"/people/{ASTRID['id']}")
+    assert "<h2>Journeys together</h2>" in person
+    assert f'href="/people/{ASTRID["id"]}/journeys"' in person, "their own page: the person's reads no line"
+    page = _page(_site(lb), f"/people/{ASTRID['id']}/journeys")
     assert f'href="{RELIVE}?with={ASTRID["id"]}"' in page
 
 
@@ -164,6 +166,7 @@ def test_no_number_stands_beside_a_name_anywhere_on_it(lb: Logbook) -> None:
     for site in (_site(lb), _site(lb, tiers=(1, 2))):
         for path, query in (
             (f"/people/{ASTRID['id']}", ""),
+            (f"/people/{ASTRID['id']}/journeys", ""),
             (f"/people/{ASTRID['id']}/together.json", ""),
             (RELIVE, f"with={ASTRID['id']}"),
             (f"{RELIVE}.json", f"with={ASTRID['id']}"),
@@ -179,6 +182,7 @@ def test_a_tier_3_person_is_nowhere_on_a_page_that_reads_below_it(lb: Logbook) -
     gated = _site(lb, tiers=(1, 2))
     assert gated.respond(f"/people/{PER['id']}", "").status == 404
     assert gated.respond(f"/people/{PER['id']}/together.json", "").status == 404
+    assert gated.respond(f"/people/{PER['id']}/journeys", "").status == 404
     assert gated.respond(RELIVE, f"with={PER['id']}").status == 404
     for path, query in ((f"/people/{ASTRID['id']}", ""), (RELIVE, f"with={ASTRID['id']}")):
         assert "Hemmelig" not in _page(gated, path, query)
@@ -274,7 +278,7 @@ def test_the_page_reads_its_moments_once_for_the_record_as_it_stands(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = _site(lb)
-    _page(site, f"/people/{ASTRID['id']}")
+    _page(site, f"/people/{ASTRID['id']}/journeys")
     calls: list[str] = []
     real = together._journeys
 

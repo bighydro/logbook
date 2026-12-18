@@ -1339,8 +1339,10 @@ resolution lines bind to them). `?at=DAY` marks that day's moment.
 
 **Moments with a person.** A person's page (`/people/ID`) also shows what you shared:
 
-- **Journeys together**: each journey that holds a day together, newest first, with those days and the
-  journey's starred photos of them. Each opens relive from their side (`?with=ID`, above).
+- **Journeys together**: a link to `/people/ID/journeys`, each journey that holds a day together, newest
+  first, with those days and the journey's starred photos of them. Each opens relive from their side
+  (`?with=ID`, above). It is a page of its own because it reads the journeys, and a person's page reads
+  no line once the people are read.
 - **Places together**: the places of your days together, each a numbered pin on your map file
   (`/people/ID/places.svg`) when it holds them all, else on a plain canvas, with a list naming each pin.
 - **Anniversaries**: as before, the days together a whole number of years before a day of the coming

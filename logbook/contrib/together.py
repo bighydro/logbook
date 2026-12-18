@@ -29,7 +29,7 @@ from urllib.parse import quote
 
 from ..core import day_start, keepers, places, reading, stars
 from ..core.store import retractions
-from . import day_photos, door_people, journeys, people_drift, person_page, relive
+from . import day_photos, door_people, doors, journeys, people_drift, person_page, relive
 from .map import MapError, map_file
 from .map.pmtiles import PMTiles
 
@@ -40,6 +40,10 @@ READER = "together"
 PHOTO = "photo"
 PHOTOS_SHOWN = 6  # a journey's starred photos shown on the person's page; the rest are counted
 YEARS = ("a year", "two years", "three years", "four years", "five years")  # said in words up to five
+
+
+def journeys_path(entity: str) -> str:
+    return f"/people/{quote(entity, safe='')}/journeys"
 
 
 def twin_path(entity: str) -> str:
@@ -71,6 +75,13 @@ def days_with(site: Site, entity: str) -> tuple[dict[str, str], list[str]]:
     what relive mode plays from their side. `people.PersonError` for nobody the page names."""
     person, _stays, days, _today = _shared(site, entity)
     return {"id": person.entity, "name": person.name}, [str(d["day"]) for d in days]
+
+
+def places_of(site: Site, entity: str) -> dict[str, Any]:
+    """The person and the places of your days together, from the people the page has read already (no line
+    of the record is read): what their page itself shows (`door_people.page_person` reads a line at most)."""
+    person, stays_, _days, _today = _shared(site, entity)
+    return {"person": {"id": person.entity, "name": person.name}, "places": _places(stays_)}
 
 
 def read(site: Site, entity: str) -> dict[str, Any]:
@@ -204,7 +215,7 @@ def _on_the_map(site: Site, found: Sequence[Mapping[str, Any]]) -> bool:
 def map_svg(site: Site, entity: str) -> str:
     """The places together on the map file. `MapError` with one sentence when there is none to draw on, or
     it will not draw them."""
-    found = read(site, entity)["places"]
+    found = places_of(site, entity)["places"]
     if not found:
         raise MapError("no place together to draw")
     return relive.map_of(site.lb, _pins(found))
@@ -227,8 +238,30 @@ def said(a: Mapping[str, Any], today: str) -> str:
 
 
 def sections(site: Site, data: Mapping[str, Any]) -> str:
-    """Two sections of the person's page, the journeys and the places together; `occasions_html` the third."""
-    return _journeys_html(site, data) + _places_html(site, data)
+    """Two sections of the person's page (`places_of`): the way to the journeys you shared, which have a
+    page of their own (`journeys_path`: they read the journeys, and the person's page reads no line), and
+    the places together. The occasions are said in its Anniversaries (`said`)."""
+    entity = str(data["person"]["id"])
+    link = door_people._link(site, "The journeys you shared", journeys_path(entity), "pill")
+    return (
+        '<section class="part"><h2>Journeys together</h2>\n'
+        f'<p class="pills">{link}</p>\n'
+        '<p class="fact">Each opens relive from their side: only your days together.</p>\n</section>\n'
+        + _places_html(site, data)
+    )
+
+
+def journeys_page(site: Site, entity: str) -> str:
+    """`/people/ID/journeys`: every journey you shared with them, newest first (`read`)."""
+    data = read(site, entity)
+    name = str(data["person"]["name"])
+    back = door_people._link(site, f"← {escape(name)}", door_people.person_path(entity), "back mono")
+    body = (
+        f'<div class="door-people one">\n<p>{back}</p>\n<h1>Journeys you shared</h1>\n'
+        f'<p class="last">With {escape(name)}, newest first.</p>\n'
+        f"{_journeys_html(site, data)}</div>\n"
+    )
+    return doors.page(site, doors.PEOPLE, f"Journeys with {name}", body, style_=door_people.STYLE)
 
 
 def _journeys_html(site: Site, data: Mapping[str, Any]) -> str:
