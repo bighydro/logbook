@@ -41,3 +41,12 @@ case aside and numbers as E.164, and is read again when `policy/owner.json` chan
 §3.2 changes: the owner's identities stay as SPEC 3.2.2 says, refs compared as written; a person named
 with the owner's name and no identifier of the owner's is named by `doctor`, not left out, since
 leaving out by name is a SPEC change.
+
+**Amended the same day** (the brief's items 6 to 9). Service senders, group chats and bots are not
+proposed as people: a reading, never a line, which the `service-sender` class switches. A plus-alias of
+the owner's address is the owner's where a case variant already was (the observed table), and nowhere
+else. Every line a rule, `--create-above`, a merge or a review wrote is undone by one retraction, `people
+detach`, and a pair whose accepted line was retracted is never accepted by a rule again: what the owner
+took back stays theirs to decide. Birthdays from the owner's contacts and names for the nameless are
+restatements of a person's own resolution line (RFC 0006 rule 4), and an organisation made by `people tidy
+--move` is a `company` resolution: no profile changes.

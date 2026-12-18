@@ -20,3 +20,18 @@
   the review queue, the merge proposals and the priority ranking so `people review`, `people merge` and
   `people --priority` answer from them while the head and the day stand, and writes the Today page's
   line, `people: n placed by the rules, m for you`, to `state/people-today.json`.
+- `people review --auto` has a yes class more, `work-address` (an address spelling the person's first name
+  at a domain where they have another), and its `service-sender` class knows `notify`, `invite`, `jira`,
+  `reply+…` and the relay and invitation services' domains. A middle name, `Surname, First`, an address
+  that spells a name and a work address are evidence in the queue, so those pairs are proposed at all.
+- Service senders and newsletters, group chats and bots are no longer proposed as people: they are
+  counted as organisations, groups and agents (`not people, never proposed`). An owner's plus-alias is
+  the owner's and never observed.
+- `people review --create-above DAYS --since YEAR [--dry-run]` makes a person of each often-seen, named
+  identifier nobody is proposed for, with a random sample of twenty to check; `--from-google` writes the
+  birthdays your Google contacts hold, with anything that writes.
+- `people detach IDENTIFIER [--from NAME]`, one retraction that undoes a placement or an alias; no rule
+  accepts a detached pair again.
+- `people tidy [--dry-run] [--move ID...] [--name]` lists what looks like an organisation, a boat or a
+  place, the people named only by their id and those holding one of your identifiers; `--move` makes an
+  organisation of one, `--name` names the nameless.

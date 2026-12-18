@@ -20,6 +20,8 @@ logbook people +447700900001            # a phone number
 logbook people provider_id:immich:f_01  # any ref as kind:value; the entity id works too
 logbook people --priority               # everyone heard in the last year, ranked, with the score
 logbook people review                   # who the sources saw that the record has not placed
+logbook people detach liv@example.org   # one line that undoes a placement or an alias
+logbook people tidy --dry-run           # what looks like an organisation, a boat or a place
 logbook people drift                    # many days together once, no real contact for a year
 logbook people nearby Bergen            # who has been seen within 50 km of Bergen
 logbook people nearby --days 2026-12-19 2026-12-23   # who is where you have planned to be
@@ -100,8 +102,8 @@ lines that name them included, so it is 2 in practice and 3 when a transcript wa
   `aboard <asset>`, or the coordinates with `near <place>, x km` or the city of the nearest large
   airport, as the rollups label an unnamed place.
 - **Birthday**: when a standing resolution line of one of their refs carries one under
-  `payload.extra.birthday`, as `YYYY-MM-DD` or `--MM-DD` (a year unknown), printed as stored. A
-  contacts adapter that reads the card's birthday writes it there; none does yet.
+  `payload.extra.birthday`, as `YYYY-MM-DD` or `--MM-DD` (a year unknown), printed as stored.
+  `people review --from-google` writes it there from your Google contacts ([birthdays](#names-from-google-contacts)).
 - **Last real contact**: the latest of a message (either way), an answered call, or a day
   together, with how (`message`, `call`, `meeting`; on one day a meeting is named first). A mail is
   a channel and never a real contact: a newsletter is a mail too, and the record cannot tell it from
@@ -345,21 +347,22 @@ logbook people review --auto --json      # each proposal's decision and rule, an
 ```
 people review --auto --dry-run · 28 proposals
   yes      18  same-name 15 · surname-first 1 · middle-name 1 · email-spells-name 1
-  no        7  service-sender 1 · name-for-many 3 · role-mailbox 1 · address-for-several 2
+  no        6  name-for-many 3 · role-mailbox 1 · address-for-several 2
   for you   3  ambiguous 2 · none 1
-nothing written: `people review --auto` accepts the 18, rejects the 7; 3 stay for you in `people review`
+not people, never proposed: organisation 1
+nothing written: `people review --auto` accepts the 18, rejects the 6; 3 stay for you in `people review`
 ```
 
 The file names the rule classes switched on; a class not listed is off:
 
 ```json
 {
-  "yes": ["same-name", "surname-first", "middle-name", "email-spells-name"],
+  "yes": ["same-name", "surname-first", "middle-name", "email-spells-name", "work-address"],
   "no": ["owner", "service-sender", "name-for-many", "role-mailbox", "address-for-several"],
   "many": 3,
   "service": ["noreply", "no-reply", "notifications", "mailer-daemon", "newsletter"],
   "role": ["accounting", "sales", "office", "info", "support", "billing"],
-  "service_domains": []
+  "service_domains": ["hubspot.com", "substack.com", "e-junkie.com", "greenvelope.com", "evite.com"]
 }
 ```
 
@@ -370,9 +373,13 @@ that is not this shape stops the run before anything is decided.
 **No**, tried first; one is enough, whatever a yes says:
 
 - `owner`: an identifier or a shown name is yours (`policy/owner.json`, `owner_emails`), an address
-  case aside, a number as E.164, a handle with or without its service.
-- `service-sender`: an address whose local part is a service's (`noreply`, `notifications`, …), or
-  whose domain is in `service_domains`.
+  case aside and without its `+tag` (`ines.nordmann+shop@` is `ines.nordmann@`), a number as E.164, a
+  handle with or without its service. An identifier of yours is never observed in the first place.
+- `service-sender`: an address whose local part is a service's (`noreply`, `notify`, `invite`, `jira`,
+  `reply+…`, `notifications`, …), whose domain is in `service_domains`, or whose domain has `hubspot`,
+  `substack`, `e-junkie`, `greenvelope` or `mailchimp` as one of its parts: a notifier, relay or
+  invitation service, which shows whoever acted as its name. With this class on, such a sender is not
+  proposed at all ([not people](#not-people)); off, it is proposed and yours to decide.
 - `name-for-many`: an observed person proposed for `many` people or more: one address shown under many
   names, as a network writes "Ola via Network" for each.
 - `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
@@ -389,13 +396,69 @@ that is not this shape stops the run before anything is decided.
   (`Pål A. Eriksen` is `Pål Eriksen`).
 - `email-spells-name`: the address's local part is the first name or its initial and the surname
   (`sara.lunde@`, `slunde@`, `s_lunde+boat@`).
+- `work-address`: an address at a domain where the person has another address, spelling their first
+  name, or first name and surname (`liv@` beside `liv.berg@` at the same domain), never at a public mail
+  domain (`gmail.com`, `icloud.com`, …).
+
+The queue proposes these pairs in the first place: a shown name with a middle name or the surname first,
+an address that spells a name (`+20`, `astrid.bakke@… spells Astrid Bakke`, with no name shown at all) and
+a work address (`+30`, `work address liv@… beside liv.berg@…`) are evidence of their own.
 
 **For you**: an observed person two yeses would place with two people (two people of one name:
-`ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first), a Google
-contact's new person (`contact`), and everything no rule speaks for (`none`).
+`ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first, and the rules
+decide it once they are one), a Google contact's new person (`contact`), a pair whose accepted line you
+retracted with [`people detach`](#detach) (`detached`: no rule accepts it again), and everything no rule
+speaks for (`none`).
 
 The 06:00 close reads the queue once a day ([built ahead](#built-ahead)); once `policy/review.json`
 exists, it also places by it, as `--auto` would.
+
+### Not people
+
+A sender who is no person is not proposed as one: a service sender (above, while `service-sender` is
+on) or newsletter is an **organisation**, a group chat (a WhatsApp group id, `…@g.us`) a **group**, a bot
+(a handle ending in `bot`, a name whose last word is `Bot`, a sender `policy/agents.json` names) an
+**agent**. `people review` and `--auto` count them in one line, `not people, never proposed:
+organisation 2 · group 1 · agent 1`, and `--json` under `not_people`. Nothing is written and nothing
+deleted: it is a reading, and a rule you change lets them back.
+
+### New people by a rule
+
+`people review --create-above DAYS --since YEAR [--dry-run] [--json]` makes a person of each observed
+person nobody is proposed for, who shows a name, has an identifier a line can carry, is no service, role
+mailbox or yours, and was seen on at least DAYS days since 1 January of YEAR: one `resolution/v1` per
+identifier, a new entity, the name shown most as the label, `extra.created_by` the rule. It prints a
+random sample of twenty, the same twenty for the same head, to check:
+
+```
+would create 1 person seen on 10+ days since 2026; nothing written
+a random sample of 1, to check:
+  Sofie Lie  sofie.lie@example.org · 12 days · 2026-03-01 – 2026-03-12
+```
+
+### Detach
+
+`people detach IDENTIFIER [--from NAME] [--json]` undoes a placement or an alias that `people review`,
+`--auto`, `--create-above` or `people merge` wrote: one retraction (RFC 0003) of the line standing for
+the identifier (an address, a `+` number or `kind:value`). The line it superseded stands again, if any:
+a merged person's address is theirs again. With `--from NAME` (a label or an entity id) the identifier
+must be that person's now, or nothing is written. No rule accepts a detached pair again.
+
+```
+detached liv@example.org from Liv Berg: 1 line (seq 4120); nobody's now, and no rule places it again
+```
+
+### Tidy
+
+`people tidy [--dry-run] [--move ID...] [--name] [--json]` lists the people to look at again: those
+holding an identifier of yours spelled another way (`holds yours`, with `people detach` to undo it),
+those named only by their id (`named by id only`, with the name their identifiers give: the name shown
+most where they were seen, else an address spelling two words), and those whose label reads as an
+**organisation** (`AS`, `GmbH`, `Club`, `Hotel`, …), a **boat** (`SY`, `Yacht`, …) or a **place**
+(`Marina`, `Harbour`, …). `--move ID...` makes an organisation of a listed one: a `company` resolution
+per ref (RFC 0006), so it leaves `people` and is among the orgs. A boat or a place has no resolution type
+yet and stays a person until it is in `assets.json` or `places.json`. `--name` gives the nameless the name
+proposed. `--dry-run` writes nothing.
 
 ### Review as a document
 
@@ -513,8 +576,14 @@ What a contact does in the queue:
   one group with what they share, `J. Holm ↔ Jakob Holm: same email jakob.holm@example.org`, to merge
   in Google Contacts (*Merge & fix*): the key only reads, and a contact is not the record's to merge.
 
-Nothing is merged on its own: every proposal waits for `--accept`, `--all-above` or `--reject`, as
-any other does. Rejecting a contact's proposal writes no line, since the contact is not in the
+**Birthdays.** A contact with a birthday (the contacts book; other contacts carry none) that holds an
+address or a number of exactly one person who has no birthday yet gives them one: one `resolution/v1`
+for their own ref, the standing line restated with `extra.birthday` (`YYYY-MM-DD`, or `--MM-DD` with no
+year), when `--from-google` goes with something that writes (`--auto`, `--accept`, `--reject`,
+`--all-above`, `--apply-review`); with `--auto --dry-run` they are counted.
+
+Nothing is merged on its own: every proposal waits for `--accept`, `--all-above`, `--reject` or a rule,
+as any other does. Rejecting a contact's proposal writes no line, since the contact is not in the
 record: its id, a digest that names no one, is kept in `state/google-contacts-review.json` and it is
 not proposed again; delete the file and it comes back.
 
