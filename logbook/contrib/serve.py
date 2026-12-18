@@ -224,6 +224,7 @@ from . import (
     shelf_promises,
     spend,
     timeline_page,
+    together,
     trip_page,
     week_close,
     week_page,
@@ -293,8 +294,13 @@ RELIVE_MAP = re.compile(
 CUT_PATH = "/relive/cut"  # a cut of relive mode, its presets when it names none (`relive_cut`)
 CUT_TWIN = "/relive/cut.json"  # the same cut as JSON
 CUT_MAP = re.compile(r"^/relive/cut/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$")  # a day's map in a cut
-RELIVE_BACK = re.compile(_RELIVE + r"\?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$")  # where a star on it returns
+RELIVE_BACK = re.compile(  # where a star on it returns: a day of it, from a person's side or the owner's
+    _RELIVE + r"\?(?:with=[A-Za-z0-9._:-]+&)?day=[0-9]{4}-[0-9]{2}-[0-9]{2}\Z"
+)
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
+PERSON_JOURNEYS_PATH = re.compile(r"^/people/([^/]+)/journeys$")  # the journeys you shared (`together`)
+PERSON_TOGETHER = re.compile(r"^/people/([^/]+)/together\.json$")  # what you shared, as JSON (`together`)
+PERSON_PLACES = re.compile(r"^/people/([^/]+)/places\.svg$")  # the places together on the map file
 PLACE_PATH = re.compile(r"^/places/([^/]+)$")  # a named place, by its id (`door_places`, RFC 0047 §4.4)
 ORG_PATH = re.compile(r"^/org/([^/]+)$")  # a named org, by entity id (RFC 0037 §11)
 IDEA_PATH = re.compile(r"^/idea/([^/]+)$")  # a named idea, by entity id (RFC 0037 §11)
@@ -916,6 +922,8 @@ class Site:
         params = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
         if RELIVE_TWIN.match(path) is not None or RELIVE_MAP.match(path) is not None:
             return self._relive_file(path, params, etag)
+        if PERSON_TOGETHER.match(path) is not None or PERSON_PLACES.match(path) is not None:
+            return self._together_file(path, etag)
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
@@ -933,7 +941,9 @@ class Site:
             path == "/life" or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
-        if path == "/people" or PERSON_PATH.match(path) is not None:  # People (`door_people`): its fonts
+        if (
+            path == "/people" or PERSON_PATH.match(path) or PERSON_JOURNEYS_PATH.match(path)
+        ):  # People: its fonts
             csp = doors.CSP
         if path == door_ask.PATH:  # Ask: its fonts from here, nothing else
             csp = doors.CSP
@@ -1967,6 +1977,9 @@ class Site:
             and RELIVE_TWIN.match(path) is None
             and RELIVE_MAP.match(path) is None
             and PERSON_PATH.match(path) is None
+            and PERSON_JOURNEYS_PATH.match(path) is None
+            and PERSON_TOGETHER.match(path) is None
+            and PERSON_PLACES.match(path) is None
             and PLACE_PATH.match(path) is None
             and ORG_PATH.match(path) is None
             and door_gear.ORG_PATH.match(path) is None
@@ -2314,13 +2327,17 @@ class Site:
         if (m := JOURNEY_PATH.match(path)) is not None:
             return self.page_journey(m.group(1), m.group(2))
         if (m := RELIVE_PATH.match(path)) is not None:
-            return self.page_relive(m.group(1), m.group(2), params.get("day") or None)
+            return self.page_relive(
+                m.group(1), m.group(2), params.get("day") or None, params.get("with") or None
+            )
         if path == "/relive/cut":  # CUT_PATH: a cut of relive mode, or its presets
             return self.page_cut(params)
         if path == "/people":
             return self.page_people(params)
         if (m := PERSON_PATH.match(path)) is not None:
             return self.page_person(unquote(m.group(1)), params)
+        if (m := PERSON_JOURNEYS_PATH.match(path)) is not None:
+            return together.journeys_page(self, unquote(m.group(1)))
         if path == "/manifest":
             asked = params.get("portfolio") or ""
             return self.page_manifest(params.get("page") or "1", asked if asked.strip() else None)
@@ -4197,9 +4214,10 @@ class Site:
 
     # -- /journeys/FIRST/LAST/relive ------------------------------------------------------------------------
 
-    def _relive(self, start: str, end: str, day: str | None) -> dict[str, Any]:
-        """One day of the journey from `start` to `end` (`relive.read`), its reading shared between its days;
-        `NotFound` for no journey there or a day not one of its days."""
+    def _relive(self, start: str, end: str, day: str | None, with_: str | None = None) -> dict[str, Any]:
+        """One day of the journey from `start` to `end` (`relive.read`), its reading shared between its days,
+        from the side of the person `with_` names when it names one; `NotFound` for no journey there, a day
+        not one of its days, or a person with you on none of them."""
         ref = f"trip:{start}:{end}"
         try:
             found = self.shared(
@@ -4207,10 +4225,11 @@ class Site:
             )
             if found[1].id != ref:
                 raise ValueError(f"the journey there is {found[1].id}")
-            return relive.read(self.lb, ref, day, self.airports, self.tiers, found=found)
+            side = None if with_ is None else together.days_with(self, with_)
+            return relive.read(self.lb, ref, day, self.airports, self.tiers, found=found, with_=side)
         except stays.SettingsError:
             raise
-        except ValueError as e:
+        except ValueError as e:  # a person the page does not name is a PersonError, a ValueError too
             raise NotFound(f"no journey to relive at /journeys/{start}/{end}: {e}") from e
 
     def _relive_file(self, path: str, params: Mapping[str, str], etag: str | None) -> Response:
@@ -4225,7 +4244,9 @@ class Site:
             else:
                 m = RELIVE_TWIN.match(path)
                 assert m is not None
-                data = self._relive(m.group(1), m.group(2), params.get("day") or None)
+                data = self._relive(
+                    m.group(1), m.group(2), params.get("day") or None, params.get("with") or None
+                )
                 body, kind = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), JSON_TYPE
         except NotFound as e:
             return self._error(404, str(e))
@@ -4238,34 +4259,63 @@ class Site:
             self._keep(etag, response)
         return response
 
-    def page_relive(self, start: str, end: str, day: str | None) -> str:
+    def _together_file(self, path: str, etag: str | None) -> Response:
+        """A person's two files beside their page: what you shared as JSON (`together.json`,
+        `together.read`) and the places together on the map file (`places.svg`, `together.map_svg`),
+        each kept by its tag as a page is; a 404 for a person the page's gate does not name."""
+        twin = PERSON_TOGETHER.match(path)
+        found = twin or PERSON_PLACES.match(path)
+        assert found is not None
+        entity = unquote(found.group(1))
+        try:
+            if twin is not None:
+                data = together.read(self, entity)
+                body, kind = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), JSON_TYPE
+            else:
+                body, kind = together.map_svg(self, entity).encode("utf-8"), SVG_TYPE
+        except people.PersonError as e:
+            return self._error(404, f"no page at {path}: {e}")
+        except MapError as e:
+            return self._error(404, f"no map at {path}: {e}")
+        except (stays.SettingsError, day_start.DayStartError) as e:
+            return self._error(500, str(e))
+        response = Response(200, body, f"{kind}; charset=utf-8", etag=etag)
+        if etag is not None:
+            self._keep(etag, response)
+        return response
+
+    def page_relive(self, start: str, end: str, day: str | None, with_: str | None = None) -> str:
         """One day of a journey played back (`relive.read`): the day's track on the map file, or on a
         plain canvas and why; its photos numbered as their pins are, each loaded with its day from
         `/photo/ID` and starred from here; the people confirmed, the proposed ones apart in grey; the
         day's draft in pencil. The day before and the day after are links (`rel="prev"`, `rel="next"`),
-        which the page's one script follows on an arrow key or a swipe (`relive.SCRIPT`)."""
-        data = self._relive(start, end, day)
+        which the page's one script follows on an arrow key or a swipe (`relive.SCRIPT`). With `with_`, the
+        journey from that person's side: only your days together, and every link keeps to them."""
+        data = self._relive(start, end, day, with_)
         d = data["day"]
         here = f"/journeys/{start}/{end}/relive"
+        person = data["with"]  # by their canonical id, however the address named them
+        side = f"with={quote(str(person['id']), safe='')}&" if person else ""
         named = data["name"]
         title = escape(named["text"]) if named else _dates(f"{data['start']} {EN_DASH} {data['end']}")
         weekday = date.fromisoformat(d["day"]).strftime("%A")
         pager = []
         if d["previous"]:
-            href = self.href(f"{here}?day={d['previous']}")
+            href = self.href(f"{here}?{side}day={d['previous']}")
             pager.append(f'<a rel="prev" href="{escape(href or "")}">← {d["previous"]}</a>')
         pager.append(self.link("the journey", f"/journeys/{start}/{end}"))
         pager.append(self.link("the Day", f"/day/{d['day']}"))
         pager.append(self.link("a cut", CUT_PATH))
         if d["next"]:
-            href = self.href(f"{here}?day={d['next']}")
+            href = self.href(f"{here}?{side}day={d['next']}")
             pager.append(f'<a rel="next" href="{escape(href or "")}">{d["next"]} {ARROW}</a>')
         parts = [
             f"<h1>{title} <small>day {d['n']} of {d['of']}</small></h1>\n",
             f'<p class="mute"><span class="dates">{d["day"]}</span> {escape(weekday)}</p>\n',
+            self._relive_with(data["with"], here),
             f'<p class="pager">{DOT.join(pager)}</p>\n',
             self._relive_map(here, data),
-            self._relive_photos(here, d),
+            self._relive_photos(here, d, side),
             self._relive_people(d["people"]),
             self._relive_draft(d),
         ]
@@ -4287,7 +4337,7 @@ class Site:
         said = data["map"]["said"] or relive.OUTSIDE
         return f'<p class="mute">{escape(said)}</p>\n{relive.canvas_of(d)}'
 
-    def _relive_photos(self, here: str, d: Mapping[str, Any]) -> str:
+    def _relive_photos(self, here: str, d: Mapping[str, Any], side: str = "") -> str:
         photos = d["photos"]
         if not photos:
             return ""
@@ -4300,13 +4350,23 @@ class Site:
             items.append(
                 f'<li><span class="mute">{int(p["n"])}</span>'
                 f'<img src="{escape(href)}" alt="{escape(p["name"])}" loading="lazy">'
-                f"{self._relive_star(here, d['day'], p)}</li>"
+                f"{self._relive_star(here, d['day'], p, side)}</li>"
             )
         if missing:
             items.append(f'<li class="mute">{_plural(missing, "photo")} not on this machine</li>')
         return f'<h2>Photos</h2>\n<ul class="strip" aria-label="the photos">{"".join(items)}</ul>\n'
 
-    def _relive_star(self, here: str, day: str, p: Mapping[str, Any]) -> str:
+    def _relive_with(self, person: Mapping[str, str] | None, here: str) -> str:
+        """Whose side the journey is played from: only your days together, and the way back to all of them."""
+        if person is None:
+            return ""
+        who = self.link(escape(person["name"]), _person_path(person["id"]))
+        return (
+            f'<p class="with">Only your days together with {who}.{DOT}'
+            f"{self.link('every day of it', here)}</p>\n"
+        )
+
+    def _relive_star(self, here: str, day: str, p: Mapping[str, Any], side: str = "") -> str:
         """A photo's star: the Day's form (`/star`, `stars.star` and `stars.unstar`), returning here."""
         on = bool(p["starred"])
         act, symbol, title = (
@@ -4316,7 +4376,7 @@ class Site:
             f'<form class="star" method="post" action="{STAR_PATH}">'
             f'<input type="hidden" name="day" value="{day}">'
             f'<input type="hidden" name="line" value="{escape(p["id"])}">'
-            f'<input type="hidden" name="back" value="{escape(f"{here}?day={day}")}">'
+            f'<input type="hidden" name="back" value="{escape(f"{here}?{side}day={day}")}">'
             f'<button name="act" value="{act}" aria-pressed="{"true" if on else "false"}"'
             f' title="{title}">{symbol}</button></form>'
         )
