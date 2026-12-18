@@ -458,3 +458,26 @@ state.
 3. **Its budget.** On the four synthetic years with 200 starred photos, the whole life renders in under 2
    seconds cold, its page is under 20 KB plus 800 bytes a slide and its JSON under 700 bytes a slide.
    `tests/test_relive_cut.py` fails above any of these.
+
+## Amendment 2026-12-18: the voyage
+
+Asked by the captain on 16 December 2026 (the life review, session 4), for the voyage (`/life/voyage`, the
+owner's whole path as one line on the Life door). It adds one page to the rules of §3 and §8. It changes no
+line, no envelope and no SPEC, and it adds nothing to the record's state.
+
+1. **Its address.** `/life/voyage`, under the door it belongs to, with the moment in its query as §5 gives
+   every door (`?at=DAY`, `?year=YYYY`). Not `/line`: `/line/ID` is one line of the record, and stays so
+   (§5, §9).
+2. **Its script.** The page carries one inline script, named by its SHA-256 hash in the page's policy and by
+   nothing else. It moves the slider, plays it and opens the day of the point nearest a click; its points are
+   one JSON block a browser never runs. It fetches nothing (no `connect-src`) and writes nothing, and the
+   page draws the whole line without it. Its policy allows images from the server alone, for the map file
+   drawn at `/life/voyage/map.svg`.
+3. **What it keeps.** Under §8's second rule, the owner's track, simplified once into two levels (the whole
+   life and a year; the third, a journey's, is relive mode's), is kept in one file beside the built pages in
+   the cache folder, never in the record, and read again by delta: only the days a location line landed on
+   since. A sealed record keeps it only when `plaintext_cache` is on (§15, 11). The page is built with the
+   doors, so opening it reads no line.
+4. **Its budget.** On the four synthetic years of the tests, the whole life's page is under 75 KB (300 KB
+   for sixteen years), its JSON twin under 80 KB, it renders in under 2 seconds cold and is served from the
+   build in under a tenth of a second. `tests/test_voyage.py` fails above any of these.

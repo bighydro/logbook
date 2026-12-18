@@ -420,6 +420,8 @@ def _routes() -> list[re.Pattern[str]]:
 # home in its prose (the week, the timeline, search), the shelves listed and what reads nothing
 AFTER_THE_TABLE = (
     "/life",
+    "/life/voyage",
+    "/life/voyage.json",
     "/places/0a1b",
     "/shelves",
     "/timeline",

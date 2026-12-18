@@ -102,6 +102,7 @@ DOORS = (
     "/assets",
     "/gaps",
     "/life",
+    "/life/voyage",  # the whole path as one line (`voyage`): never read when it is opened
     "/gear/sources",  # the gear's parts (`door_gear`); `/gear` and `/gear/build` say how the build stands now
     "/gear/crossings",
     "/gear/agents",

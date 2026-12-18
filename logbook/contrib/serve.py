@@ -98,13 +98,15 @@ Three rules, each enforced here and tested in `tests/test_serve.py`:
   photo is counted, never a broken image; a static page draws none. A journey's relive page
   (`/journeys/FIRST/LAST/relive?day=`, `relive`) allows images from the server too: its day's photos
   from `/photo/ID` and its day's map from `/journeys/FIRST/LAST/relive/map/DAY.svg`, the map file
-  drawn here (`map.svg`). A script is inline on four pages, each named in that page's
+  drawn here (`map.svg`). A script is inline on a few pages, each named in that page's
   Content-Security-Policy by its hash and by nothing else: the Places page's keys (`PLACES_SCRIPT`:
   Enter, n and Space), the Day page's record button (`DAY_SCRIPT`, only where the server can hear a
   recording: it records with the browser's own MediaRecorder and sends the recording with the form,
   never by a fetch), the World page's canvas (`world.SCRIPT`, its data in two JSON blocks a browser
-  never runs) and the relive page's keys and swipe (`relive.SCRIPT`: it follows the page's own links
-  to the day before and after); every other page's policy allows no script. The header tells the
+  never runs), the relive page's keys and swipe (`relive.SCRIPT`: it follows the page's own links
+  to the day before and after) and the voyage's slider, play and click (`voyage.SCRIPT`, its points in
+  one JSON block a browser never runs, its map from `/life/voyage/map.svg`); every other page's policy
+  allows no script. The header tells the
   browser what the markup already does, so nothing a payload carried could make a page fetch from
   elsewhere even if the escaping here were wrong.
 - Read-only but for the POSTs above. The pages call the readers; the readers never write (not
@@ -225,6 +227,7 @@ from . import (
     spend,
     timeline_page,
     trip_page,
+    voyage,
     week_close,
     week_page,
     week_paper,
@@ -278,6 +281,7 @@ RECORD_PAGES = frozenset(
     | {"/search"}  # the record's words (`search_page`)
     | {SHELVES}  # the shelves listed, the front page before Today
     | {"/life"}  # the Life door (`door_life`)
+    | {voyage.PATH, voyage.TWIN, voyage.MAP_PATH}  # the voyage, on the Life door (`voyage`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
@@ -463,6 +467,11 @@ CUT_SCRIPT_HASH = (
 )
 CUT_CSP = DAY_IMAGES.replace("style-src", f"script-src '{CUT_SCRIPT_HASH}'; style-src")  # the player
 RELIVE_CSP = DAY_IMAGES.replace("style-src", f"script-src '{RELIVE_SCRIPT_HASH}'; style-src")
+VOYAGE_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(voyage.SCRIPT.encode("utf-8")).digest()).decode()
+)
+# the voyage: the doors' policy (its fonts, its map from this machine) and its slider, play and click
+VOYAGE_CSP = doors.CSP.replace("style-src", f"script-src '{VOYAGE_SCRIPT_HASH}'; style-src")
 SVG_TYPE = "image/svg+xml"
 JSON_TYPE = "application/json"
 # the relive page's additions to the stylesheet: the Day's strip of photos, flush left, and the map
@@ -916,6 +925,8 @@ class Site:
         params = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
         if RELIVE_TWIN.match(path) is not None or RELIVE_MAP.match(path) is not None:
             return self._relive_file(path, params, etag)
+        if path in (voyage.TWIN, voyage.MAP_PATH):
+            return self._voyage_file(path, params, etag)
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
@@ -933,6 +944,8 @@ class Site:
             path == "/life" or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
+        if path == voyage.PATH:  # the voyage: the doors' policy, its map, and its one script
+            csp = doors.CSP if self.static else VOYAGE_CSP
         if path == "/people" or PERSON_PATH.match(path) is not None:  # People (`door_people`): its fonts
             csp = doors.CSP
         if path == door_ask.PATH:  # Ask: its fonts from here, nothing else
@@ -2358,6 +2371,8 @@ class Site:
             return week_page.page_week(self, m.group(1), expanded=params.get("open") == "1")
         if path == "/life":
             return self.page_life(params)
+        if path == "/life/voyage":  # `voyage.PATH`
+            return voyage.page(self, params, self._voyage(params))
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
             return self.page_gear(path, params)
         raise NotFound(f"no page at {path}")
@@ -2366,6 +2381,40 @@ class Site:
         """`/life`: the Life door (RFC 0047 §4.2, `door_life`): the chapter, the year's goals, the
         timeline at the zoom and the moment the address names, and the Volumes."""
         return door_life.page(self, params)
+
+    def _voyage(self, params: Mapping[str, str]) -> dict[str, Any]:
+        """The voyage to the record's today, the whole life or `?year=` (`voyage.read`), read once for the
+        record as it stands (`shared`). `ValueError` (a 400) for a year that is none of it."""
+        year = params.get("year") or None
+        if year is not None and not (len(year) == 4 and year.isascii() and year.isdigit()):
+            raise ValueError(f"{year!r} is not a year")
+        today = day_start.of(self.lb.meta).today(self.now()).isoformat()
+        return self.shared(
+            ("voyage", today, year), lambda: voyage.read(self.lb, today, self.tiers, year, self.airports)
+        )
+
+    def _voyage_file(self, path: str, params: Mapping[str, str], etag: str | None) -> Response:
+        """The voyage's two files: its JSON twin (`voyage.json?year=`) and the map file under it
+        (`voyage/map.svg?year=`, `voyage.map_svg`), each kept by its tag as a page is."""
+        try:
+            data = self._voyage(params)
+            if path == voyage.MAP_PATH:
+                frame = voyage.frame_of(data)
+                if frame is None or voyage.drawn_on(self.lb, frame, None)[0] != voyage.MAP:
+                    return self._error(404, f"no map at {path}: the voyage is drawn on the chart")
+                body, kind = voyage.map_svg(self.lb, frame).encode("utf-8"), SVG_TYPE
+            else:
+                body, kind = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), JSON_TYPE
+        except MapError as e:
+            return self._error(404, f"no map at {path}: {e}")
+        except ValueError as e:
+            return self._error(400, str(e))
+        except (stays.SettingsError, day_start.DayStartError) as e:
+            return self._error(500, str(e))
+        response = Response(200, body, f"{kind}; charset=utf-8", etag=etag)
+        if etag is not None:
+            self._keep(etag, response)
+        return response
 
     def page_ask(self, params: Mapping[str, str]) -> str:
         """`/ask?q=…`: Ask v1, the record's words answered with moments (`door_ask`)."""
