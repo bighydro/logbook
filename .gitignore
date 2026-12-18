@@ -33,3 +33,5 @@ index.sqlite
 
 # the scale harness's synthetic record (tests/perf/run.py): millions of lines, rebuilt at will, never committed
 tests/perf/.record/
+# the close's reproduction (scripts/bench_close.py): likewise synthetic, likewise never committed
+tests/perf/.close/

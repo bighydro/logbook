@@ -812,10 +812,13 @@ class Index:
         ("waiting for logbook sync --scheduled --close, running since …"), or, with `--no-wait`, refuses
         with that sentence (`store.Locked`). A lock whose process is gone is taken over. Re-entrant in
         this thread; another thread of this process waits on a lock of its own first."""
-        from . import store
+        from . import cancel, store
 
         path = self.path.with_name(LOCK_NAME)
-        with _building_lock(path):
+        lock = _building_lock(path)
+        while not lock.acquire(timeout=store.LOCK_POLL_S):  # another thread of this process builds
+            cancel.check()  # a page the server stopped stops waiting too
+        try:
             if _building[path]:
                 _building[path] += 1
                 try:
@@ -830,6 +833,7 @@ class Index:
                 lambda text: print(text, file=sys.stderr),
                 writing=store.BUILDING_INDEX,
                 cancellable=True,
+                clock=store.wall_clock,
             )
             _building[path] = 1
             try:
@@ -837,6 +841,8 @@ class Index:
             finally:
                 _building[path] = 0
                 store._release_lock(path, keep_folder=True)
+        finally:
+            lock.release()
 
     def _begin_rebuild(self, wait_for_writer: bool) -> None:
         """`begin_write`, for a rebuild; with `wait_for_writer`, also with no other writer of the
@@ -891,8 +897,11 @@ class Index:
     def store_observed(self, kind: str, rows: Sequence[Mapping[str, Any]], stamp: Mapping[str, str]) -> None:
         """Replace the rows of `kind` and their stamp, in one transaction: each row a mapping of
         `OBSERVED_COLUMNS` (`kind` and `ord`, the row's place in the order given, filled in here; a
-        column not given is its default). A table of another shape is made again first."""
-        self.db.execute("BEGIN")
+        column not given is its default). A table of another shape is made again first. The write lock is
+        taken first (`begin_write`, waiting the busy timeout): a deferred BEGIN that reads, then writes, is
+        refused at once, without a wait, while another connection holds the write lock (SQLite's rule
+        against a deadlock), which failed a page of the close's build with `database is locked`."""
+        self.begin_write()
         try:
             if not self.observed_shape():
                 self._observed_schema()
@@ -937,7 +946,7 @@ class Index:
         and is tried again `COMMIT_TRIES` times before it gives up: a long reading elsewhere makes an
         append wait, never fail at once (18 Dec 2026: `people merge` against the close's workers)."""
         if not self.db.in_transaction:
-            self.db.execute("BEGIN")
+            self.begin_write()  # never a deferred BEGIN: see `store_observed`
         try:
             self.db.executemany(INSERT, rows)
             self.db.executemany(INSERT_TEXT, texts)

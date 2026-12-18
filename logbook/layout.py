@@ -79,6 +79,7 @@ TIERS: dict[str, tuple[str, ...]] = {
         "speakers",
         "stars",
         "stays",
+        "stopping",
         "store",
         "story",
         "transcripts",
@@ -94,6 +95,7 @@ TIERS: dict[str, tuple[str, ...]] = {
         "backup",
         "chart_fit",
         "chart_image",
+        "close_log",
         "companies",
         "day_photos",
         "day_rhythm",
@@ -328,6 +330,8 @@ NEW_IN_0_6: frozenset[str] = frozenset(
         "door_places",
         "sender_fates",
         "held_mail",
+        "stopping",
+        "close_log",
     }
 )  # born in a tier: no 0.5 path to keep
 MOVED: dict[str, str] = {

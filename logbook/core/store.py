@@ -1744,13 +1744,14 @@ def _take_lock(
     notice: Callable[[str], None],
     writing: str = WRITING,
     cancellable: bool = False,
+    clock: Callable[[], str] | None = None,
 ) -> None:
     """Create the lock file, exclusively, with this process's pid, the command and the time; or
     wait for, refuse, or take over the one that is there (`Logbook.writer`, `Index.building`). A
     writer that waits says once for whom ("waiting for logbook sync --scheduled --close, running since
     …"); one told not to (`--no-wait`) raises `Locked` with the same names. `writing` is the sentence
     that names the holder; with `cancellable`, a reading the server stopped (`cancel.check`) stops
-    waiting too."""
+    waiting too. `clock` gives the lock's start (`now_utc` when None, read when the lock is taken)."""
     said = False
     while True:
         path.parent.mkdir(parents=True, exist_ok=True)  # each time: a release may have removed it
@@ -1784,9 +1785,15 @@ def _take_lock(
             time.sleep(LOCK_POLL_S)
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"pid": os.getpid(), "command": command, "since": now_utc()}, fh)
+            json.dump({"pid": os.getpid(), "command": command, "since": (clock or now_utc)()}, fh)
             fh.flush()
         return
+
+
+def wall_clock() -> str:
+    """Now, UTC, as `now_utc` writes it, from the system clock: for a lock file beside the index, which is
+    no part of the record, so it never takes a stamp a line's `recorded_at` would have had."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _release_lock(path: Path, keep_folder: bool = False) -> None:

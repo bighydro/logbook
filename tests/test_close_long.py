@@ -254,6 +254,16 @@ def test_an_append_whose_index_stays_held_keeps_its_line_and_does_not_fail(
         assert idx.matches(lb.meta) and idx.by_seq(int(line["seq"])) is not None
 
 
+def test_the_observed_rows_wait_for_another_writer_instead_of_failing_at_once(lb: Logbook) -> None:
+    """A page of the close's build (`/people?sel=…`) failed with `database is locked` in no time at all:
+    its observed rows began a deferred transaction, read, then wrote, which SQLite refuses at once while
+    another connection holds the write lock. They take the write lock first now, and wait for it."""
+    with lb.index() as idx, Holder(lb.index_path, "IMMEDIATE", hold_s=0.3) as holder:
+        idx.store_observed("person", [{"key_kind": "email", "key_value": "ines@example.org"}], {"head": "h"})
+        assert idx.observed_stamp("person") == {"head": "h"}
+    assert holder.there_at_release
+
+
 # -- 3. one builder of the index at a time, visibly ----------------------------------------------------
 
 

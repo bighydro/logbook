@@ -278,7 +278,7 @@ def test_a_writer_that_arrives_while_they_are_built_waits_on_the_lock_and_append
         reader.start()
         reader.join(within(30))
         assert said and "another logbook command is writing to this record (logbook serve, since" in said[0]
-        assert said[0].rstrip().endswith("; waiting"), said
+        assert "; waiting for logbook serve, running since " in said[0], said
         assert int(lb.meta["seq"]) == seq  # waiting on the lock: nothing written yet
     finally:
         release.set()
