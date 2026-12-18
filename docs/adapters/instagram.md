@@ -57,6 +57,26 @@ Meta changes the shape of some files from one export to the next. An entry in a 
 does not read is never guessed at: it is skipped and counted (`skipped N entries in a shape this
 version cannot read`), so a run on a newer export says what it left out.
 
+## A newer shape
+
+To see what was left out, and to have it read in a later version, run the import again with
+`--explain-skips` (with `--dry-run`, nothing is written):
+
+```bash
+logbook add instagram ~/Downloads/instagram-kari.n.example-2026-10-30.zip --dry-run --explain-skips
+```
+
+After the counts it names each file that held such entries, how many, and the keys of the first one,
+nested, never a value:
+
+```
+  skipped for their shape, by file (the keys of one entry, never its values):
+    liked_posts.json: 2 entries; keys: label_values[{dict[{dict[{label, value}]}], href, label, title, value}], timestamp
+```
+
+The file's name only, never the folders above it (the export's top folder carries your username).
+The lines hold keys only, no link, time or text; read them once before you paste them anywhere.
+
 ## Meta's text encoding
 
 Every string in Meta's JSON is stored as its UTF-8 bytes read as latin-1, so `Båten ⛵` arrives as
