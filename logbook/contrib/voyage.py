@@ -42,6 +42,7 @@ import hashlib
 import itertools
 import json
 import math
+import shutil
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -50,7 +51,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..core import chapter as chapters
-from ..core import day_start, reading
+from ..core import day_start, kept, reading
 from ..core import flights as flight_lines
 from ..core.flights import Airports, distance_km
 from ..core.index import RETRACTED, Index
@@ -130,7 +131,8 @@ def read(
     with lb.index() as idx:
         retracted = frozenset(retractions(idx.retractions()))
         found = _chapters(idx, tiers, retracted)
-        flights = _flights(idx, tiers, retracted, airports or Airports.load(), first, last)
+        bounds = day_start.of(lb.meta)
+        flights = _flights(idx, tiers, retracted, airports or Airports.load(), first, last, bounds)
         passages = _passages(idx, tiers, retracted, first, last)
     own = [
         Point(lat, lon, minute, day)
@@ -186,6 +188,8 @@ class Flight:
     destination: str
     departs: int  # minutes since the epoch
     arrives: int
+    left_on: str  # the local days it left and landed on, under the record's `day_start`
+    landed_on: str
     at: tuple[tuple[float, float], tuple[float, float]] | None  # the airports, when the table knows both
     lines: tuple[str, ...]
 
@@ -213,6 +217,7 @@ def _flights(
     airports: Airports,
     first: str,
     last: str,
+    bounds: day_start.DayStart,
 ) -> list[Flight]:
     """The flights standing whose day is in `[first, last]`, through the gate, with their airports."""
     lines = [
@@ -234,7 +239,21 @@ def _flights(
         found = [airports.get(c) if c else None for c in codes]
         a, b = found
         at = ((a.lat, a.lon), (b.lat, b.lon)) if a is not None and b is not None else None
-        out.append(Flight(day, codes[0] or "?", codes[1] or "?", departs, arrives, at, (str(line["id"]),)))
+        left_on = bounds.day_of(str(line["at"]))
+        landed_on = bounds.day_of(str(line.get("end") or payload.get("scheduled_arrival")))
+        out.append(
+            Flight(
+                day,
+                codes[0] or "?",
+                codes[1] or "?",
+                departs,
+                arrives,
+                left_on,
+                landed_on,
+                at,
+                (str(line["id"]),),
+            )
+        )
     return sorted(out, key=lambda f: f.departs)
 
 
@@ -331,17 +350,12 @@ def _merged(
             continue
         out = [p for p in out if not f.departs < p.minute < f.arrives]
         (alat, alon), (blat, blon) = f.at
-        out.append(Point(alat, alon, f.departs, f.day, FLIGHT, f.lines[0]))
-        out.append(Point(blat, blon, f.arrives, _day_after(f.day, f.departs, f.arrives), FLIGHT, f.lines[0]))
+        out.append(Point(alat, alon, f.departs, f.left_on, FLIGHT, f.lines[0]))
+        out.append(Point(blat, blon, f.arrives, f.landed_on, FLIGHT, f.lines[0]))
     out.sort(key=lambda p: (p.minute, p.tag != FLIGHT))
     for passage in passages:
         out = _aboard(out, passage, tolerance_m)
     return out
-
-
-def _day_after(day: str, departs: int, arrives: int) -> str:
-    """The flight's arrival day: its day and the whole days it takes (a night flight lands the next day)."""
-    return (date.fromisoformat(day) + timedelta(days=(arrives - departs) // 1440)).isoformat()
 
 
 def _aboard(points: list[Point], passage: Passage, tolerance_m: float) -> list[Point]:
@@ -394,6 +408,7 @@ def _runs(
     runs: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
+    drawn = False  # whether the point before the step is in a run already
     for a, b in itertools.pairwise(points):
         empty = _empty(a.day, b.day, counts)
         if a.tag == FLIGHT and b.tag == FLIGHT and a.group == b.group:
@@ -402,7 +417,9 @@ def _runs(
             kind = SEA
         elif empty >= GAP_DAYS:
             gaps.append({"after": a.day, "before": b.day, "days": empty})
-            current = None
+            if not drawn:  # a point with a silence on each side: a run of its own, drawn as a dot
+                runs.append({"kind": SOLID, "chapter": _chapter_of(found, a.day), "points": [_json(a)]})
+            current, drawn = None, False
             continue
         elif empty >= 1:
             kind = THIN
@@ -413,9 +430,10 @@ def _runs(
             current = {"kind": kind, "chapter": chapter, "points": [_json(a)]}
             runs.append(current)
         current["points"].append(_json(b))
-    if len(points) == 1:
+        drawn = True
+    if points and not drawn:  # the last point, after a silence (or the only one)
         runs.append(
-            {"kind": SOLID, "chapter": _chapter_of(found, points[0].day), "points": [_json(points[0])]}
+            {"kind": SOLID, "chapter": _chapter_of(found, points[-1].day), "points": [_json(points[-1])]}
         )
     return runs, gaps
 
@@ -443,14 +461,22 @@ def kept_days(lb: Logbook, tiers: Sequence[int] | None) -> dict[str, dict[str, A
     retraction came since, or when it was kept under another gate or day; never kept on a record that may
     keep no reading on this disk (`library_build.allowed`)."""
     allowed = library_build.allowed(lb)
-    bounds = json.dumps(lb.meta.get(day_start.KEY), sort_keys=True)
     gate = library_build.gate(tiers)
-    path = library_build.folder_of(lb).parent / FOLDER / _file_name(gate, bounds)
+    folder = library_build.folder_of(lb).parent / FOLDER
+    if not allowed:  # sealed since, or `plaintext_cache` turned off: what was kept before goes too
+        shutil.rmtree(folder, ignore_errors=True)
+    # what the kept days were read under besides the lines: logbook.json (its zone, its day), whether the
+    # record's key was at hand, the settings beside the chain, the gate and the levels (`kept.stamp`)
+    levels = f"{VERSION} {LIFE_TOLERANCE_M} {LIFE_MOST} {YEAR_TOLERANCE_M} {YEAR_MOST}"
+    under = kept.stamp(lb, levels, json.dumps(gate))
+    path = folder / _file_name(gate, json.dumps(lb.meta.get(day_start.KEY), sort_keys=True))
     with lb.index() as idx:
         seq, struck = idx.db.execute(
             "SELECT COALESCE(MAX(seq), 0), (SELECT COUNT(*) FROM lines WHERE kind = 'retraction') FROM lines"
         ).fetchone()
         body = _load(path) if allowed else None
+        if body is not None and body.get("stamp") != under:
+            body = None
         if body is not None and body.get("struck") == struck and body.get("seq") == seq:
             return dict(body["days"])
         if body is not None and body.get("struck") == struck and int(body.get("seq") or 0) < seq:
@@ -477,7 +503,8 @@ def kept_days(lb: Logbook, tiers: Sequence[int] | None) -> dict[str, dict[str, A
         data = {
             "version": VERSION,
             "gate": gate,
-            "day_start": bounds,
+            "stamp": under,
+            "day_start": lb.meta.get(day_start.KEY),
             "seq": seq,
             "struck": struck,
             "days": days,
@@ -830,11 +857,11 @@ def _drawing(data: Mapping[str, Any], frame: Frame, moment: str | None) -> tuple
                 x, y = xy[i]
                 flat += [round(x * 10), round(y * 10), (date.fromisoformat(pts[i][2]) - first).days]
     ends = {(g["after"], g["before"]) for g in data["gaps"]}
-    rings = []
+    rings: dict[str, None] = {}  # an end of two silences, a point between them, is ringed once
     for a, b in _gap_ends(data, ends):
         for lat, lon in (a, b):
             x, y = frame.at(lat, lon)
-            rings.append(f'<circle class="gap" cx="{x:.1f}" cy="{y:.1f}" r="4"/>')
+            rings[f'<circle class="gap" cx="{x:.1f}" cy="{y:.1f}" r="4"/>'] = None
     out.append("".join(rings))
     out.append('<circle id="you" class="you off" cx="0" cy="0" r="5"/>')
     # time order for the script's slider (a step's points may repeat at a run's start)
@@ -877,18 +904,13 @@ def _kept(xy: Sequence[tuple[float, float]]) -> list[int]:
 def _gap_ends(
     data: Mapping[str, Any], ends: set[tuple[str, str]]
 ) -> list[tuple[tuple[float, float], tuple[float, float]]]:
-    """The last point before each gap and the first after it."""
+    """The last point before each gap and the first after it, each end once."""
     points = [p for run in data["runs"] for p in run["points"]]
-    out = []
+    out: dict[tuple[tuple[float, float], tuple[float, float]], None] = {}
     for a, b in itertools.pairwise(points):
         if (a[2], b[2]) in ends:
-            out.append(((float(a[0]), float(a[1])), (float(b[0]), float(b[1]))))
-    # a gap lies between two runs: the last point of one and the first of the next
-    for prev, nxt in zip(data["runs"], data["runs"][1:], strict=False):
-        a, b = prev["points"][-1], nxt["points"][0]
-        if (a[2], b[2]) in ends and a != b:
-            out.append(((float(a[0]), float(a[1])), (float(b[0]), float(b[1]))))
-    return out
+            out[((float(a[0]), float(a[1])), (float(b[0]), float(b[1])))] = None
+    return list(out)
 
 
 def _key(data: Mapping[str, Any]) -> str:

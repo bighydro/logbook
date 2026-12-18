@@ -490,3 +490,133 @@ def test_an_empty_record_says_what_will_draw_it(tmp_path: Path, monkeypatch: pyt
     r = _site(lb).respond(PAGE, "")
     assert r.status == 200 and escape(voyage.NOWHERE).encode() in r.body
     assert json.loads(_site(lb).respond(TWIN, "").body)["runs"] == []
+
+
+# -- the blind review's findings, 18 December 2026 ----------------------------------------------------------
+
+
+def _sparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Logbook:
+    """Three mornings a month apart and nothing between: every step a gap."""
+    lb = Logbook.init(tmp_path / "sparse", "Europe/Oslo")
+    monkeypatch.setenv("LOGBOOK_HOME", str(lb.root))
+    for day in ("2025-01-01", "2025-02-01", "2025-03-05"):
+        lb.append_many(dwell(day, "09:00", "10:00", OSLO, every_min=30))
+    return lb
+
+
+def test_a_voyage_of_gaps_alone_still_draws_each_point_and_rings_its_silences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb = _sparse(tmp_path, monkeypatch)
+    data = _read(lb)
+    assert len(data["gaps"]) == 2
+    days = {p[2] for run in data["runs"] for p in run["points"]}
+    assert days == {"2025-01-01", "2025-02-01", "2025-03-05"}, "a point between two gaps is still drawn"
+    page = _site(lb).respond(PAGE, "").body.decode("utf-8")
+    assert "None" not in re.sub(r"<[^>]+>", " ", page)
+    rings = re.findall(r'<circle class="gap"[^>]*/>', page)
+    assert rings and len(rings) == len(set(rings)), "each end of a silence ringed once"
+
+
+def test_a_night_flight_lands_on_the_day_after(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lb = Logbook.init(tmp_path / "night", "Europe/Oslo")
+    monkeypatch.setenv("LOGBOOK_HOME", str(lb.root))
+    day, after = "2025-06-10", "2025-06-11"
+    lb.append_many(dwell(day, "20:00", "21:00", OSLO, every_min=30))
+    lb.append_many(
+        [
+            {
+                "at": utc(day, "22:30"),
+                "end": utc(after, "01:30"),
+                "source": "manual",
+                "kind": "flight",
+                "tier": 1,
+                "payload": {
+                    "schema": "flight/v1",
+                    "raw_id": f"fx-{day}-801",
+                    "date": day,
+                    "carrier": "XY",
+                    "number": "801",
+                    "from": {"iata": "OSL"},
+                    "to": {"iata": "BGO"},
+                    "role": "passenger",
+                    "evidence": "declared",
+                    "observations": [{"evidence": "declared", "source": "manual"}],
+                },
+            }
+        ]
+    )
+    lb.append_many(dwell(after, "08:00", "09:00", BERGEN_AIRPORT, every_min=30))
+    arcs = [s for s in _steps(_read(lb)) if s["kind"] == voyage.FLIGHT]
+    assert len(arcs) == 1 and arcs[0]["from_day"] == day and arcs[0]["to_day"] == after
+
+
+def _spy(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    asked: list[Any] = []
+    real = voyage._located
+
+    def spy(idx: Any, tiers: Any, days: Any = None) -> Any:
+        asked.append(days)
+        return real(idx, tiers, days)
+
+    monkeypatch.setattr(voyage, "_located", spy)
+    return asked
+
+
+def test_a_retraction_reads_every_day_again_and_its_point_is_gone(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _read(lb)
+    with lb.index() as idx:
+        (seq,) = idx.db.execute(
+            "SELECT seq FROM lines WHERE kind = 'location' AND lat > 60.85 AND lat < 60.95"
+        ).fetchone()  # the point in the air over the mountains, which is no flight's here once read whole
+    lb.retract(int(seq), "a test")
+    asked = _spy(monkeypatch)
+    _read(Logbook(lb.root))
+    assert asked == [None], "a retraction may take a point from any day: every day read again"
+
+
+def test_the_settings_and_the_levels_are_part_of_what_was_kept(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record's zone moves every local day; a sealed record opened later reads points it could not
+    before; a level's tolerance changes in the code: none of them keeps the same `seq`, so the kept file
+    names what it was read under (`kept.stamp`) and is read whole again under another."""
+    _read(lb)
+    asked = _spy(monkeypatch)
+    _read(Logbook(lb.root))
+    assert asked == [], "nothing changed: nothing read"
+    meta = json.loads(lb.meta_path.read_text(encoding="utf-8"))
+    meta["voyage_test"] = "another setting"  # any change to logbook.json, the zone's among them
+    lb.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    _read(Logbook(lb.root))
+    assert asked == [None]
+    monkeypatch.setattr(voyage, "LIFE_TOLERANCE_M", voyage.LIFE_TOLERANCE_M / 2)
+    _read(Logbook(lb.root))
+    assert asked == [None, None]
+
+
+def test_a_record_that_may_no_longer_keep_its_track_removes_the_one_it_kept(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _read(lb)
+    folder = library_build.folder_of(lb).parent / voyage.FOLDER
+    assert list(folder.glob("*.json"))
+    monkeypatch.setattr(library_build, "allowed", lambda _lb: False)
+    _read(Logbook(lb.root))
+    assert not folder.exists(), "sealed since, or plaintext_cache turned off: nothing left on the disk"
+
+
+def test_a_page_of_tier_1_names_no_chapter(lb: Logbook) -> None:
+    site = _site(lb, tiers=(1,))
+    for path in (PAGE, TWIN):
+        text = site.respond(path, "").body.decode("utf-8")
+        assert CHAPTER_WINTER not in text and CHAPTER_HOME not in text, path
+
+
+def test_the_built_page_keeps_its_policy(lb: Logbook, tmp_path: Path) -> None:
+    library = library_build.Library(lb, tmp_path / "library")
+    library_build.build(lb, _site(lb), library, only=[PAGE])
+    r = _site(Logbook(lb.root), library=library).respond(PAGE, "")
+    assert f"script-src '{_hash(voyage.SCRIPT)}'" in (r.csp or "")
