@@ -101,7 +101,8 @@ TABLE = "observed_people"  # the view of the person rows of `observed_entities` 
 OBSERVED_KIND = "person"
 # 2: an agent is never observed (`logbook.core.machine`); 3: a service's handle is a key (`github:<login>`)
 # 4: the owner's addresses and numbers are left out as `people merge` compares them (case aside, E.164)
-TABLE_VERSION = "4"
+# 5: an owner's plus-alias is the owner's
+TABLE_VERSION = "5"
 COLUMNS = (
     "key_kind",
     "key_value",
@@ -118,13 +119,14 @@ COLUMNS = (
     "samples",
 )
 SAMPLES = 3  # line ids kept per observed person, as evidence
-KEPT_FILE, KEPT_VERSION = "people-observed.json", 2  # each kind's observed people, beside the index
+KEPT_FILE, KEPT_VERSION = "people-observed.json", 3  # each kind's observed people, beside the index
 OVERLAY = (RETRACTION, "resolution")  # what changes who is who: every line read again
 ROW_ORDER = (
     "key_kind", "key_value", "entity", "labels", "refs", "sources", "kinds", "days", "first", "last", "count",
     "tier", "samples",
 )  # an `Observed._row` as `Observed._from_row` takes it  # fmt: skip
 EMAIL, PHONE, NAME, TOGETHER = 60, 50, 20, 2  # the evidence, in points
+WORK = 30  # an address at the domain of their other one, spelling their name (`review_rules.work_address`)
 NAME_SOURCE, NAME_SOURCE_CAP, TOGETHER_CAP = 5, 10, 20
 CONTACT, CONTACT_NAME = 50, 20  # a Google contact holds the observed identifier and the canonical's, or name
 NAMED_TIER = 2  # a name from the owner's address book is personal: a resolution over it is tier 2 at least
@@ -693,6 +695,8 @@ class Report:
     book: google_contacts.Book | None = None  # the Google contacts weighed, with --from-google
     duplicates: list[google_contacts.Duplicate] = field(default_factory=list)
     owner: present.Owner | None = None  # who the owner is, as the people reader read them
+    not_people: list[tuple[str, Observed]] = field(default_factory=list)  # `review_rules.not_a_person`
+    detached: frozenset[str] = frozenset()  # pair ids whose accepted line the owner retracted
 
     @property
     def tier(self) -> int | None:
@@ -703,6 +707,7 @@ class Report:
             "tier": self.tier,
             "observed": {"placed": self.placed, "unplaced": [o.to_json() for o in self.unplaced]},
             "rejected": self.rejected.pairs,
+            "not_people": dict(Counter(kind for kind, _o in self.not_people)),
             "proposals": [p.to_json() for p in self.proposals],
         }
         if self.book is not None:
@@ -752,7 +757,26 @@ def read(lb: Logbook, book: google_contacts.Book | None = None) -> Report:
                 candidates.get(entity),
             )
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
-    unplaced = [o for o in rows if o.entity is None]
+    rules = review_rules.read(lb.root)
+    agents = _agents(lb.root)
+    unplaced: list[Observed] = []
+    not_people: list[tuple[str, Observed]] = []
+    for o in rows:
+        if o.entity is not None:
+            continue
+        kind = review_rules.not_a_person(o, rules, agents)
+        if kind is None:
+            unplaced.append(o)
+        else:
+            not_people.append((kind, o))
+    gone = frozenset(retractions(marks))
+    detached = frozenset(
+        str(review)
+        for line in resolutions
+        if str(line.get("id")) in gone
+        and isinstance(extra := (line.get("payload") or {}).get("extra"), dict)
+        and isinstance(review := extra.get("review"), str)
+    )
     contacts = book.contacts if book is not None else ()
     passed = google_contacts.rejected(lb.root) if book is not None else frozenset()
     proposals = propose(unplaced, canonicals, rejected, prefix, contacts, passed)
@@ -768,7 +792,18 @@ def read(lb: Logbook, book: google_contacts.Book | None = None) -> Report:
         book,
         google_contacts.duplicates(contacts, prefix) if book is not None else [],
         report.owner if report is not None else None,
+        not_people,
+        detached,
     )
+
+
+def _agents(root: Path) -> list[str]:
+    """The owner's agents' sender ids (`policy/agents.json`); none when the file cannot be read, which
+    `doctor` names."""
+    try:
+        return list(policy.agent_senders(root))
+    except policy.PolicyError:
+        return []
 
 
 @dataclass(frozen=True)
@@ -872,6 +907,7 @@ class _Meeting:
                 if (key := people_merge._phone_key(ref, prefix)) is not None
             }
             keys |= {("word", w) for w in _name_words(c.label)}
+            keys |= review_rules.meeting_keys(c.label, c.refs)
             for key in keys:
                 self.by_key.setdefault(key, set()).add(c.entity)
 
@@ -882,6 +918,9 @@ class _Meeting:
         }
         for label in o.labels:
             keys |= {("word", w) for w in _name_words(label)}
+        for kind, value in o.identifiers:
+            if kind in ("email", "handle"):
+                keys |= review_rules.address_keys(value)
         return set().union(*(self.by_key.get(key, ()) for key in keys))
 
 
@@ -997,6 +1036,12 @@ def _keys(refs: Iterable[Ref], prefix: str, canonical: bool = False) -> frozense
     return frozenset(found)
 
 
+def _one_name(shown: str, label: str) -> bool:
+    """A shown name the rules read as the label: `Surname, First`, or a middle name on one side
+    (`review_rules`), which `similar_names` does not see."""
+    return review_rules.surname_first(shown, label) or review_rules.middle_name(shown, label)
+
+
 def evidence(
     o: Observed, c: Canonical, prefix: str, linked: Sequence[tuple[int, str]] = ()
 ) -> tuple[int, tuple[str, ...]]:
@@ -1004,7 +1049,7 @@ def evidence(
     from `Links`); (0, ()) when nothing but days speaks."""
     score, why = 0, []
     emails = {key[1] for ref in o.identifiers if (key := _email_key(ref)) is not None}
-    theirs = {key[1] for ref in c.refs if (key := _email_key(ref)) is not None}
+    theirs = theirs_emails = {key[1] for ref in c.refs if (key := _email_key(ref)) is not None}
     for address in sorted(emails & theirs):
         score += EMAIL
         why.append(f"same email {address}")
@@ -1013,15 +1058,25 @@ def evidence(
     for number in sorted(numbers & theirs):
         score += PHONE
         why.append(f"same phone {number}")
+    named = False
     for label, _n in o.labels.most_common():
-        if people_merge.similar_names(label, c.label):
+        if people_merge.similar_names(label, c.label) or _one_name(label, c.label):
             extra = min(NAME_SOURCE * (len(o.sources) - 1), NAME_SOURCE_CAP)
             score += NAME + extra
             text = f"same name {label}" if label == c.label else f"same name {label} ~ {c.label}"
             if extra:
                 text += f" across {', '.join(sorted(o.sources))}"
             why.append(text)
+            named = True
             break
+    for address in sorted(emails - theirs_emails):
+        if not named and review_rules.email_spells(address, c.label):
+            score += NAME
+            why.append(f"{address} spells {c.label}")
+            named = True
+        elif (other := review_rules.work_address(address, c.refs, c.label)) is not None:
+            score += WORK
+            why.append(f"work address {address} beside {other}")
     for points, text in linked:
         score += points
         why.append(text)
@@ -1236,9 +1291,14 @@ def by_rules(lb: Logbook, report: Report) -> review_rules.Decided:
     written. The owner's identifiers are `policy/owner.json`'s and those the people reader knows."""
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     rules = review_rules.read(lb.root)
+    return review_rules.decide(report.proposals, rules, owner_keys(lb, report), prefix, report.detached)
+
+
+def owner_keys(lb: Logbook, report: Report) -> review_rules.OwnerKeys:
+    """The owner's identifiers as the rules compare them: `policy/owner.json`'s and the people reader's."""
+    prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     empty = present.Owner(frozenset(), frozenset(), frozenset())
-    owner = review_rules.OwnerKeys.of(report.owner or empty, policy.owner_aliases(lb.root), prefix)
-    return review_rules.decide(report.proposals, rules, owner, prefix)
+    return review_rules.OwnerKeys.of(report.owner or empty, policy.owner_aliases(lb.root), prefix)
 
 
 def auto(lb: Logbook, report: Report, decided: review_rules.Decided) -> list[Written]:
@@ -1575,6 +1635,7 @@ def rows(report: Report) -> Iterator[str]:
         else:
             yield "no proposals: nobody observed is unplaced"
         yield from contact_rows(report)
+        yield from _not_people_rows(report)
         return
     head = f"{_plural(len(report.proposals), 'proposal')} · {_unplaced(report)} not yet placed"
     head += f", {report.placed} placed · tier {report.tier}"
@@ -1587,8 +1648,17 @@ def rows(report: Report) -> Iterator[str]:
         who = f"{shown} ({o.name}; {seen})" if o.name != shown else f"{shown} ({seen})"
         yield f"  {p.number:>{width}}  [{p.score}]  {who} → {_target(p)}: {' · '.join(p.evidence)}"
     yield from contact_rows(report)
+    yield from _not_people_rows(report)
     flag = " --from-google" if report.book is not None else ""
     yield f"nothing written: `people review{flag} --accept N[,N]`, `--reject N[,N]`, or `--all-above SCORE`"
+
+
+def _not_people_rows(report: Report) -> Iterator[str]:
+    """How many observed entries the rules say are no person (`review_rules.not_a_person`)."""
+    counts = Counter(kind for kind, _o in report.not_people)
+    if counts:
+        parts = " · ".join(f"{kind} {counts[kind]}" for kind in review_rules.NOT_PEOPLE if counts[kind])
+        yield f"not people, never proposed: {parts}"
 
 
 def _target(p: Proposal) -> str:

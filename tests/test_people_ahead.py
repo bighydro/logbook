@@ -85,7 +85,7 @@ def test_with_the_rules_file_the_close_places_by_it(
     seq = int(lb.meta["seq"])
     done = people_ahead.close(lb, render_listing, NOW, say=lambda _line: None)
     assert done.line == "people: 18 placed by the rules, 3 for you"
-    assert (done.placed, done.rejected, done.for_you) == (18, 7, 3)
+    assert (done.placed, done.rejected, done.for_you) == (18, 6, 3), "the noreply sender is never proposed"
     assert int(Logbook(lb.root).meta["seq"]) > seq
     left = json.loads(_run(capsys, "people", "review", "--json"))["proposals"]
     assert len(left) == 3, "what the rules left, served or read"

@@ -132,6 +132,9 @@ def test_each_rule_class_decides_its_case(
     rules_record(tmp_path, monkeypatch)
     verdicts = _verdicts(capsys)
     for address, (_names, rule) in SEEN.items():
+        if rule == "service-sender":  # an organisation: never proposed (test_people_rules_more.py)
+            assert address not in verdicts, address
+            continue
         decision = {"ambiguous": "for you"}.get(rule) or ("yes" if rule in review_rules.YES else "no")
         assert verdicts[address] == (decision, rule), address
     assert verdicts["pal.eriksen@example.org"] == ("yes", "middle-name"), "the key is the address, case aside"
@@ -152,7 +155,8 @@ def test_dry_run_prints_counts_per_rule_and_decision_and_writes_nothing(
     left = next(line for line in lines if line.strip().startswith("for you"))
     assert "same-name" in yes and "surname-first 1" in yes and "middle-name 1" in yes
     assert "email-spells-name 1" in yes
-    assert "owner" not in no and "service-sender 1" in no and "name-for-many 3" in no
+    assert "owner" not in no and "service-sender" not in no and "name-for-many 3" in no
+    assert "not people, never proposed: organisation 1" in text, "the shop's noreply sender"
     assert "role-mailbox 1" in no and "address-for-several 2" in no
     assert "ambiguous 2" in left and "none 1" in left
     assert lines[-1].startswith("nothing written")
@@ -160,7 +164,7 @@ def test_dry_run_prints_counts_per_rule_and_decision_and_writes_nothing(
     assert data["dry_run"] is True and data["written"] == []
     assert data["decisions"] == {
         "yes": sum(data["by_rule"]["yes"].values()),
-        "no": 7,
+        "no": 6,
         "for you": 3,
     }
     assert Logbook(lb.root).meta["seq"] == seq, "nothing written"
@@ -263,7 +267,7 @@ def test_a_rule_switched_off_leaves_its_case_for_the_owner(
     path.write_text(json.dumps({"yes": ["same-name"], "no": ["service-sender"]}), encoding="utf-8")
     verdicts = _verdicts(capsys)
     assert verdicts["ida.b@example.org"] == ("for you", "none"), "surname-first off"
-    assert verdicts["noreply@shop.example.org"] == ("no", "service-sender")
+    assert "noreply@shop.example.org" not in verdicts, "service-sender on: an organisation, never proposed"
     assert verdicts["post@boatclub.example.org"][0] == "for you", "name-for-many off"
     assert verdicts["joergen.mueller@example.org"] == ("yes", "same-name")
 

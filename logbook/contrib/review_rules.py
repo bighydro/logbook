@@ -35,10 +35,12 @@ else no rule speaks for is left: rule `none`.
 **The classes.** No:
 
 - `owner`: an identifier or a shown name of the observed person is the owner's: `policy/owner.json`'s
-  names, emails, phones and handles and `owner_emails`, an address case aside, a number as E.164 (a
+  names, emails, phones and handles and `owner_emails`, an address case aside and without its `+tag`,
+  a number as E.164 (a
   WhatsApp JID read as the number), a handle with or without its service, a name by its words.
-- `service-sender`: an address whose local part is a service's (`noreply`, `notifications`, …) or
-  whose domain is in `service_domains`.
+- `service-sender`: an address whose local part is a service's (`noreply`, `notify`, `invite`, `jira`,
+  `reply+…`, …), whose domain is in `service_domains`, or has a relay's name as one of its parts
+  (`SERVICE_DOMAIN_WORDS`: `hubspot`, `substack`, `e-junkie`, …).
 - `name-for-many`: an observed person proposed for `many` canonical people or more: one address many
   names were shown under (a network's sender writing "X via Network" for each).
 - `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
@@ -56,6 +58,13 @@ is `oe` and `o`, `æ` is `ae`, `å` is `aa` and `a`):
   initial for the other's middle name.
 - `email-spells-name`: an address's local part (before any `+tag`) is the first name or its initial
   and the surname: `kari.nordmann`, `knordmann`, `k_nordmann`, `karinordmann`.
+- `work-address`: an address at a domain where the person has another address, spelling their first
+  name, or first name and surname (`kari@` beside `kari.nordmann@`), never at a public mail domain.
+
+**Not people** (`not_a_person`): while `service-sender` is on, a service sender is an organisation and is
+never proposed; a group chat (`…@g.us`) is a group and a bot (a handle ending in `bot`, a name whose last
+word is `Bot`, a sender of `policy/agents.json`) an agent, always. A reading: nothing is written. A pair
+whose accepted line the owner retracted (`people detach`) is never a yes again (`detached`).
 
 `decide` is pure: the queue, the rules and the owner in, one `Verdict` per proposal out."""
 
@@ -82,15 +91,25 @@ REVIEW_FILE = PurePosixPath("policy/review.json")
 YES_DECISION, NO_DECISION, OWNER_DECISION = "yes", "no", "for you"
 DECISIONS = (YES_DECISION, NO_DECISION, OWNER_DECISION)
 NO = ("owner", "service-sender", "name-for-many", "role-mailbox", "address-for-several")
-YES = ("same-name", "surname-first", "middle-name", "email-spells-name")
-AMBIGUOUS, CONTACT, NONE = "ambiguous", "contact", "none"  # why a proposal stays for the owner
-LEFT = (AMBIGUOUS, CONTACT, NONE)
+YES = ("same-name", "surname-first", "middle-name", "email-spells-name", "work-address")
+AMBIGUOUS, CONTACT, NONE, DETACHED = "ambiguous", "contact", "none", "detached"  # why a proposal stays
+LEFT = (AMBIGUOUS, CONTACT, NONE, DETACHED)
+ORGANISATION, GROUP, AGENT = "organisation", "group", "agent"  # what an observed entry is when no person
+NOT_PEOPLE = (ORGANISATION, GROUP, AGENT)
 SERVICE = (
     "noreply", "no-reply", "donotreply", "do-not-reply", "notification", "notifications", "notify",
     "mailer-daemon", "postmaster", "bounce", "bounces", "alert", "alerts", "newsletter", "newsletters",
     "news", "updates", "digest", "automated", "system", "robot", "invitations", "calendar-notification",
-    "messages-noreply", "info-noreply",
+    "messages-noreply", "info-noreply", "invite", "invites", "invitation", "jira", "reply", "replies",
 )  # fmt: skip
+# whole domains every sender of which is a service: a relay or a notifier writing in a person's name
+SERVICE_DOMAINS = (
+    "hubspot.com", "hubspotemail.net", "substack.com", "e-junkie.com", "greenvelope.com", "evite.com",
+    "paperlesspost.com", "punchbowl.com", "eventbrite.com", "atlassian.net", "mailchimp.com", "mcsv.net",
+    "sendgrid.net", "amazonses.com",
+)  # fmt: skip
+# words of a domain that make every sender at it a service, whatever comes before or after them
+SERVICE_DOMAIN_WORDS = ("hubspot", "substack", "e-junkie", "greenvelope", "mailchimp")
 ROLE = (
     "accounting", "accounts", "billing", "invoice", "invoices", "finance", "sales", "office", "info",
     "contact", "hello", "admin", "team", "support", "help", "helpdesk", "service", "hr", "jobs", "careers",
@@ -104,7 +123,7 @@ DEFAULT: dict[str, Any] = {
     "many": MANY,
     "service": list(SERVICE),
     "role": list(ROLE),
-    "service_domains": [],
+    "service_domains": list(SERVICE_DOMAINS),
 }
 # the umlaut spellings: each letter's ways of being written in ASCII, the first the transliteration
 SPELLINGS = {
@@ -123,7 +142,7 @@ class Rules:
     many: int = MANY
     service: frozenset[str] = frozenset(w.replace("-", "") for w in SERVICE)
     role: frozenset[str] = frozenset(ROLE)
-    service_domains: frozenset[str] = frozenset()
+    service_domains: frozenset[str] = frozenset(SERVICE_DOMAINS)
 
     def to_json(self) -> dict[str, Any]:
         return {"yes": list(self.yes), "no": list(self.no), "many": self.many}
@@ -324,6 +343,8 @@ def is_service(address: str, rules: Rules) -> bool:
     local, domain, tokens = found
     if domain in rules.service_domains or any(domain.endswith("." + d) for d in rules.service_domains):
         return True
+    if any(word in domain.split(".") for word in SERVICE_DOMAIN_WORDS):
+        return True
     joined = "".join(tokens)
     pieces = set(tokens) | {joined}
     pieces |= {"".join(tokens[i : i + 2]) for i in range(len(tokens) - 1)}
@@ -344,6 +365,96 @@ def addresses(o: Observed) -> list[str]:
     return [
         v for (k, v) in o.identifiers if k in ("email", "handle") and people_merge.ADDRESS.match(v.strip())
     ]
+
+
+FREE_MAIL = frozenset(
+    {
+        "gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "outlook.com", "live.com", "msn.com",
+        "icloud.com", "me.com", "mac.com", "aol.com", "gmx.de", "gmx.net", "gmx.ch", "web.de", "proton.me",
+        "protonmail.com", "online.no", "bluewin.ch", "t-online.de", "yandex.com", "mail.com",
+    }
+)  # fmt: skip  # public mail: a domain two people share there says nothing about them
+
+
+def spells_first(address: str, label: str) -> bool:
+    """An address's local part (before any `+tag`) is the label's first name alone, in some spelling."""
+    found = _local_tokens(address)
+    return found is not None and any(len(words) >= 2 and found[0] == words[0] for words in _ordered(label))
+
+
+def work_address(address: str, refs: Iterable[Ref], label: str) -> str | None:
+    """The person's other address at the domain of `address`, when `address` spells their first name (or
+    first name and surname) there; None otherwise, and always at a public mail domain (`FREE_MAIL`)."""
+    found = _local_tokens(address)
+    if found is None or found[1] in FREE_MAIL:
+        return None
+    if not (spells_first(address, label) or email_spells(address, label)):
+        return None
+    for kind, value in refs:
+        theirs = _local_tokens(value) if kind in ("email", "handle") else None
+        if (
+            theirs is not None
+            and theirs[1] == found[1]
+            and value.strip().casefold() != address.strip().casefold()
+        ):
+            return value
+    return None
+
+
+def meeting_keys(label: str, refs: Iterable[Ref]) -> set[tuple[str, str]]:
+    """The keys a canonical person is met by an address on (`people_review._Meeting`): the compact
+    spellings of their first name or its initial and surname (`livberg`, `lberg`), and their first name
+    at each domain they have an address at, never a public one (`liv@firma.example.org`)."""
+    keys: set[tuple[str, str]] = set()
+    names = [w for w in _ordered(label) if len(w) >= 2 and len(w[0]) >= 2]
+    for words in names:
+        keys |= {("spelled", f"{given}{words[-1]}") for given in (words[0], words[0][0])}
+    for kind, value in refs:
+        found = _local_tokens(value) if kind in ("email", "handle") else None
+        if found is not None and found[1] not in FREE_MAIL:
+            keys |= {("first@", f"{words[0]}@{found[1]}") for words in names}
+    return keys
+
+
+def address_keys(address: str) -> set[tuple[str, str]]:
+    """The keys an observed address meets canonical people on: its local part's words (as a name's),
+    the local part without separators (`liv.berg` is `livberg`), and itself as a first name at its
+    domain."""
+    found = _local_tokens(address)
+    if found is None:
+        return set()
+    local, domain, tokens = found
+    keys = {("word", t) for t in tokens if len(t) > 1}
+    keys.add(("spelled", "".join(tokens)))
+    if domain not in FREE_MAIL:
+        keys.add(("first@", f"{local}@{domain}"))
+    return keys
+
+
+GROUP_CHAT = re.compile(r"@g\.us$")
+
+
+def not_a_person(o: Observed, rules: Rules, agents: Iterable[str] = ()) -> str | None:
+    """`organisation`, `group` or `agent` when the observed entry is no person: a service sender (by
+    `is_service`) or a newsletter is an organisation, a group chat (a WhatsApp group id, `…@g.us`) a
+    group, a bot (a handle ending in `bot`, a name whose last word is `Bot`, a sender `policy/agents.json`
+    names) an agent. None for anyone else."""
+    refs = [o.key, *o.identifiers]
+    if any(GROUP_CHAT.search(value.strip().casefold()) for _kind, value in refs):
+        return GROUP
+    named = {a.strip().removeprefix("@").casefold() for a in agents}
+    for kind, value in refs:
+        text = value.strip().removeprefix("@").casefold()
+        if kind == "handle" and "@" not in text and (text in named or text.endswith("bot")):
+            return AGENT
+    if any((label.casefold().split() or [""])[-1] == "bot" for label in o.labels):
+        return AGENT
+    if "service-sender" in rules.no and (
+        any(is_service(a, rules) for a in addresses(o))
+        or any(is_service(v, rules) for k, v in refs if k == "email")
+    ):
+        return ORGANISATION  # with the class off, a service sender is proposed, and the owner's
+    return None
 
 
 # -- the owner -----------------------------------------------------------------------------------------------
@@ -380,7 +491,7 @@ class OwnerKeys:
 
     def holds_ref(self, ref: Ref, prefix: str = "") -> bool:
         email = people_merge._email_key(ref)
-        if email is not None and email[1] in self.emails:
+        if email is not None and (email[1] in self.emails or unplussed(email[1]) in self.emails):
             return True
         phone = people_merge._phone_key(ref, prefix)
         if phone is not None and phone[1] in self.phones:
@@ -394,6 +505,12 @@ class OwnerKeys:
         return any(self.holds_ref(ref, prefix) for ref in (o.key, *o.identifiers)) or any(
             self.holds_name(label) for label in o.labels
         )
+
+
+def unplussed(address: str) -> str:
+    """An address without its `+tag`: `ines.nordmann+shop@example.org` is `ines.nordmann@example.org`."""
+    local, at, domain = address.partition("@")
+    return f"{local.split('+', 1)[0]}{at}{domain}" if at else address
 
 
 def _bare(handle: str) -> str:
@@ -445,9 +562,16 @@ class Decided:
         }
 
 
-def decide(proposals: Sequence[Proposal], rules: Rules, owner: OwnerKeys, prefix: str = "") -> Decided:
+def decide(
+    proposals: Sequence[Proposal],
+    rules: Rules,
+    owner: OwnerKeys,
+    prefix: str = "",
+    detached: frozenset[str] = frozenset(),
+) -> Decided:
     """Each proposal's verdict by `rules`: a no first (any no rejects), then a yes, else the owner's.
-    An observed person two yeses would place with two people is the owner's (`ambiguous`)."""
+    An observed person two yeses would place with two people is the owner's (`ambiguous`); a pair whose
+    accepted line the owner retracted (`people detach`, `detached`) is never a yes again."""
     by_observed: dict[Ref, list[Proposal]] = {}
     for p in proposals:
         if p.canonical is not None:
@@ -462,6 +586,9 @@ def decide(proposals: Sequence[Proposal], rules: Rules, owner: OwnerKeys, prefix
             first.append((p, NO_DECISION, no))
             continue
         yes = _yes(p, rules)
+        if yes is not None and p.id in detached:
+            first.append((p, OWNER_DECISION, DETACHED))
+            continue
         first.append((p, YES_DECISION, yes) if yes is not None else (p, OWNER_DECISION, NONE))
     yeses = Counter(p.observed.key for p, decision, _rule in first if decision == YES_DECISION)
     verdicts = [
@@ -516,6 +643,10 @@ def _yes(p: Proposal, rules: Rules) -> str | None:
         if rule == "middle-name" and any(middle_name(s, label) for s in shown):
             return rule
         if rule == "email-spells-name" and any(email_spells(a, label) for a in addresses(p.observed)):
+            return rule
+        if rule == "work-address" and any(
+            work_address(a, p.canonical.refs, label) is not None for a in addresses(p.observed)
+        ):
             return rule
     return None
 
