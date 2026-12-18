@@ -39,6 +39,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -71,6 +72,7 @@ TTL = timedelta(hours=24)
 VERSION = 1
 CONTACTS, OTHER = service_account.NAMES  # "contacts", "other contacts"
 FIELDS = "names,emailAddresses,phoneNumbers,photos"
+BIRTHDAYS = ",birthdays"  # the contacts book only: other contacts have no birthday to read
 PAGE_SIZE = 1000  # the People API's largest page for both books
 API = "https://people.googleapis.com/v1/"
 BOOKS = (  # (book, url, the parameter naming the fields, the key the page lists them under)
@@ -91,6 +93,7 @@ class Contact:
     emails: tuple[str, ...] = ()
     phones: tuple[str, ...] = ()
     photo: str | None = field(default=None, repr=False)  # a reference, never fetched
+    birthday: str | None = field(default=None, repr=False)  # `YYYY-MM-DD`, or `--MM-DD` with no year
 
     def to_json(self) -> dict[str, Any]:
         """The cache's form, whole: for state/, never for printing."""
@@ -101,6 +104,7 @@ class Contact:
             "emails": list(self.emails),
             "phones": list(self.phones),
             "photo": self.photo,
+            "birthday": self.birthday,
         }
 
     def shown(self) -> dict[str, Any]:
@@ -113,6 +117,7 @@ class Contact:
             return None
         name = data.get("name")
         photo = data.get("photo")
+        birthday = data.get("birthday")
         return cls(
             str(data["id"]),
             str(data["book"]),
@@ -120,6 +125,7 @@ class Contact:
             tuple(str(e) for e in data.get("emails") or [] if isinstance(e, str)),
             tuple(str(p) for p in data.get("phones") or [] if isinstance(p, str)),
             photo if isinstance(photo, str) and photo else None,
+            birthday if isinstance(birthday, str) and BIRTHDAY.fullmatch(birthday) else None,
         )
 
 
@@ -185,7 +191,7 @@ def read(account: Account) -> tuple[list[Contact], list[str]]:
     problems: list[ScopeRefused] = []
     for book, url, fields, key in BOOKS:
         session = service_account.Session(account, service_account.SCOPES[book])
-        params = {fields: FIELDS, "pageSize": str(PAGE_SIZE)}
+        params = {fields: FIELDS + (BIRTHDAYS if book == CONTACTS else ""), "pageSize": str(PAGE_SIZE)}
         try:
             for page in _pages(session, url, params, key):
                 contacts.extend(c for raw in page if (c := person(raw, book)) is not None)
@@ -249,7 +255,33 @@ def person(raw: Mapping[str, Any], book: str) -> Contact | None:
         tuple(emails),
         tuple(phones),
         photo,
+        birthday_of(raw.get("birthdays")),
     )
+
+
+BIRTHDAY = re.compile(r"(\d{4}|--)-\d{2}-\d{2}")
+
+
+def birthday_of(entries: object) -> str | None:
+    """The first birthday a person carries as a date: `YYYY-MM-DD`, or `--MM-DD` when the year is not
+    known, as `people` prints a birthday; None when there is none, or only as text."""
+    for entry in entries if isinstance(entries, list) else []:
+        when = entry.get("date") if isinstance(entry, dict) else None
+        if not isinstance(when, dict):
+            continue
+        month, day_, year = when.get("month"), when.get("day"), when.get("year")
+        if (
+            not isinstance(month, int)
+            or not isinstance(day_, int)
+            or not (1 <= month <= 12 and 1 <= day_ <= 31)
+        ):
+            continue
+        return (
+            f"{year:04d}-{month:02d}-{day_:02d}"
+            if isinstance(year, int) and year > 0
+            else f"--{month:02d}-{day_:02d}"
+        )
+    return None
 
 
 def _cached(path: Path, account: Account, now: datetime) -> Book | None:

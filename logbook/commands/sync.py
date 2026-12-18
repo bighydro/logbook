@@ -378,7 +378,8 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
     when a source failed or a check failed, as `sync --all` and `doctor` would. It never prompts.
 
     `--close` (the 06:00 run, which closes the day, RFC 0036): after the sync and before the rest,
-    `dream --catch-up` (`_dream_catch_up`), and the summary line names what it did. The dream never
+    `dream --catch-up` (`_dream_catch_up`), the Library built (`_build_library`) and the people read ahead
+    (`_people_ahead`), and the summary line names what it did. The dream never
     changes the run's exit status: a draft is a proposal, and a day it refused is in its own lines."""
     from ..contrib import backup, doctor, notify
 
@@ -410,6 +411,7 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
     closed = _dream_catch_up(lb) if getattr(a, "close", False) and not interrupted else None
     if closed is not None:
         closed += f", {_build_library(lb)}"
+        closed += f", {_people_ahead(lb)}"
     if last_run.is_first_sunday(local):
         tested = _restore_test_state(lb)
         if tested is None or tested.at.astimezone(zone).date() != local.date():
@@ -502,6 +504,22 @@ def _build_library(lb: Logbook) -> str:
     failed = f", {len(result.failed):,} failed" if result.failed else ""
     print(f"library: {result.pages:,} pages, {result.written:,} written{failed}, in {result.seconds} s")
     return "library built"
+
+
+def _people_ahead(lb: Logbook) -> str:
+    """The close's fourth step: the people read once (`people_ahead.close`, ADR 0027), placed by the
+    rules of `policy/review.json` when the owner's file is there, the review queue, the merge proposals
+    and the priority ranking kept so the three commands answer from them, and the Today page's line in
+    `state/people-today.json`. Never an error of the run. What it did, in a few words, for the summary."""
+    from ..contrib import people_ahead
+    from .people import render_listing
+
+    try:
+        done = people_ahead.close(Logbook(lb.root), render_listing)
+    except Exception as e:  # the record is closed and synced; the people are read again when asked
+        print(f"people: not read ahead: {type(e).__name__}: {e}")
+        return "people not read"
+    return f"people {done.placed} placed, {done.for_you} for you"
 
 
 def _dream_catch_up(lb: Logbook) -> str:
