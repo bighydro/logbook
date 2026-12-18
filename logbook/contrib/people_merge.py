@@ -83,6 +83,23 @@ COLUMNS = (
     "matched",
 )
 FOLD = str.maketrans({"ø": "o", "æ": "ae", "ð": "d", "đ": "d", "ł": "l", "œ": "oe", "þ": "th"})
+# the transliteration of umlauts and the letters NFKD leaves whole, as German and the Nordic languages write
+# them without the letter: the second spelling `similar_names` compares
+TRANSLIT = str.maketrans(
+    {
+        "ö": "oe",
+        "ü": "ue",
+        "ä": "ae",
+        "ß": "ss",
+        "ø": "oe",
+        "æ": "ae",
+        "å": "aa",
+        "œ": "oe",
+        "ð": "d",
+        "đ": "d",
+    }
+    | {"ł": "l", "þ": "th"}
+)
 EN_DASH = "\u2013"
 
 
@@ -368,10 +385,21 @@ def _by_name(candidates: Mapping[str, Candidate]) -> Iterator[Match]:
 
 
 def similar_names(a: str, b: str) -> bool:
-    """Whether two labels are one name: the same words in any order, case, accents and
-    punctuation aside, or the same words in order with a first name spelled by its initial on
-    one side; two words at least on both sides, and never a word one letter off."""
-    words_a, words_b = _words(a), _words(b)
+    """Whether two labels are one name: the same words in any order, case, accents, umlaut
+    spelling (`Müller` is `Muller` and `Mueller`, `Jørgen` is `Jorgen` and `Joergen`) and punctuation
+    aside, or the same words in order with a first name spelled by its initial on one side; two words
+    at least on both sides, and never a word one letter off."""
+    return any(_similar(x, y) for x in spelled(a) for y in spelled(b))
+
+
+def spelled(label: str) -> list[list[str]]:
+    """The words of a label in its two spellings: accents dropped (`ö` is `o`, `_words`) and
+    transliterated (`ö` is `oe`, `ß` is `ss`); one when they are the same."""
+    found = [_words(label), _words(label.casefold().translate(TRANSLIT))]
+    return [found[0]] if found[0] == found[1] else found
+
+
+def _similar(words_a: list[str], words_b: list[str]) -> bool:
     if len(words_a) < 2 or len(words_b) < 2:
         return False
     if sorted(words_a) == sorted(words_b):

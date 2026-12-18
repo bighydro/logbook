@@ -268,7 +268,8 @@ in `--json` and proposed nothing: there is nothing to write for it; name the spe
 `--json` carries a stable `id` per pair beside them, and [the queue as a
 document](#review-as-a-document) is applied by it.
 
-**Your say.** Nothing is promoted on its own; the owner decides, and only `Logbook.append` writes.
+**Your say.** Nothing is promoted on its own; the owner decides, by number or by the rules the owner
+wrote ([review by rules](#review-by-rules)), and only `Logbook.append` writes.
 
 ```bash
 logbook people review --accept 1,3 --reject 11   # accept these, reject that; numbers from the listing
@@ -297,6 +298,74 @@ A second `people review` after accepting is shorter by what was accepted, number
 person to the list. `logbook review person` is this sitting under the name every kind shares
 ([review](review.md)); the two print the same, byte for byte.
 
+
+### Review by rules
+
+Most proposals are plain, one way or the other. Write the plain cases down once, in
+`policy/review.json`, and `people review --auto` accepts and rejects by them, writing exactly the lines
+`--accept` and `--reject` write; whatever no rule decides stays in the queue for you
+([ADR 0027](adr/0027-people-review-by-rules.md)).
+
+```bash
+logbook people review --auto --dry-run   # what the rules would do: counts per rule and per decision
+logbook people review --auto             # do it; the rest stays in `people review`
+logbook people review --auto --json      # each proposal's decision and rule, and the lines written
+```
+
+```
+people review --auto --dry-run · 28 proposals
+  yes      18  same-name 15 · surname-first 1 · middle-name 1 · email-spells-name 1
+  no        7  service-sender 1 · name-for-many 3 · role-mailbox 1 · address-for-several 2
+  for you   3  ambiguous 2 · none 1
+nothing written: `people review --auto` accepts the 18, rejects the 7; 3 stay for you in `people review`
+```
+
+The file names the rule classes switched on; a class not listed is off:
+
+```json
+{
+  "yes": ["same-name", "surname-first", "middle-name", "email-spells-name"],
+  "no": ["owner", "service-sender", "name-for-many", "role-mailbox", "address-for-several"],
+  "many": 3,
+  "service": ["noreply", "no-reply", "notifications", "mailer-daemon", "newsletter"],
+  "role": ["accounting", "sales", "office", "info", "support", "billing"],
+  "service_domains": []
+}
+```
+
+A record without the file is decided by the defaults (the classes above, with longer word lists), and
+the first `--auto` that writes writes them to the file, so you can read and change what decided. A file
+that is not this shape stops the run before anything is decided.
+
+**No**, tried first; one is enough, whatever a yes says:
+
+- `owner`: an identifier or a shown name is yours (`policy/owner.json`, `owner_emails`), an address
+  case aside, a number as E.164, a handle with or without its service.
+- `service-sender`: an address whose local part is a service's (`noreply`, `notifications`, …), or
+  whose domain is in `service_domains`.
+- `name-for-many`: an observed person proposed for `many` people or more: one address shown under many
+  names, as a network writes "Ola via Network" for each.
+- `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
+  shared by whoever holds it.
+- `address-for-several`: an observed person proposed for two people or more whose names are not one
+  name.
+
+**Yes**, comparing the shown names with the person's label, case, accents and umlaut spelling aside
+(`ö` is `oe` and `o`, `ü` is `ue` and `u`, `ø` is `oe` and `o`, `å` is `aa` and `a`, `ß` is `ss`):
+
+- `same-name`: the same words in the same order (`Joergen Mueller` is `Jørgen Müller`).
+- `surname-first`: `Brekke, Ida` is `Ida Brekke`.
+- `middle-name`: the same first and last name with a middle name or an initial on one side
+  (`Pål A. Eriksen` is `Pål Eriksen`).
+- `email-spells-name`: the address's local part is the first name or its initial and the surname
+  (`sara.lunde@`, `slunde@`, `s_lunde+boat@`).
+
+**For you**: an observed person two yeses would place with two people (two people of one name:
+`ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first), a Google
+contact's new person (`contact`), and everything no rule speaks for (`none`).
+
+The 06:00 close reads the queue once a day ([built ahead](#built-ahead)); once `policy/review.json`
+exists, it also places by it, as `--auto` would.
 
 ### Review as a document
 
@@ -414,7 +483,8 @@ Under `--json` the report gains `contacts` (`read_at`, `cached`, `ttl_hours`, `b
 ## Priority
 
 `logbook people --priority [--year YYYY] [--json]` ranks the canonical people heard in the last year
-of the record (the 365 days ending on its last day, clipped to it; `--year` is that year) by a
+of the record (the 365 days ending on its last day, or today when a line is dated ahead of it,
+clipped to the record; `--year` is that year) by a
 score you can argue with, printed beside each name. The score is a sum, nothing more:
 
 1. **3 per day together** in the window (the confirmed days of the with module, as `people` counts them).

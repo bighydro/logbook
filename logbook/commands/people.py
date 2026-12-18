@@ -34,7 +34,7 @@ ASK = "ask"  # `people ask NAME QUESTION`: the same
 GIFTS = "gifts"  # `people gifts [NAME]`: the gifts `add gift` writes (RFC 0043)
 MERGE_FLAGS = ("propose", "apply", "export_review", "apply_review")
 DOCUMENT_FLAGS = ("export_review", "apply_review")  # merge's file, and review's: the queue as a document
-REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google")
+REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google", "auto")
 DRIFT_FLAGS = ("min_days", "quiet_days", "show")
 NEARBY_FLAGS = ("journey", "days", "radius")
 MAIL_FLAGS = ("since", "until")
@@ -102,7 +102,9 @@ def people_arguments(sub: Subparsers) -> None:
     s.add_argument(
         "--dry-run",
         action="store_true",
-        help="ask: send nothing; print the call it would make and its estimated tokens and cost",
+        help="ask: send nothing; print the call it would make and its estimated tokens and cost;"
+        " review --auto: the counts per rule and per decision, nothing written; merge --pair: what it would"
+        " write, nothing written",
     )
     s.add_argument(
         "--window",
@@ -182,6 +184,12 @@ def people_arguments(sub: Subparsers) -> None:
         " contacts that share an address or a number; never a line of them; kept 24 h in"
         " state/google-contacts.json; give it with --accept and --reject too",
     )
+    s.add_argument(
+        "--auto",
+        action="store_true",
+        help="review: accept and reject by the rules of policy/review.json, writing what --accept and"
+        " --reject write; what no rule decides stays for you",
+    )
     from .who import people_arguments as who_arguments
 
     who_arguments(s)
@@ -224,8 +232,15 @@ def cmd_people(a: argparse.Namespace) -> None:
     `people merge` the duplicates (`_people_merge`)."""
     from . import who
 
-    if (a.ceiling is not None or a.dry_run) and a.name != ASK:
-        print("people: --ceiling and --dry-run go with `people ask NAME QUESTION`", file=sys.stderr)
+    if a.ceiling is not None and a.name != ASK:
+        print("people: --ceiling goes with `people ask NAME QUESTION`", file=sys.stderr)
+        sys.exit(2)
+    if a.dry_run and a.name not in (ASK, REVIEW, MERGE):
+        print(
+            "people: --dry-run goes with `people ask NAME QUESTION`, `people review --auto` and"
+            " `people merge --pair`",
+            file=sys.stderr,
+        )
         sys.exit(2)
     if a.name in who.PEOPLE_FORMS:
         who.people_form(a)
@@ -282,7 +297,7 @@ def cmd_people(a: argparse.Namespace) -> None:
         sys.exit(2)
     if any(getattr(a, flag) for flag in REVIEW_FLAGS):
         print(
-            "people: --accept, --reject, --all-above and --from-google go with `people review`",
+            "people: --accept, --reject, --all-above, --from-google and --auto go with `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -384,12 +399,67 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
     if any(getattr(a, flag) for flag in MERGE_FLAGS if flag not in DOCUMENT_FLAGS):
         print("people review: --propose and --apply go with `people merge`", file=sys.stderr)
         sys.exit(2)
+    if a.auto:
+        _people_review_auto(lb, a)
+        return
+    if a.dry_run:
+        print("people review: --dry-run goes with --auto", file=sys.stderr)
+        sys.exit(2)
     book = _google_contacts(lb) if a.from_google else None
     try:
         sitting(PersonQueue(book), lb, a)
     except (people_review.ReviewError, ValueError, stays.SettingsError, policy.PolicyError) as e:
         print(f"people review: {e}", file=sys.stderr)
         sys.exit(2)
+
+
+def _people_review_auto(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people review --auto [--dry-run] [--json]`: the queue decided by the rules of
+    `policy/review.json` (`logbook.contrib.review_rules`). The yeses get the lines `--accept` writes, the
+    no's the lines `--reject` writes; what no rule decides stays for the owner. `--dry-run` prints the
+    counts per rule and per decision and writes nothing. A record without the file is decided by the
+    default rules, and the first `--auto` that writes writes the file, so the owner can read and change
+    them."""
+    from ..contrib import people_review, review_rules
+
+    others = (a.accept, a.reject, a.all_above, a.export_review, a.apply_review, a.from_google or None)
+    if any(x is not None for x in others):
+        print(
+            "people review: --auto decides by the rules; it goes with --dry-run and --json alone",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    try:
+        report = people_review.read(lb)
+        decided = people_review.by_rules(lb, report)
+        written = [] if a.dry_run else people_review.auto(lb, report, decided)
+    except (people_review.ReviewError, ValueError, stays.SettingsError, policy.PolicyError) as e:
+        print(f"people review: {e}", file=sys.stderr)
+        sys.exit(2)
+    made = None if a.dry_run else review_rules.write_default(lb.root)
+    if a.json:
+        found = decided.to_json()
+        found["dry_run"] = bool(a.dry_run)
+        found["written"] = [w.to_json() for w in written]
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return
+    for text in review_rules.rows(decided, a.dry_run):
+        print(text)
+    yes = len(decided.of(review_rules.YES_DECISION))
+    no = len(decided.of(review_rules.NO_DECISION))
+    left = len(decided.of(review_rules.OWNER_DECISION))
+    if a.dry_run:
+        print(
+            f"nothing written: `people review --auto` accepts the {yes}, rejects the {no};"
+            f" {left} stay for you in `people review`"
+        )
+        return
+    lines = sum(len(w.lines) for w in written)
+    print(
+        f"written: {yes} accepted, {no} rejected, {_plural(lines, 'line')}; {left} for you in `people review`"
+    )
+    if made is not None:
+        print(f"the rules are in {review_rules.REVIEW_FILE.as_posix()}, the defaults; change them there")
 
 
 class PersonQueue(Queue):

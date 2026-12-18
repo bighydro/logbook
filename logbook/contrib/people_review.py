@@ -73,7 +73,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +82,7 @@ from ..core.chain import Line
 from ..core.index import Index
 from ..core.resolve import Identity, Ref
 from ..core.store import RETRACTION, Logbook, now_utc, retractions, uuid7
-from . import entities, google_contacts, people_merge
+from . import entities, google_contacts, people_merge, review_rules
 from .adapters import phone as phones
 from .adapters import service_account
 from .adapters.ios_contacts import DIAL_PREFIX_ENV
@@ -100,7 +100,8 @@ HANDLE_SERVICES = ("github",)  # `<service>:<login>` handles: a person's own, ke
 TABLE = "observed_people"  # the view of the person rows of `observed_entities` (RFC 0037)
 OBSERVED_KIND = "person"
 # 2: an agent is never observed (`logbook.core.machine`); 3: a service's handle is a key (`github:<login>`)
-TABLE_VERSION = "3"
+# 4: the owner's addresses and numbers are left out as `people merge` compares them (case aside, E.164)
+TABLE_VERSION = "4"
 COLUMNS = (
     "key_kind",
     "key_value",
@@ -117,7 +118,7 @@ COLUMNS = (
     "samples",
 )
 SAMPLES = 3  # line ids kept per observed person, as evidence
-KEPT_FILE, KEPT_VERSION = "people-observed.json", 1  # each kind's observed people, beside the index
+KEPT_FILE, KEPT_VERSION = "people-observed.json", 2  # each kind's observed people, beside the index
 OVERLAY = (RETRACTION, "resolution")  # what changes who is who: every line read again
 ROW_ORDER = (
     "key_kind", "key_value", "entity", "labels", "refs", "sources", "kinds", "days", "first", "last", "count",
@@ -450,7 +451,12 @@ def observed(lb: Logbook) -> list[Observed]:
 
 
 def observed_in(lb: Logbook, idx: Index) -> list[Observed]:
-    stamp = {"head": idx.indexed()[1], "timezone": str(lb.meta["timezone"]), "version": TABLE_VERSION}
+    stamp = {
+        "head": idx.indexed()[1],
+        "timezone": str(lb.meta["timezone"]),
+        "version": TABLE_VERSION,
+        "owner": owner_digest(lb),
+    }
     if not kept.on_disk(lb):  # a sealed record: in memory, never in the index file (docs/sealing.md)
         kept.off_disk(idx, OBSERVED_KIND)
         return kept.observed(lb, OBSERVED_KIND, stamp, lambda: build(lb, idx))
@@ -513,7 +519,8 @@ def _folds(
     days = day_start.of(lb.meta)  # a line's day under the record's day_start (RFC 0036)
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     path = kept.path(lb, KEPT_FILE)
-    stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__), prefix)
+    stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__), f"{prefix}:{owner_digest(lb)}")
+    keys = review_rules.OwnerKeys.of(owner, {}, prefix)
     seq, head = idx.indexed()
     held = kept.load(path)
     folds: list[dict[Ref, Observed]] | None = None
@@ -543,7 +550,9 @@ def _folds(
             day = days.day(at).isoformat()
             source, tier = str(line.get("source") or ""), int(line.get("tier", 0))
             for seen in counterparts(kind, line.get("payload") or {}):
-                if _is_owner(seen, owner, identities):
+                if _is_owner(seen, owner, identities) or any(
+                    keys.holds_ref(ref, prefix) for ref in seen.refs
+                ):
                     continue
                 key = key_of(seen, prefix)
                 if key is None:
@@ -568,6 +577,18 @@ def _folds(
 def _row_values(row: Mapping[str, Any]) -> tuple[Any, ...]:
     """A row of `Observed._row`, as the view reads it back (`COLUMNS`'s order)."""
     return tuple(row[k] for k in ROW_ORDER)
+
+
+def owner_digest(lb: Logbook) -> str:
+    """A digest of who the owner is beyond the record's lines: `owner_id`, `owner_emails` and
+    `policy/owner.json`, so a table or a fold read before the owner named an old address is read
+    again. `PolicyError` for a file that cannot be trusted."""
+    meta = lb.meta
+    text = json.dumps(
+        [str(meta.get("owner_id") or ""), meta.get("owner_emails") or [], policy.owner_aliases(lb.root)],
+        sort_keys=True,
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def _is_owner(seen: Seen, owner: present.Owner, identities: Mapping[Ref, Identity]) -> bool:
@@ -671,6 +692,7 @@ class Report:
     head: str
     book: google_contacts.Book | None = None  # the Google contacts weighed, with --from-google
     duplicates: list[google_contacts.Duplicate] = field(default_factory=list)
+    owner: present.Owner | None = None  # who the owner is, as the people reader read them
 
     @property
     def tier(self) -> int | None:
@@ -745,6 +767,7 @@ def read(lb: Logbook, book: google_contacts.Book | None = None) -> Report:
         str(lb.meta["head"]),
         book,
         google_contacts.duplicates(contacts, prefix) if book is not None else [],
+        report.owner if report is not None else None,
     )
 
 
@@ -863,9 +886,9 @@ class _Meeting:
 
 
 def _name_words(label: str) -> list[str]:
-    """The words `similar_names` compares, when there are enough of them to be a name (two or more)."""
-    words = people_merge._words(label)
-    return words if len(words) >= 2 else []
+    """The words `similar_names` compares, in both its spellings, when there are enough of them to be
+    a name (two or more)."""
+    return [w for words in people_merge.spelled(label) if len(words) >= 2 for w in words]
 
 
 def proposal_id(key: Ref, entity: str) -> str:
@@ -1205,6 +1228,27 @@ def reject(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[W
     return written
 
 
+# -- by the rules --------------------------------------------------------------------------------------------
+
+
+def by_rules(lb: Logbook, report: Report) -> review_rules.Decided:
+    """The queue decided by `policy/review.json` (`review_rules`): a verdict per proposal, nothing
+    written. The owner's identifiers are `policy/owner.json`'s and those the people reader knows."""
+    prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
+    rules = review_rules.read(lb.root)
+    empty = present.Owner(frozenset(), frozenset(), frozenset())
+    owner = review_rules.OwnerKeys.of(report.owner or empty, policy.owner_aliases(lb.root), prefix)
+    return review_rules.decide(report.proposals, rules, owner, prefix)
+
+
+def auto(lb: Logbook, report: Report, decided: review_rules.Decided) -> list[Written]:
+    """The verdicts written: every yes what `--accept` writes, every no what `--reject` writes, each
+    checked before the first line; what the rules left is left."""
+    yes = [v.proposal for v in decided.of(review_rules.YES_DECISION)]
+    no = [v.proposal for v in decided.of(review_rules.NO_DECISION)]
+    return [*accept(lb, report, yes), *reject(lb, report, no)]
+
+
 # -- the queue as a document ---------------------------------------------------------------------------------
 
 DOCUMENT = ("decision", "id", "score", "observed", "names", "sources", "canonical", "evidence")
@@ -1407,14 +1451,28 @@ def recency(since: int | None) -> int:
     return RECENTISH if since <= RECENTISH_DAYS else 0
 
 
-def priority(lb: Logbook, year: str | None = None) -> Priority | None:
+def _now() -> datetime:
+    """The clock `priority` reads today from; a test pins it."""
+    return datetime.now(UTC)
+
+
+def priority(lb: Logbook, year: str | None = None, now: datetime | None = None) -> Priority | None:
     """The canonical people heard in the last year of the record (the 365 days ending on its last
-    day), or in `year`, ranked by `score`; None for a record with no day in the window."""
+    day, today when the record runs past it), or in `year`, ranked by `score`; None for a record with
+    no day in the window.
+
+    The record's last day is the latest day any line is dated, and a line can be dated ahead: a planned
+    entry, a year typed wrong. Without `--year` that day was taken as now, so one line dated 2612 put
+    the window in 2611 to 2612 and found nobody. The window now ends today (the record's day at `now`,
+    on its own clock, `day_start`), as drift counts a silence to today."""
     whole = reading.record_days(lb)
     if whole is None:
         return None
     if year is None:
-        last = whole[1]
+        today = day_start.of(lb.meta).today(now or _now()).isoformat()
+        last = min(whole[1], today)
+        if last < whole[0]:
+            return None
         first = max(whole[0], (date.fromisoformat(last) - timedelta(days=YEAR - 1)).isoformat())
     else:
         if not re.fullmatch(r"\d{4}", year):
