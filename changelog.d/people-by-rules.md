@@ -13,3 +13,6 @@
 - `people merge --pair KEEP OTHER [--dry-run]` merges two people by hand with the lines `--apply` writes,
   for two people of one name that no evidence links; `people merge --propose` lists such groups as "same
   name only, merge by hand", and `--json` carries them under `same_name`.
+- `doctor` names any person who carries an identifier of yours spelled another way, or your name
+  (`owner-people`), by label and id; an address in `policy/owner.json` now counts as written too, so
+  listing an old card's spelling there leaves that card out of `people`.

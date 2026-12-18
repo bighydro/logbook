@@ -36,7 +36,13 @@ not listed by `people`; `person` still prints their page and says there is no co
 
 The owner is `owner_id` and `owner_emails` in `logbook.json`, every resolution that names those,
 and the names, addresses and numbers of `policy/owner.json`, as the with module reads them
-(`present.owner_of`). A ref of the owner's counts for nobody.
+(`present.owner_of`). A ref of the owner's counts for nobody. An address in `policy/owner.json` counts
+both as written and case aside; refs are otherwise compared as the lines write them (SPEC 3.2.2), so an
+old card of yours that spells your address or number another way is a person until you list that
+spelling. `logbook doctor` names every such person (`owner-people`: a ref that is yours with the case,
+the spaces of a number or a handle's service aside, or a label that is your name) by label and id, never
+the identifier, so you can add it as their line writes it; the review leaves such identifiers out of the
+observed people already, and its `owner` rule says no to any that comes through.
 
 An agent is never a person, whatever it is called ([your own agents](adapters/agents.md)): a line
 of a conversation with one of the owner's bots (`extra.counterpart` of kind `agent`), whoever wrote
