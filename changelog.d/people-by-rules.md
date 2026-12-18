@@ -16,3 +16,7 @@
 - `doctor` names any person who carries an identifier of yours spelled another way, or your name
   (`owner-people`), by label and id; an address in `policy/owner.json` now counts as written too, so
   listing an old card's spelling there leaves that card out of `people`.
+- The 06:00 close reads the people once: it places by `policy/review.json` when the file exists, keeps
+  the review queue, the merge proposals and the priority ranking so `people review`, `people merge` and
+  `people --priority` answer from them while the head and the day stand, and writes the Today page's
+  line, `people: n placed by the rules, m for you`, to `state/people-today.json`.

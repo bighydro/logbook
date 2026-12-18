@@ -445,6 +445,33 @@ in the queue both times) and `--json`, and with neither `--accept`, `--reject` n
 which take one listing's numbers. `logbook review person --export-review FILE` and
 `--apply-review FILE` are the same sitting, the same file byte for byte.
 
+### Built ahead
+
+On a slow machine `people review`, `people merge` and `people --priority` each read the whole record.
+The 06:00 close (`sync --scheduled --close`, [the schedule](schedule.md)) reads them once, after the sync,
+the dream and the Library:
+
+1. When `policy/review.json` exists, it decides the queue by it and writes what `--auto` writes. The
+   file is there because you ran `--auto` once, or wrote it; delete it and the close writes nothing.
+2. It reads the three listings, text and JSON, through the commands themselves, and keeps them beside
+   the index with what they were read under: the head, the day, the dial prefix, the code,
+   `logbook.json` and every policy file. While all of that stands, the three commands print the kept
+   listing, byte for byte what they would print, in a second. A line appended since (the noon sync), a
+   new day or a changed policy, and they read the record again, as before. `--year`, `--from-google`,
+   `--auto` and every flag that writes always read the record.
+3. It writes one line for your Today page to `state/people-today.json`, with the counts and no name:
+
+```json
+{"at": "2026-12-18T05:00:12Z", "day": "2026-12-18", "line": "people: 18 placed by the rules, 3 for you",
+ "placed": 18, "rejected": 7, "would_place": 0, "for_you": 3}
+```
+
+Before `policy/review.json` exists the line says what the rules would do: `people: 0 placed by the rules
+(18 would be, once policy/review.json exists: `people review --auto --dry-run`), 3 for you`. The listings
+name people, so they are kept where every kept reading is (beside the index, 0600; on a sealed record in
+memory only), never in the record's folder. Nothing here is ever the close's failure: a step that goes
+wrong is one line, and the commands read the record as they always did.
+
 ## Names from Google contacts
 
 A review can only propose what the record already says. Your address book knows more: who

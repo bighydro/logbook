@@ -351,6 +351,10 @@ def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
     if a.dry_run and not a.pair:
         print("people merge: --dry-run goes with --pair", file=sys.stderr)
         sys.exit(2)
+    from ..contrib import people_ahead
+
+    if people_ahead.answer(lb, "merge", a, ("apply", "pair", "export_review", "apply_review")):
+        return  # the proposals as the close read them, at this head (`people_ahead`)
     try:
         report = people_merge.read(lb)
         if a.pair:
@@ -419,6 +423,10 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
     if a.dry_run:
         print("people review: --dry-run goes with --auto", file=sys.stderr)
         sys.exit(2)
+    from ..contrib import people_ahead
+
+    if people_ahead.answer(lb, "review", a, (*REVIEW_FLAGS, *DOCUMENT_FLAGS)):
+        return  # the queue as the close read it, at this head (`people_ahead`)
     book = _google_contacts(lb) if a.from_google else None
     try:
         sitting(PersonQueue(book), lb, a)
@@ -709,8 +717,10 @@ def _people_priority(lb: Logbook, a: argparse.Namespace) -> None:
     """`people --priority [--year YYYY] [--json]`: the canonical people heard in the last year (or
     the year), ranked by the plain score `logbook.contrib.people_review.score` documents. Nothing
     is written."""
-    from ..contrib import people_review
+    from ..contrib import people_ahead, people_review
 
+    if people_ahead.answer(lb, "priority", a, ("year",)):
+        return  # the ranking as the close read it, at this head and today (`people_ahead`)
     try:
         ranked = people_review.priority(lb, a.year)
     except (ValueError, stays.SettingsError, policy.PolicyError) as e:
