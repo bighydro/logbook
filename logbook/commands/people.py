@@ -301,7 +301,7 @@ def cmd_people(a: argparse.Namespace) -> None:
         return
     if any(getattr(a, flag) is not None for flag in MAIL_FLAGS):
         print(
-            "people: --since and --until go with `people mail`; --since YEAR with `review --create-above`",
+            "people: --since and --until go with `people mail`",
             file=sys.stderr,
         )
         sys.exit(2)
