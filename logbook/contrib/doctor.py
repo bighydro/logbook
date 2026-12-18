@@ -1720,6 +1720,18 @@ def _twice(system: str) -> str:
     )
 
 
+def close_check(lb: Logbook, at: datetime | None = None) -> Check | None:
+    """`state/close.json` (`close_log`): a warn when the 06:00 close is running, or last ran, longer than
+    `close_log.LONG` (60 minutes), naming the stage it is in, or the one that took the most of it;
+    nothing at all when no close has run or it was quicker."""
+    from . import close_log
+
+    said = close_log.long_close(lb.root, at)
+    if said is None:
+        return None
+    return Check("close", "warn", f"{said}; the close's own lines say where the time went")
+
+
 def last_run_check(lb: Logbook, env: Mapping[str, str]) -> Check:
     """`state/last-run.json`: the last scheduled run, when, and whether it was clean, whichever install
     of the schedule wrote it; a warn besides when both the user's and the system's are installed."""
@@ -1965,6 +1977,9 @@ def run(
         checks.append(family)
     checks.append(home_check(lb.root))
     checks.append(last_run_check(lb, env))
+    closing = close_check(lb, now)
+    if closing is not None:
+        checks.append(closing)
     checks.append(restore_test_check(lb))
     checks.append(serve_check(env))
     checks.append(disk_check(lb.root, usage))

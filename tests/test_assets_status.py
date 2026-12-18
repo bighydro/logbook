@@ -99,6 +99,7 @@ def test_the_fix_is_found_through_the_index_not_a_sweep_of_the_files(lb, monkeyp
     (status,) = asset_status.read(lb, [NORDLYS], [], NOW)  # builds the index once
     assert status.fix is not None and (lb.index_path).exists()
     monkeypatch.setattr(Logbook, "located_lines", _never)
+    monkeypatch.setattr(Logbook, "located_after", _never)  # a build of the index, from any line
     (status,) = asset_status.read(lb, [NORDLYS], [], NOW)  # the index is current: no file is swept
     assert status.fix is not None
 

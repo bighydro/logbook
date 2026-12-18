@@ -234,22 +234,75 @@ def test_a_record_that_does_not_verify_leaves_no_snapshot(
     assert not list(dest.rglob(".*partial*")), "the partial copy is removed"
 
 
-def test_a_record_appended_during_the_copy_is_reported_and_not_kept(
-    lb: Logbook, dest: Path, clock: list[datetime], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("when", ["after logbook.json", "before logbook.json"])
+def test_a_record_appended_during_the_copy_is_snapshotted_at_the_seq_read_first(
+    lb: Logbook, dest: Path, clock: list[datetime], monkeypatch: pytest.MonkeyPatch, when: str
 ) -> None:
-    """A line appended between the read of logbook.json and the copy of its month file: the files
-    say one head, logbook.json another, so the copy does not verify and the owner is told to run again."""
+    """A writer appends while the copy runs (the 06:00 close, 18 Dec 2026): the snapshot is the record
+    at the seq `logbook.json` named before anything was copied, cut back to it, and it verifies. The line
+    appended meanwhile is in the live record, not in the snapshot; the next backup takes it."""
+    before = (int(lb.meta["seq"]), str(lb.meta["head"]))
     original = backup.copy_file
 
     def copy_then_append(src: Path, dst: Path) -> None:
+        if when == "before logbook.json" and src.name == "logbook.json":
+            _line(lb, "2026-06-02T08:00:00Z", "appended while the backup ran")
         original(src, dst)
-        if src.name == "logbook.json":
+        if when == "after logbook.json" and src.name == "logbook.json":
             _line(lb, "2026-06-02T08:00:00Z", "appended while the backup ran")
 
     monkeypatch.setattr(backup, "copy_file", copy_then_append)
-    with pytest.raises(backup.BackupError, match=r"changed while|does not verify"):
-        backup.snapshot(lb, dest)
-    assert _snapshots(dest, lb.meta["owner_id"]) == []
+    result = backup.snapshot(lb, dest)
+    assert (result.seq, result.head) == before
+    seq, head, errors = Logbook(result.path).verify()
+    assert errors == [] and (seq, head) == before
+    assert int(lb.meta["seq"]) == before[0] + 1, "the live record keeps the line"
+    texts = [line["payload"]["text"] for line in Logbook(result.path).lines()]
+    assert "appended while the backup ran" not in texts
+
+
+def test_a_line_half_written_and_a_month_begun_during_the_copy_are_not_in_the_snapshot(
+    lb: Logbook, dest: Path, clock: list[datetime], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer between its write and its fsync leaves half a line at a month file's end, and a line of
+    a month the record never had makes a new month file: neither is named by the `logbook.json` read
+    first, so the snapshot ends before the half line and holds no file for that month."""
+    before = int(lb.meta["seq"])
+    original = backup.copy_file
+
+    def copy_while_writing(src: Path, dst: Path) -> None:
+        if src.name == "logbook.json":
+            _line(lb, "2026-07-14T08:00:00Z", "a month the snapshot does not hold")
+            june = lb._path_for("2026-06-01T07:00:00Z")  # the month file of the June line
+            with june.open("ab") as fh:
+                fh.write(b'{"seq": 99, "half a li')
+        original(src, dst)
+
+    monkeypatch.setattr(backup, "copy_file", copy_while_writing)
+    result = backup.snapshot(lb, dest)
+    copy = Logbook(result.path)
+    assert copy.verify()[2] == [] and copy.verify()[0] == before
+    assert all(b"half a li" not in p.read_bytes() for p in copy.files())
+    assert len(copy.files()) == 2, "no file for July in the snapshot"
+
+
+def test_a_cut_never_changes_the_previous_snapshot_it_was_linked_to(
+    lb: Logbook, dest: Path, clock: list[datetime], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file is cut by writing a new one and moving it into place: a hard link to the previous snapshot
+    is never written through, so the earlier snapshot still verifies as it was."""
+    first = backup.snapshot(lb, dest)
+    original = backup.copy_file
+
+    def append_first(src: Path, dst: Path) -> None:
+        if src.name == "logbook.json":
+            _line(lb, "2026-05-31T08:00:00Z", "a line for May, past the seq read first")
+        original(src, dst)
+
+    monkeypatch.setattr(backup, "copy_file", append_first)
+    second = backup.snapshot(lb, dest)
+    assert Logbook(first.path).verify()[2] == [] and Logbook(second.path).verify()[2] == []
+    assert second.seq == first.seq
 
 
 # -- --keep --------------------------------------------------------------------------------------------------

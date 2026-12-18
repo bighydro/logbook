@@ -118,6 +118,10 @@ COMMAND = "logbook"  # the words this process was run with, for the lock file; `
 WAIT = True  # a second writer waits; `--no-wait` makes it refuse
 WRITING = "another logbook command is writing to this record ({command}, since {since})"
 NOT_WAITING = "; --no-wait, so not waiting"  # what a writer that was told not to wait adds
+WAITING_FOR = "; waiting for {command}, running since {since}"  # what a writer that waits adds, once
+BUILDING_INDEX = (
+    "another logbook command is building the index ({command}, since {since})"  # `Index.building`
+)
 STALE = "a stale lock from {command} (pid {pid}, since {since}) whose process is gone; taking it over"
 HEAD_MOVED = (
     "the record's head moved from seq {was} to seq {now} while this command ran, so the batch it computed"
@@ -555,6 +559,66 @@ class Logbook:
                     if raw.strip():
                         yield self._parse(f, n, raw)
 
+    def located_after(self, after: int) -> Iterator[Located]:
+        """Every line past seq `after`, with its file (relative to the root) and byte offset, in chain
+        order (by seq): a merge of the month files whose last line is past `after`, as `lines` merges
+        them all. What an index that holds the record up to `after` reads to catch up (`Index.catch_up`):
+        the months the new lines went to, never the whole record, unless `after` is 0. A month file whose
+        last line is at or before `after` is not read. A file whose lines are not in seq order raises
+        UnsortedFile, a line that is not one ValueError naming it, as `lines` does."""
+        files = self.files()
+        if after > 0:
+            kept: list[Path] = []
+            for path in files:
+                found = last_line(path)
+                if found is None:
+                    continue
+                try:
+                    last = parse_line(found[1])
+                except ValueError:
+                    last = self._parse(path, _line_number(path, found[0]), found[1])  # raises, naming it
+                if _seq_of(last) > after:
+                    kept.append(path)
+            files = kept
+        offsets = [0] * len(files)
+        counts = [0] * len(files)
+
+        def reopen(file_no: int) -> BinaryIO:
+            fh = files[file_no].open("rb")
+            if offsets[file_no]:
+                fh.seek(offsets[file_no])
+            return fh
+
+        with OpenFiles(reopen) as handles:
+            heap: list[tuple[int, int, int, Line]] = []
+
+            def advance(file_no: int, previous: int) -> None:
+                fh, f = handles.get(file_no), files[file_no]
+                while raw := fh.readline():
+                    counts[file_no] += 1
+                    offset = offsets[file_no]
+                    offsets[file_no] += len(raw)
+                    if not raw.strip():
+                        continue
+                    line = self._parse(f, counts[file_no], raw)
+                    seq = _seq_of(line)
+                    if seq < previous:
+                        raise UnsortedFile(
+                            f"{self._relative(f)} line {counts[file_no]}: seq {seq} after {previous}"
+                        )
+                    if seq <= after:
+                        previous = seq
+                        continue
+                    heapq.heappush(heap, (seq, file_no, offset, line))
+                    return
+
+            for file_no in range(len(files)):
+                advance(file_no, 0)
+            while heap:
+                seq, file_no, offset, line = heapq.heappop(heap)
+                yield self._relative(files[file_no]), offset, line
+                advance(file_no, seq)
+
     def located_lines(self) -> Iterator[Located]:
         """Every line with its file (relative to the root) and byte offset, streamed in file order."""
         for f in self.files():
@@ -639,6 +703,10 @@ class Logbook:
                 raise
             if idx.matches(meta):
                 return idx
+            if idx.behind(meta):  # a prefix of the record: the next reader brings it forward from its last
+                idx.db.execute("ROLLBACK")  # line (`Index._catch_up`); deleted, it would build it all again
+                idx.close()
+                return None
             idx.db.execute("ROLLBACK")
             current.clear()
             if idx.discard_unheld(stale) or current != [True]:
@@ -822,7 +890,13 @@ class Logbook:
             self._save_meta(meta)  # then logbook.json, then the index: a crash leaves at most the files ahead
             if idx is not None:
                 line_row, words = idx.rows_of(line, meta, self._relative(path), offset)
-                idx.add([line_row], meta, [] if words is None else [words])
+                try:
+                    idx.add([line_row], meta, [] if words is None else [words])
+                except sqlite3.OperationalError as e:
+                    if not index_held(e):
+                        raise
+                    # the line is in the record and logbook.json names it; the index, held by readers
+                    # past every wait, stays one line behind and the next reader brings it forward
         finally:
             if idx is not None:
                 idx.close()
@@ -1663,9 +1737,20 @@ def _line_number(path: Path, offset: int) -> int:
     return newlines + 1
 
 
-def _take_lock(path: Path, command: str, wait: bool, notice: Callable[[str], None]) -> None:
+def _take_lock(
+    path: Path,
+    command: str,
+    wait: bool,
+    notice: Callable[[str], None],
+    writing: str = WRITING,
+    cancellable: bool = False,
+) -> None:
     """Create the lock file, exclusively, with this process's pid, the command and the time; or
-    wait for, refuse, or take over the one that is there (`Logbook.writer`)."""
+    wait for, refuse, or take over the one that is there (`Logbook.writer`, `Index.building`). A
+    writer that waits says once for whom ("waiting for logbook sync --scheduled --close, running since
+    …"); one told not to (`--no-wait`) raises `Locked` with the same names. `writing` is the sentence
+    that names the holder; with `cancellable`, a reading the server stopped (`cancel.check`) stops
+    waiting too."""
     said = False
     while True:
         path.parent.mkdir(parents=True, exist_ok=True)  # each time: a release may have removed it
@@ -1688,10 +1773,14 @@ def _take_lock(path: Path, command: str, wait: bool, notice: Callable[[str], Non
                 path.unlink(missing_ok=True)
                 continue
             if not wait:
-                raise Locked(WRITING.format(command=who, since=since) + NOT_WAITING) from None
+                raise Locked(writing.format(command=who, since=since) + NOT_WAITING) from None
             if not said:
-                notice(WRITING.format(command=who, since=since) + "; waiting")
+                notice(
+                    writing.format(command=who, since=since) + WAITING_FOR.format(command=who, since=since)
+                )
                 said = True
+            if cancellable:
+                cancel.check()
             time.sleep(LOCK_POLL_S)
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -1700,15 +1789,16 @@ def _take_lock(path: Path, command: str, wait: bool, notice: Callable[[str], Non
         return
 
 
-def _release_lock(path: Path) -> None:
+def _release_lock(path: Path, keep_folder: bool = False) -> None:
     """Remove the lock when it is still this process's; one another process took over stays. The
     folder goes too when the lock was the only thing in it: a record that has synced nothing has
-    no `state/`, lock or no lock."""
+    no `state/`, lock or no lock (not `keep_folder`: the index's cache folder stays)."""
     holder = _read_lock(path)
     if holder is None or holder.get("pid") == os.getpid():
         path.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):  # not empty, or already gone: either is fine
-            path.parent.rmdir()
+        if not keep_folder:
+            with contextlib.suppress(OSError):  # not empty, or already gone: either is fine
+                path.parent.rmdir()
 
 
 def _read_lock(path: Path) -> dict[str, Any] | None:

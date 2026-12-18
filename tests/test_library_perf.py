@@ -69,6 +69,14 @@ class Reads:
         mp.setattr(index_module.Index, "by_kind", counted_kind)
         for name in ("lines", "lines_unsorted", "located_lines"):
             mp.setattr(Logbook, name, swept)
+        after = Logbook.located_after
+
+        def caught_up(lb: Logbook, seq: int) -> Any:  # the months past the index's last line: never all
+            if seq == 0:
+                swept()
+            return after(lb, seq)
+
+        mp.setattr(Logbook, "located_after", caught_up)
 
     def clear(self) -> None:
         self.lines.clear()
