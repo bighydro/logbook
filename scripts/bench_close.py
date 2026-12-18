@@ -20,8 +20,9 @@ It prints how long the build took, the pages that failed, the appends that faile
 one, how many times the index was made again, the journal's peak, and whether the backup verified.
 
 Before the fix (logbook 1.3.2, 2,000,000 lines, an append every 2 s, 4 cores): after 32 minutes 14 of 490
-pages, the 1 GB index made again from the first line six times in eleven minutes. After: 12 minutes, 509
-pages, every append written, the journal's peak 14 MB, the backup verified during the build."""
+pages, the 1 GB index made again from the first line six times in eleven minutes. After: 11 min 29 s, 509
+pages, none failed, every append written (the longest wait 6.1 s), the journal's peak 2 MB, the backup
+verified during the build."""
 
 from __future__ import annotations
 
