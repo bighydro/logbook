@@ -1197,6 +1197,11 @@ pages, in the cache folder (`<cache dir>/logbook/<owner_id>/relive/`), never in 
 head simplifies it again. A sealed record keeps none unless `plaintext_cache` is on
 ([built ahead](#built-ahead)).
 
+**From a person's side.** `?with=ID` plays only the days you were together with that person, as their
+page counts them (one day at a time, through the page's tiers), and names them under the title; the day
+before and after, the star and the JSON twin all keep to those days. A person the page does not name, or
+one who was with you on no day of the journey, is a 404. Their page links here (*Journeys together*).
+
 **For an agent.** `/journeys/FIRST/LAST/relive.json?day=YYYY-MM-DD` is the same day as JSON: the journey,
 its days, where the track is drawn, and the day's track, box, photos, people and draft.
 
@@ -1331,6 +1336,19 @@ due; the anniversaries of the coming month; what was said, the words of the last
 a sentence that sets a figure beside a name held; and how the record knows them (the addresses its
 resolution lines bind to them). `?at=DAY` marks that day's moment.
 
+
+**Moments with a person.** A person's page (`/people/ID`) also shows what you shared:
+
+- **Journeys together**: each journey that holds a day together, newest first, with those days and the
+  journey's starred photos of them. Each opens relive from their side (`?with=ID`, above).
+- **Places together**: the places of your days together, each a numbered pin on your map file
+  (`/people/ID/places.svg`) when it holds them all, else on a plain canvas, with a list naming each pin.
+- **Anniversaries**: as before, the days together a whole number of years before a day of the coming
+  month, each now also said as an occasion: *A year ago today you were in Bergen together.*
+
+`/people/ID/together.json` is the same for an agent: the journeys, places and occasions. Held to the
+person page's gates: through tiers that do not name the person there is no page, no file and no relive
+from their side, and no number stands beside a name.
 ## The Manifest
 
 `/manifest` is the shelf of RFC 0037 §11, the orgs you named (`review org`), each under what you
