@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.3.2 — 2026-12-18
+
+### Fixed
+- An index another writer holds (`database is locked`: a rebuild or a new index being written) is no
+  longer taken for a file SQLite cannot read: it is never discarded from under its writer, and a
+  reader gets the error as it is. The Library's rebuild that meets it says so and tries again 30 s
+  later, instead of failing until a page asks again.
+- The index is never deleted while another connection holds it. `migrate`, `seal --all`, the reseal
+  after a recipient is added and `key init` wait for that writer, then delete it. A writer that finds
+  the index stale looks at it again and deletes it under one lock, so a rebuild that starts in
+  between waits for it instead of being lost.
+- A rebuild waits for another writer of the index (SQLite's 5 s wait) before it reads `logbook.json`,
+  and looks again once it has waited: an index that writer made current is read, not built again
+  from the first line. `serve mcp` reads an index a live writer has not brought forward yet as it
+  stands, as every other reader does.
+- A line appended while another connection briefly writes the index (an append in another process,
+  an index being added) waits for it and extends the index, instead of leaving it behind for the
+  next reader to rebuild. A rebuild that takes longer than that wait is still left to finish
+  without the new line, and the next reader then builds the index again.
+- `promises --judge` no longer judges requests: the judge's question is whether a sentence is a
+  commitment, as the documentation always said.
+- A cut of relive mode (`/relive/cut`) asked for a person who is on none of its slides at its tiers no
+  longer names them: the title and the JSON twin say "someone the record names" instead of the name
+  the record's people directory holds behind no gate. A name in a cut comes only from a slide the
+  cut's gate lets through.
+
+### Added
+- `promises --judge --engine endpoint` judges the candidates with your own model, the one `dream` uses
+  ([judging with your cloud model](promises.md#judging-with-your-cloud-model)), under a new
+  `promise_judge` entry of `policy/crossing.json` that you write by hand and the spending ceiling. A
+  candidate from a line above the entry's `max_tier` is never sent; it is counted and left for the
+  local judge. `--dry-run` prints the calls and the cost, `--ceiling USD` sets the run's ceiling.
+  Once the entry is written, `--judge` uses your model by default; `--engine local` stays.
+- `promises --judge --compare` judges the same candidates with both engines and prints where they
+  disagree, as counts and proposal ids.
+- `logbook day sign --journey ID`, `--home-after ID` and `--home-before ID` sign every day of a journey, or the
+  home days between two, in one act (RFC 0034 amendment 5): one signature per day carrying `run`, days signed
+  and unchanged or not ready skipped, `--dry-run` with each day's open promises, `--expect` to sign only the
+  pages it showed; by hand at a terminal only.
+
 ## 1.3.1 — 2026-12-17
 
 ### Fixed
