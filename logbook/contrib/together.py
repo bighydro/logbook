@@ -29,8 +29,9 @@ from urllib.parse import quote
 
 from ..core import day_start, keepers, places, reading, stars
 from ..core.store import retractions
-from . import day_photos, door_people, journeys, person_page, relive
-from .map import MapError
+from . import day_photos, door_people, journeys, people_drift, person_page, relive
+from .map import MapError, map_file
+from .map.pmtiles import PMTiles
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from .serve import Site
@@ -49,40 +50,46 @@ def map_path(entity: str) -> str:
     return f"/people/{quote(entity, safe='')}/places.svg"
 
 
-def _shared(site: Site, entity: str) -> tuple[Any, list[Any], str]:
-    """The person, their days together through the gate (one `people.SharedDay` a day), and today."""
+def _shared(site: Site, entity: str) -> tuple[Any, list[Any], list[dict[str, Any]], str]:
+    """The person, every stay you shared with them through the gate (one `people.SharedDay` a day and a
+    stay), the days together as their page counts them (`people_drift.days_together`: a day at two stays is
+    one day, at the first stay's place, with the lines of both), and today."""
     found = door_people.circle(site, None)
     if found is None:
         raise door_people.Gone(f"no person {entity!r}: the record has no days")
     near = door_people.near_of(site, found, entity)
-    days = sorted(
-        {
-            s.day: s for s in near.person.shared.values() if door_people._shared_allowed(s, site.tiers)
-        }.values(),
-        key=lambda s: s.day,
+    stays_ = sorted(
+        (s for s in near.person.shared.values() if door_people._shared_allowed(s, site.tiers)),
+        key=lambda s: (s.day, s.stay),
     )
-    return near.person, days, found.today
+    days = people_drift.days_together(door_people._gated_person(near.person, stays_))
+    return near.person, stays_, days, found.today
 
 
 def days_with(site: Site, entity: str) -> tuple[dict[str, str], list[str]]:
     """Who `entity` is and the days you were together, as their page counts them, through the site's gate:
     what relive mode plays from their side. `people.PersonError` for nobody the page names."""
-    person, days, _today = _shared(site, entity)
-    return {"id": person.entity, "name": person.name}, [s.day for s in days]
+    person, _stays, days, _today = _shared(site, entity)
+    return {"id": person.entity, "name": person.name}, [str(d["day"]) for d in days]
 
 
 def read(site: Site, entity: str) -> dict[str, Any]:
     """The journeys, places and occasions you shared with the canonical person `entity`, through the site's
-    gate, as one JSON-ready object. `people.PersonError` (a 404) for nobody the page names."""
-    person, days, today = _shared(site, entity)
-    together = [{"day": s.day, "where": s.where, "stay": s.stay, "lines": list(s.lines)} for s in days]
+    gate, as one JSON-ready object, read once for the record as it stands (`Site.shared`): the page, its twin
+    and its map share it. `people.PersonError` (a 404) for nobody the page names."""
+    found: dict[str, Any] = site.shared(("together", entity), functools.partial(_read, site, entity))
+    return found
+
+
+def _read(site: Site, entity: str) -> dict[str, Any]:
+    person, stays_, days, today = _shared(site, entity)
     return {
         "reader": READER,
         "person": {"id": person.entity, "name": person.name},
         "today": today,
-        "journeys": _journeys(site, person.entity, [s.day for s in days]),
-        "places": _places(together),
-        "occasions": [{**a, "said": said(a, today)} for a in person_page.anniversaries(together, today)],
+        "journeys": _journeys(site, person.entity, [str(d["day"]) for d in days]),
+        "places": _places(stays_),
+        "occasions": [{**a, "said": said(a, today)} for a in person_page.anniversaries(days, today)],
     }
 
 
@@ -136,11 +143,11 @@ def _add_photos(site: Site, found: list[dict[str, Any]]) -> None:
     with site.lb.index() as idx:
         retracted = frozenset(retractions(idx.retractions()))
         marks = reading.crossing([*idx.by_kind(stars.KIND), *idx.by_kind(keepers.KIND)], site.tiers)
-        starred = {s.line for s in stars.standing(marks, retracted).values()}
-        photos = [
+        starred = {s.line for s in stars.standing(marks, retracted).values()} - retracted
+        photos = [  # the starred lines alone are read, and only the photos of the journeys' days kept
             line
-            for line in reading.crossing(idx.by_kind(PHOTO, first, last), site.tiers)
-            if str(line["id"]) in starred and str(line["id"]) not in retracted
+            for line in reading.crossing(idx.by_ids(sorted(starred)).values(), site.tiers)
+            if line.get("kind") == PHOTO and first <= bounds.day_of(str(line["at"])) <= last
         ]
     photos.sort(key=lambda line: str(line["at"]))
     for line in photos:
@@ -155,25 +162,26 @@ def _add_photos(site: Site, found: list[dict[str, Any]]) -> None:
 # -- the places ----------------------------------------------------------------------------------------------
 
 
-def _places(together: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _places(together: Sequence[Any]) -> list[dict[str, Any]]:
     """The places of the days together, in the order you were first there together, each with its position
     (the stay's centre, `places.parse_stay_id`) and its days."""
     out: dict[tuple[float, float], dict[str, Any]] = {}
     for d in together:
         try:
-            lat, lon = places.parse_stay_id(str(d["stay"]))
+            lat, lon = places.parse_stay_id(str(d.stay))
         except ValueError:
             continue
         at = (round(lat, 4), round(lon, 4))
         if at not in out:
             out[at] = {
                 "n": len(out) + 1,
-                "where": door_people._place(str(d["where"]), bare=True),
+                "where": door_people._place(str(d.where), bare=True),
                 "lat": at[0],
                 "lon": at[1],
                 "days": [],
             }
-        out[at]["days"].append(str(d["day"]))
+        if str(d.day) not in out[at]["days"]:
+            out[at]["days"].append(str(d.day))
     return list(out.values())
 
 
@@ -181,6 +189,16 @@ def _pins(found: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """The places as relive mode draws a day: each a numbered pin, no track (`relive.map_of`, `canvas_of`)."""
     pins = [{"n": p["n"], "lat": p["lat"], "lon": p["lon"]} for p in found]
     return {"box": relive._box_json(relive.box_of([], pins)), "photos": pins, "track": {"points": []}}
+
+
+def _on_the_map(site: Site, found: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a map file is set and its bounds hold every place (relive mode's test, `relive.frame`)."""
+    try:
+        with PMTiles(map_file(site.lb.meta)) as archive:
+            h = archive.header
+    except (MapError, OSError, ValueError):
+        return False
+    return all(h.min_lat <= p["lat"] <= h.max_lat and h.min_lon <= p["lon"] <= h.max_lon for p in found)
 
 
 def map_svg(site: Site, entity: str) -> str:
@@ -257,14 +275,11 @@ def _places_html(site: Site, data: Mapping[str, Any]) -> str:
         out.append('<p class="empty">None yet: a day together somewhere puts it here.</p>\n</section>\n')
         return "".join(out)
     drawn = ""
-    if not site.static:
-        try:
-            relive.map_of(site.lb, _pins(found))
-            src = site.href(map_path(str(data["person"]["id"]))) or ""
-            alt = "the places you have been together"
-            drawn = f'<img class="map" src="{escape(src)}" alt="{alt}" loading="lazy">\n'
-        except (MapError, OSError, ValueError):
-            drawn = ""
+    if not site.static and _on_the_map(site, found):
+        src = site.href(map_path(str(data["person"]["id"]))) or ""
+        alt = "the places you have been together"
+        drawn = f'<img class="map" src="{escape(src)}" alt="{alt}" loading="lazy">\n'
+
     out.append(drawn or relive.canvas_of(_pins(found)))
     rows = []
     for p in found:

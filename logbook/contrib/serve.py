@@ -295,7 +295,7 @@ CUT_PATH = "/relive/cut"  # a cut of relive mode, its presets when it names none
 CUT_TWIN = "/relive/cut.json"  # the same cut as JSON
 CUT_MAP = re.compile(r"^/relive/cut/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$")  # a day's map in a cut
 RELIVE_BACK = re.compile(  # where a star on it returns: a day of it, from a person's side or the owner's
-    _RELIVE + r"\?(?:with=[A-Za-z0-9._:-]+&)?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    _RELIVE + r"\?(?:with=[A-Za-z0-9._:-]+&)?day=[0-9]{4}-[0-9]{2}-[0-9]{2}\Z"
 )
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
 PERSON_TOGETHER = re.compile(r"^/people/([^/]+)/together\.json$")  # what you shared, as JSON (`together`)
@@ -4288,7 +4288,8 @@ class Site:
         data = self._relive(start, end, day, with_)
         d = data["day"]
         here = f"/journeys/{start}/{end}/relive"
-        side = f"with={quote(with_, safe='')}&" if with_ else ""
+        person = data["with"]  # by their canonical id, however the address named them
+        side = f"with={quote(str(person['id']), safe='')}&" if person else ""
         named = data["name"]
         title = escape(named["text"]) if named else _dates(f"{data['start']} {EN_DASH} {data['end']}")
         weekday = date.fromisoformat(d["day"]).strftime("%A")

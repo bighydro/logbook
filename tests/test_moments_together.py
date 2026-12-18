@@ -184,3 +184,105 @@ def test_a_tier_3_person_is_nowhere_on_a_page_that_reads_below_it(lb: Logbook) -
         assert "Hemmelig" not in _page(gated, path, query)
     every = _site(lb)
     assert every.respond(RELIVE, f"with={PER['id']}").status == 200, "the owner's own reading, every tier"
+
+
+# -- the blind review's findings, 18 December 2026 ----------------------------------------------------------
+
+TRONDHEIM = (63.4305, 10.3951)
+TWO_PLACES = "2022-05-11"  # Oslo at breakfast with Astrid, Bergen at dinner with her
+SECRET_DAY = "2022-07-01"  # Trondheim with Astrid, written at tier 3
+
+
+def _with_more(lb: Logbook) -> Logbook:
+    from four_years import OSLO, _together
+    from persona import dwell, travel
+
+    astrid = [attendee(ASTRID["email"], ASTRID["name"])]
+    lines = [
+        *_together(TWO_PLACES, OSLO, [ASTRID]),
+        *travel(TWO_PLACES, "17:00", "18:00", OSLO, BERGEN, steps=6),
+        *dwell(TWO_PLACES, "18:00", "23:00", BERGEN, every_min=20, noise_m=20),
+        event(utc(TWO_PLACES, "19:00"), utc(TWO_PLACES, "21:00"), "Dinner", astrid),
+        *dwell(SECRET_DAY, "10:00", "17:00", TRONDHEIM, every_min=20, noise_m=10),
+    ]
+    hidden = event(utc(SECRET_DAY, "11:00"), utc(SECRET_DAY, "14:00"), "Lunch", astrid)
+    hidden["tier"] = 3
+    lb.append_many([*lines, hidden])
+    return Logbook(lb.root)
+
+
+def test_a_day_at_two_places_together_puts_both_on_the_map(lb: Logbook) -> None:
+    data = together.read(_site(_with_more(lb)), ASTRID["id"])
+    at = {(round(p["lat"], 2), round(p["lon"], 2)) for p in data["places"]}
+    assert (59.91, 10.75) in at and (60.39, 5.32) in at
+
+
+def test_a_day_together_above_the_page_s_tiers_is_nowhere_on_it(lb: Logbook) -> None:
+    lb = _with_more(lb)
+    every = together.read(_site(lb), ASTRID["id"])
+    assert any(p["lat"] > 63 for p in every["places"]), "the owner's own reading has Trondheim"
+    gated = json.loads(_site(lb, tiers=(1, 2)).respond(f"/people/{ASTRID['id']}/together.json", "").body)
+    assert not any(p["lat"] > 63 for p in gated["places"])
+    assert SECRET_DAY not in json.dumps(gated)
+    days = together.days_with(_site(lb, tiers=(1, 2)), ASTRID["id"])[1]
+    assert SECRET_DAY not in days and SECRET_DAY in together.days_with(_site(lb), ASTRID["id"])[1]
+
+
+def test_relive_asked_by_a_name_keeps_to_the_person_by_their_id(lb: Logbook) -> None:
+    page = _page(_site(lb), RELIVE, "with=Astrid%20Bakke")
+    following = re.search(r'<a rel="next" href="([^"]+)"', page)
+    assert following is not None and f"with={ASTRID['id']}&" in following[1].replace("&amp;", "&")
+    assert "with=Astrid" not in page.replace("&amp;", "&"), "no link keeps the name the address was asked by"
+
+
+def test_a_star_s_way_back_is_one_line_of_this_page(lb: Logbook) -> None:
+    back = f"{RELIVE}?with={ASTRID['id']}&day={FIRST}\n"
+    r = _site(lb).write(
+        serve.STAR_PATH, {"act": "star", "line": PHOTO_A, "day": FIRST, "back": back}, "127.0.0.1", None
+    )
+    assert (
+        r.status == 303
+        and r.location is not None
+        and "\n" not in r.location
+        and r.location.startswith("/day/")
+    )
+
+
+def test_the_places_are_drawn_on_the_map_file_when_it_holds_them(lb: Logbook, tmp_path: Path) -> None:
+    import oslo_map
+
+    from logbook import cli
+
+    tiles = dict(oslo_map.coast_tiles())
+    for z in range(3, 8):
+        n = 1 << z
+        (x0, y0), (x1, y1) = oslo_map.world(0.0, 66.0), oslo_map.world(20.0, 55.0)
+        for x in range(int(x0 * n), int(x1 * n) + 1):
+            for y in range(int(y0 * n), int(y1 * n) + 1):
+                tiles[(z, x, y)] = oslo_map.encode_tile(z, x, y, [])
+    path = oslo_map.write_pmtiles(tmp_path / "wide.pmtiles", tiles, bounds=(0.0, 55.0, 20.0, 66.0))
+    cli.main(["setup", "map", str(path), "--yes"])
+    site = _site(Logbook(lb.root))
+    page = _page(site, f"/people/{ASTRID['id']}")
+    assert f'<img class="map" src="/people/{ASTRID["id"]}/places.svg"' in page
+    image = site.respond(f"/people/{ASTRID['id']}/places.svg", "")
+    assert image.status == 200 and image.body.startswith(b"<svg")
+    assert _site(Logbook(lb.root), tiers=(1, 2)).respond(f"/people/{PER['id']}/places.svg", "").status == 404
+
+
+def test_the_page_reads_its_moments_once_for_the_record_as_it_stands(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = _site(lb)
+    _page(site, f"/people/{ASTRID['id']}")
+    calls: list[str] = []
+    real = together._journeys
+
+    def counted(*a: Any, **k: Any) -> Any:
+        calls.append("read")
+        return real(*a, **k)
+
+    monkeypatch.setattr(together, "_journeys", counted)
+    site.respond(f"/people/{ASTRID['id']}/together.json", "")
+    site.respond(f"/people/{ASTRID['id']}/places.svg", "")
+    assert calls == [], "the page's reading is shared by its twin and its map"
