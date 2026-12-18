@@ -187,6 +187,30 @@ retract the alias line and the two are two again. `--apply` checks every id befo
 first line; an id that is no proposal exits 2 and writes nothing. Under `--json`, `--apply`
 prints the lines it wrote.
 
+**By hand.** Two people of one name that no evidence links (two cards, no number or address in
+common, never heard on one channel) are never a proposal: a name alone is never enough. `people merge`
+lists them after the proposals, as groups of the same name only, each person by id and refs, and you
+merge them when you know they are one:
+
+```bash
+logbook people merge --propose                                   # the proposals, then the same-name groups
+logbook people merge --pair 019c…0255 019c…0256 --dry-run        # what it would write; nothing written
+logbook people merge --pair 019c…0255 019c…0256                  # the second becomes the first
+```
+
+```
+1 group of the same name only, merge by hand: `people merge --pair KEEP OTHER [--dry-run]`
+  Nina Berg: 019c…0255 (phone:+447700900155) · 019c…0256 (phone:+447700900156)
+```
+
+A group is two people or more whose labels are the same words in the same order, case, accents and
+umlaut spelling aside, two words at least, not all held by one proposal. `--pair KEEP OTHER` writes the
+lines `--apply` writes for a secondary: OTHER's refs aliased to KEEP's, `extra.matched` saying
+`by hand`, the proposal id the digest of the two ids. An id is the entity id as listed, or its start
+when that names one person. Nobody, the owner, or one person twice exits 2 and writes nothing. Under
+`--json`, `same_name` lists the groups, and `--pair` prints what `--apply` prints (with `--dry-run`, the
+payloads it would write). Any two people can be paired: you know what the record does not.
+
 **Reviewing** in a spreadsheet: `--export-review FILE` writes one CSV row per (proposal,
 secondary) — `proposal`, `apply`, `primary_id`, `primary`, `primary_refs`, `secondary_id`,
 `secondary`, `secondary_refs`, `matched` — with `apply` empty. Write `yes` (or `y`, `x`, `true`,

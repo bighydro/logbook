@@ -10,3 +10,6 @@
   `Joergen Mueller` is `Jørgen Müller`.
 - The review leaves out your own addresses case aside and your numbers as E.164, and reads again when
   `policy/owner.json` changes.
+- `people merge --pair KEEP OTHER [--dry-run]` merges two people by hand with the lines `--apply` writes,
+  for two people of one name that no evidence links; `people merge --propose` lists such groups as "same
+  name only, merge by hand", and `--json` carries them under `same_name`.

@@ -207,19 +207,36 @@ class Proposal:
 
 
 @dataclass(frozen=True)
+class SameName:
+    """People of one name that no evidence joins: the same words, case, accents and umlaut spelling
+    aside, two words at least, not all in one proposal. Merged by hand (`pair`), never proposed."""
+
+    name: str
+    people: list[Candidate]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"name": self.name, "people": [c.to_json() for c in self.people]}
+
+
+@dataclass(frozen=True)
 class Report:
     proposals: list[Proposal]
     candidates: dict[str, Candidate]  # every person the record names, by entity id
     standing: dict[Ref, Line]
     identities: dict[Ref, Identity]
     head: str
+    same_name: list[SameName] = field(default_factory=list)
 
     @property
     def tier(self) -> int | None:
         return max((p.tier for p in self.proposals), default=None)
 
     def to_json(self) -> dict[str, Any]:
-        return {"tier": self.tier, "proposals": [p.to_json() for p in self.proposals]}
+        return {
+            "tier": self.tier,
+            "proposals": [p.to_json() for p in self.proposals],
+            "same_name": [g.to_json() for g in self.same_name],
+        }
 
 
 # -- reading -------------------------------------------------------------------------------------------------
@@ -246,7 +263,28 @@ def read(lb: Logbook) -> Report:
     candidates = candidates_from(standing, identities, owner, channels)
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     proposals = propose(candidates, prefix)
-    return Report(proposals, candidates, standing, identities, str(lb.meta["head"]))
+    groups = same_name(candidates, proposals)
+    return Report(proposals, candidates, standing, identities, str(lb.meta["head"]), groups)
+
+
+def same_name(candidates: Mapping[str, Candidate], proposals: Sequence[Proposal]) -> list[SameName]:
+    """The groups of two people or more with one name (the transliterated words in order, two at
+    least) that no proposal holds together: listed for a merge by hand, in the order first named."""
+    joined = {c.entity: p.id for p in proposals for c in (p.primary, *p.secondary)}
+    groups: dict[tuple[str, ...], list[Candidate]] = {}
+    for candidate in sorted(candidates.values(), key=lambda c: c.first_seq):
+        words = tuple(spelled(candidate.label)[-1])
+        if len(words) >= 2:
+            groups.setdefault(words, []).append(candidate)
+    found = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        held = {joined.get(c.entity) for c in members}
+        if len(held) == 1 and None not in held:
+            continue  # one proposal has them all
+        found.append(SameName(members[0].label, members))
+    return found
 
 
 def candidates_from(
@@ -435,7 +473,7 @@ class Applied:
             "proposal": self.proposal,
             "into": {"id": self.into.entity, "name": self.into.label},
             "from": [{"id": c.entity, "name": c.label} for c in self.merged],
-            "lines": [str(line["id"]) for line in self.lines],
+            "lines": [str(line["id"]) if "id" in line else line["payload"] for line in self.lines],
             **({"voices": self.voices} if self.voices else {}),
         }
 
@@ -470,6 +508,42 @@ def _voices(report: Report, merged: Sequence[Candidate]) -> int:
     return sum(1 for ref, who in report.identities.items() if ref[0] == "speaker" and who.entity in gone)
 
 
+def pair(lb: Logbook, report: Report, keep: str, other: str, dry_run: bool = False) -> Applied:
+    """Two people the owner says are one, whatever the evidence: `other` made an alias of `keep` by
+    the lines `apply` writes, its proposal id the digest of the two, what matched `by hand`. Each id
+    is an entity id `people merge` lists, or the start of one that names one person (8 characters at
+    least). `MergeError` names an id that is nobody, the owner, or the same person twice, before the
+    first line. With `dry_run` nothing is written, and `lines` holds what would be."""
+    a, b = _person(report, keep), _person(report, other)
+    if a.entity == b.entity:
+        raise MergeError(f"{keep} and {other} are one person already ({a.label}, {a.entity})")
+    _target(a)  # refuses a person with no line of their own to alias to, before anything is written
+    pid = proposal_id((a.entity, b.entity))
+    matched = [Match("by hand", f"{a.label} ~ {b.label}", (a.entity, b.entity), (a.refs[0], b.refs[0]))]
+    if dry_run:
+        lines = [
+            {"kind": "resolution", "payload": payload} for payload in _payloads(report, a, b, pid, matched)
+        ]
+        return Applied(pid, a, [b], lines, _voices(report, [b]))
+    return Applied(pid, a, [b], merge(lb, report, a, b, pid, matched), _voices(report, [b]))
+
+
+def _person(report: Report, text: str) -> Candidate:
+    wanted = text.strip()
+    if wanted in report.candidates:
+        return report.candidates[wanted]
+    if len(wanted) >= 8:
+        found = [c for entity, c in report.candidates.items() if entity.startswith(wanted)]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise MergeError(f"{wanted} is the start of {len(found)} people's ids; give more of it")
+    raise MergeError(
+        f"nobody is {wanted}: `people merge --propose` lists the people of one name with their ids;"
+        " the owner is never merged"
+    )
+
+
 def merge(
     lb: Logbook,
     report: Report,
@@ -481,10 +555,21 @@ def merge(
     """The lines that make `secondary` the same person as `primary`, appended: one alias per ref
     of the secondary that names it (or whose chain would run past `MAX_HOPS`), of the tier of
     the evidence (the two candidates' lines)."""
-    target = _target(primary)
     tier = max(primary.tier, secondary.tier)
     at = now_utc()
-    written = []
+    return [
+        lb.append(at=at, source=SOURCE, kind="resolution", tier=tier, payload=payload)
+        for payload in _payloads(report, primary, secondary, proposal, matched)
+    ]
+
+
+def _payloads(
+    report: Report, primary: Candidate, secondary: Candidate, proposal: str, matched: Sequence[Match]
+) -> list[dict[str, Any]]:
+    """The payloads of the alias lines `merge` appends, in order: one per ref of the secondary whose
+    own line names it (or whose chain would run past `MAX_HOPS`)."""
+    target = _target(primary)
+    found = []
     for ref in secondary.refs:
         own = secondary.lines[ref]
         if "entity" not in (own.get("payload") or {}):
@@ -508,8 +593,8 @@ def merge(
                 "matched": [f"{m.kind} {m.value}" for m in matched],
             },
         }
-        written.append(lb.append(at=at, source=SOURCE, kind="resolution", tier=tier, payload=payload))
-    return written
+        found.append(payload)
+    return found
 
 
 def _target(primary: Candidate) -> Ref:
@@ -657,6 +742,7 @@ def rows(report: Report) -> Iterator[str]:
     with the refs that met and the lines that wrote them."""
     if not report.proposals:
         yield "no proposals: nobody is named twice"
+        yield from same_name_rows(report)
         return
     named = sum(1 + len(p.secondary) for p in report.proposals)
     head = f"{_plural(len(report.proposals), 'proposal')} · {named} people named twice or more"
@@ -672,7 +758,19 @@ def rows(report: Report) -> Iterator[str]:
                 _ref_text(by_id[entity], ref) for entity, ref in zip(m.entities, m.refs, strict=True)
             )
             yield f"    {m.kind} {m.value}: {met}"
+    yield from same_name_rows(report)
     yield "nothing merged: `people merge --apply ID...`, or `--export-review FILE`, mark, `--apply-review`"
+
+
+def same_name_rows(report: Report) -> Iterator[str]:
+    """The groups of one name no evidence joins, each person by id and refs: to merge by hand."""
+    if not report.same_name:
+        return
+    groups = _plural(len(report.same_name), "group")
+    yield f"{groups} of the same name only, merge by hand: `people merge --pair KEEP OTHER [--dry-run]`"
+    for g in report.same_name:
+        people = " · ".join(f"{c.entity} ({_refs_text(c.refs[:2])})" for c in g.people)
+        yield f"  {g.name}: {people}"
 
 
 def _ref_text(candidate: Candidate, ref: Ref) -> str:
@@ -682,7 +780,7 @@ def _ref_text(candidate: Candidate, ref: Ref) -> str:
 
 def applied_rows(applied: Iterable[Applied]) -> Iterator[str]:
     for a in applied:
-        seqs = [int(line["seq"]) for line in a.lines]
+        seqs = [int(line["seq"]) for line in a.lines if "seq" in line]
         span = (
             ""
             if not seqs
@@ -691,6 +789,13 @@ def applied_rows(applied: Iterable[Applied]) -> Iterator[str]:
             else f" (seq {seqs[0]}{EN_DASH}{seqs[-1]})"
         )
         merged = ", ".join(c.label for c in a.merged)
+        if a.lines and "seq" not in a.lines[0]:  # `pair --dry-run`: the payloads it would write
+            yield f"would merge {merged} ({a.merged[0].entity}) → {a.into.label} ({a.into.entity}):"
+            for line in a.lines:
+                ref, to = line["payload"]["ref"], line["payload"]["alias_of"]
+                yield f"  {ref['kind']} {ref['value']} → alias of {to['kind']} {to['value']}"
+            yield f"nothing written: {_plural(len(a.lines), 'line')} without --dry-run"
+            continue
         yield f"merged {merged} → {a.into.label}: {_plural(len(seqs), 'line')}{span}"
         if a.voices:
             stays = "stays" if a.voices == 1 else "stay"

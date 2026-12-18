@@ -32,7 +32,7 @@ MAIL = "mail"  # `people mail`: which mail is a person's (RFC 0045)
 INGEST = "ingest"  # `people ingest NAME --window FROM TO`: the relationship reader, experimental
 ASK = "ask"  # `people ask NAME QUESTION`: the same
 GIFTS = "gifts"  # `people gifts [NAME]`: the gifts `add gift` writes (RFC 0043)
-MERGE_FLAGS = ("propose", "apply", "export_review", "apply_review")
+MERGE_FLAGS = ("propose", "apply", "pair", "export_review", "apply_review")
 DOCUMENT_FLAGS = ("export_review", "apply_review")  # merge's file, and review's: the queue as a document
 REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google", "auto")
 DRIFT_FLAGS = ("min_days", "quiet_days", "show")
@@ -209,6 +209,13 @@ def people_arguments(sub: Subparsers) -> None:
         help="merge: merge these proposals: one alias line per ref of a secondary",
     )
     g.add_argument(
+        "--pair",
+        nargs=2,
+        metavar=("KEEP", "OTHER"),
+        help="merge: make OTHER the same person as KEEP by hand, for two people of one name no evidence"
+        " links; the alias lines --apply writes; with --dry-run, what it would write",
+    )
+    g.add_argument(
         "--export-review",
         metavar="FILE",
         help="merge: write the proposals as a CSV to mark, one row per secondary; review: the queue as a"
@@ -290,8 +297,8 @@ def cmd_people(a: argparse.Namespace) -> None:
         sys.exit(2)
     if any(getattr(a, flag) for flag in MERGE_FLAGS):
         print(
-            "people: --propose and --apply go with `people merge`, --export-review and --apply-review with"
-            " `people merge` or `people review`",
+            "people: --propose, --apply and --pair go with `people merge`, --export-review and --apply-review"
+            " with `people merge` or `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -328,7 +335,8 @@ def cmd_people(a: argparse.Namespace) -> None:
 
 
 def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
-    """`people merge [--propose | --apply ID... | --export-review FILE | --apply-review FILE] [--json]`:
+    """`people merge [--propose | --apply ID... | --pair KEEP OTHER [--dry-run] | --export-review FILE |
+    --apply-review FILE] [--json]`:
     the same person named twice or more by the resolution lines (`logbook.contrib.people_merge`), proposed
     with the evidence and never merged on its own. `--apply` and `--apply-review` append the alias
     lines (RFC 0006) through `Logbook.append`; every id or row is checked before the first one."""
@@ -340,8 +348,14 @@ def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(2)
+    if a.dry_run and not a.pair:
+        print("people merge: --dry-run goes with --pair", file=sys.stderr)
+        sys.exit(2)
     try:
         report = people_merge.read(lb)
+        if a.pair:
+            _say_merged([people_merge.pair(lb, report, a.pair[0], a.pair[1], a.dry_run)], a.json)
+            return
         if a.apply:
             _say_merged(people_merge.apply(lb, report, a.apply), a.json)
             return
@@ -397,7 +411,7 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
     from .review import sitting
 
     if any(getattr(a, flag) for flag in MERGE_FLAGS if flag not in DOCUMENT_FLAGS):
-        print("people review: --propose and --apply go with `people merge`", file=sys.stderr)
+        print("people review: --propose, --apply and --pair go with `people merge`", file=sys.stderr)
         sys.exit(2)
     if a.auto:
         _people_review_auto(lb, a)
