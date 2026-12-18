@@ -282,14 +282,16 @@ License and served by the server itself at `/font/NAME` (every page's policy all
 server and nowhere else, `font-src 'self'`). The one image is a Day's thumbnail of a photo, served from
 `/photo/ID` out of the record's own attachment store ([below](#the-day--photos-the-track-the-line-the-week)):
 the Day's policy allows images from the server and nowhere else (`img-src 'self'`), and so does a
-journey's relive page, for its day's photos and its day's map ([below](#relive-a-journey)); every other
-page's allows none. A script is inline on four pages, each named by its hash in that page's
+journey's relive page, for its day's photos and its day's map ([below](#relive-a-journey)), and the
+voyage, for the map file drawn under it ([below](#the-voyage)); every other
+page's allows none. A script is inline on a few pages, each named by its hash in that page's
 `Content-Security-Policy` and by nothing else: a dozen lines for the Places page's three keys; on a
 Day when this machine can hear a recording, a score of lines for its *Record* button, which records
 with the browser's own recorder and sends the recording with the form, never by a fetch (the policy
 has no `connect-src`); the World page's canvas, whose data are two JSON blocks a browser never
-runs; and the relive page's keys and swipe, a dozen lines that follow the page's own links to the day
-before and after. Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
+runs; the relive page's keys and swipe, a dozen lines that follow the page's own links to the day
+before and after; and the voyage's slider, play and click, whose points are one JSON block a browser
+never runs. Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
 browser what the markup already does, so a payload that carried markup could not make a page fetch
 from elsewhere even if the escaping here were wrong (every value is escaped). The test renders every
 page and checks each attribute that can hold a URL, the inline style, each script and the headers.
@@ -1244,6 +1246,50 @@ and each slide's day, people and photos. A cut that names a person counts nothin
 **Budgets**, held by `tests/test_relive_cut.py` on the four synthetic years with 200 starred photos: the
 whole life under 2 seconds cold, its page under 20 KB plus 800 bytes a slide, its JSON under 700 bytes a
 slide.
+
+## The voyage
+
+`/life/voyage` is your whole path over the earth as one line, from the first location line of the record to
+today, on the Life door (Life links to it: *The voyage*). It reads the lines the record already holds and
+writes nothing.
+
+- **The line** is your own track, day by day. A step within a day or to the next is a solid line. A step
+  across a day or more with no location line is dotted: fewer than one location a day. A week or more
+  with none is a gap: no line is drawn across it, its two ends are rings, and the longest silences are
+  listed under the map.
+- **Flights** are arcs from airport to airport (the airports table), dashed; your points in the air are
+  left out.
+- **Sea passages** follow the water. A passage of a vessel (`journey/v1`, mode `passage`) is drawn along its
+  route, or the vessel's own points under way, where you have no point of your own, when your own track
+  puts you at both its ends (within 5 km): never a straight line from port to port across the land.
+- **The chapters** colour it, each step the chapter its day is in, with a key under the map. Chapters are
+  tier 2: a page read through tier 1 draws one colour.
+- **The map** is your map file ([the map](map.md)) when it holds the whole voyage and can draw it that wide,
+  else the chart: Natural Earth's land, bundled with the package. One sentence says which and why.
+  `?style=chart` asks for the chart.
+
+**The slider and play.** Under the map, a slider runs from the first day to today: what came after the
+month it is in is lightened, and a dot stands where you were. *Play* runs the whole voyage in about twenty
+seconds. A click on the line opens the day of the nearest point. That is the page's one script, allowed by
+its hash; it fetches nothing. Without it the line is drawn whole, and each year is a link.
+
+**A moment.** `?at=YYYY-MM-DD` sets the slider to that day and lightens what came after it;
+`?year=YYYY` frames one year, drawn from finer points.
+
+**Built ahead.** The track is simplified once into two levels, the whole life (2 km, at most 8 points a
+day) and a year (150 m, at most 48 a day); the third level, a journey's, is relive mode's own. They are
+kept in one file beside the built pages, in the cache folder (`<cache dir>/logbook/<owner_id>/voyage/`),
+never in the record. A later reading reads again only the days a new location line landed on; a new
+retraction reads every day again. A sealed record keeps none unless `plaintext_cache` is on. The build
+writes it with the doors, following Life's link to it, so opening it reads no line.
+
+**For an agent.** `/life/voyage.json` (and `?year=`) is the same voyage as JSON: its first and last day, its
+years, chapters, flights and gaps, and its runs, each a kind (`solid`, `thin`, `sea`, `flight`), a chapter
+and its points as `[lat, lon, day]`.
+
+**Budgets**, held by `tests/test_voyage.py` on the four synthetic years: the whole life's page under 75 KB
+(300 KB for sixteen years, a quarter of it), its JSON under 80 KB, under 2 seconds cold, and under a tenth
+of a second from the build.
 
 ## Life
 

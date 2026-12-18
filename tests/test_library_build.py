@@ -1366,3 +1366,24 @@ def test_a_build_that_fails_on_a_sqlite_error_hands_back_its_stamp(
         assert rebuilder._stamp != stamp, "a failed build's stamp is handed back"
     finally:
         rebuilder.stop()
+
+
+def test_a_page_whose_file_is_not_what_the_manifest_names_is_never_served_and_is_built_again(
+    lb: Logbook,
+) -> None:
+    """A build's process dies after it wrote a page's file and before `pages.json` named it (the manifest
+    is written every `SAVE_EVERY` pages): the file holds the newer page, the manifest the older one's
+    stamp and tag. Such a page is no page of the build: the server renders it, and the next build writes
+    it again (the voyage's door moved where a cut-off build stops, and this showed it, 18 December 2026)."""
+    library, _site, _result = _built(lb)
+    target = f"/day/{(JUNE - timedelta(days=3)).date().isoformat()}"
+    page = library.pages()[target]
+    path = library.folder / page.file
+    path.write_bytes(path.read_bytes().replace(b"</footer>", b" another build's page</footer>"))
+    assert library_build.Library(lb, now=lambda: JUNE).page(target) is None, "never served as built"
+    served = _served(lb, library_build.Library(lb, now=lambda: JUNE)).respond(target, "")
+    assert served.status == 200 and b"another build's page" not in served.body
+    again = library_build.Library(lb, now=lambda: JUNE)
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), again)
+    found = again.page(target)
+    assert found is not None and b"another build's page" not in found[1]

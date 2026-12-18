@@ -392,9 +392,22 @@ class Library:
         if stamp is not None and found.settled != stamp:
             return None
         try:
-            return found, (self.folder / found.file).read_bytes()
+            body = (self.folder / found.file).read_bytes()
         except OSError:
             return None
+        return (found, body) if intact(found, body) else None
+
+    def intact(self, target: str) -> bool:
+        """Whether the page the manifest names at `target` is the one its file holds (`intact`)."""
+        with self._lock:
+            self._load()
+            found = self._pages.get(target)
+        if found is None:
+            return False
+        try:
+            return intact(found, (self.folder / found.file).read_bytes())
+        except OSError:
+            return False
 
     # -- writing ---------------------------------------------------------------------------------------
     def _save(self, pages: Mapping[str, Page], built: Mapping[str, Any]) -> None:
@@ -999,6 +1012,7 @@ def _build(
                     t
                     for t in wanted
                     if _older(before, t, stamp, floor)
+                    or not library.intact(t)
                     or ((floor is None or moved) and _wanted_since(t, days, kinds, before, new_years))
                 ]
             written = 0
@@ -1091,6 +1105,13 @@ def _build(
                 library._built["building"] = last["building"]
             library._save(library._pages, library._built)
     return Result(len(wanted), written, removed, seconds, failed, slowest, head)
+
+
+def intact(page: Page, body: bytes) -> bool:
+    """Whether `body` is the page `page` names: the tag `put` wrote for those bytes. A build whose process
+    died after it wrote a page's file and before `pages.json` named it leaves the newer bytes under the
+    older page's stamp and tag; such a page is no page of the build, never served and written again."""
+    return page.etag == f'"b-{hashlib.sha256(body).hexdigest()[:20]}"'
 
 
 def _older(before: Mapping[str, Page], target: str, stamp: str, floor: int | None) -> bool:
