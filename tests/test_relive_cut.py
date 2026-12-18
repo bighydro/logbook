@@ -116,6 +116,20 @@ def test_one_year_with_one_person_is_the_days_they_were_there(lb: Logbook) -> No
         relive_cut.preset(lb, "year", year="twenty", person=ASTRID)
 
 
+def test_a_person_on_no_slide_of_the_cut_is_not_named(lb: Logbook) -> None:
+    """A name comes only from a slide the cut's gate lets through (#368): a cut asked for a person who is
+    on none of its slides at its tiers says "someone the record names", never the name the record's
+    people directory holds behind no gate."""
+    cut = relive_cut.preset(lb, "year", year="2023", person=ASTRID)
+    for tiers in ((1,), (1, 2)):
+        data = relive_cut.read(lb, cut, tiers)
+        assert data["slides"] == [] and data["cut"]["person_name"] is None
+        assert "Astrid Bakke" not in json.dumps(data)
+    asked = f"preset=year&year=2023&person={ASTRID}"
+    page = serve.Site(lb).respond("/relive/cut", asked).body.decode("utf-8")
+    assert "Astrid Bakke" not in page and "someone the record names" in page
+
+
 def test_a_window_of_days_is_a_cut_of_its_own(lb: Logbook) -> None:
     cut = relive_cut.Cut("2022-01-05", "2022-12-31")
     assert _ids(relive_cut.read(lb, cut, relive_cut.OWNER)) == [PHOTO_PRIVATE, PHOTO_HOME]
