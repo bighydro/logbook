@@ -608,3 +608,87 @@ def test_an_entry_in_a_shape_this_version_cannot_read_is_counted(tmp_path):
     lines = _lines(folder, counts=counts)
     assert counts["skipped_unknown_shape"] == 1
     assert not [s for s in _of(lines, "social") if s["payload"]["action"] == "like"]
+
+
+def _new_shapes(folder: Path) -> None:
+    """Two likes in the `label_values` shape and a story with no media: entries this version skips."""
+    likes = folder / ACTIVITY / "likes" / "liked_posts.json"
+    entry = {
+        "timestamp": 1_778_935_000,
+        "label_values": [
+            {
+                "label": "URL",
+                "value": "https://www.instagram.com/p/SYNTHvalue1/",
+                "href": "https://example.org/a",
+            },
+            {"title": "Owner", "dict": [{"dict": [{"label": "Username", "value": "sailing.example"}]}]},
+        ],
+    }
+    likes.write_text(
+        json.dumps({"likes_media_likes": [entry, dict(entry, timestamp=1_778_936_000)]}), "utf-8"
+    )
+    stories = next(folder.rglob("stories.json"))
+    data = json.loads(stories.read_text(encoding="utf-8"))
+    data["ig_stories"].append({"creation_timestamp": 1_778_937_000, "title": "SYNTH secret caption"})
+    stories.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_explain_skips_names_each_file_its_count_and_the_keys_of_one_entry_never_a_value(tmp_path):
+    folder = _newer(tmp_path)
+    _new_shapes(folder)
+    report: list[str] = []
+    counts: dict[str, int] = {}
+    _lines(folder, counts=counts, report=report, explain_skips=True)
+    assert counts["skipped_unknown_shape"] == 3
+    text = "\n".join(report)
+    assert (
+        "liked_posts.json: 2 entries; keys: "
+        "label_values[{dict[{dict[{label, value}]}], href, label, title, value}], timestamp" in text
+    )
+    assert "stories.json: 1 entry; keys: creation_timestamp, title" in text
+    for value in (
+        "SYNTHvalue1",
+        "example.org",
+        "sailing.example",
+        "Owner",
+        "URL",
+        "SYNTH secret",
+        "1778935000",
+    ):
+        assert value not in text
+    assert ACTIVITY not in text and "SYNTH" not in text  # the file's name, never its folders
+
+
+def test_without_explain_skips_nothing_is_explained(tmp_path):
+    folder = _newer(tmp_path)
+    _new_shapes(folder)
+    report: list[str] = []
+    _lines(folder, report=report)
+    assert report == []
+
+
+def test_explain_skips_with_nothing_skipped_for_its_shape_says_so(tmp_path):
+    report: list[str] = []
+    _lines(_newer(tmp_path), report=report, explain_skips=True)
+    assert report == ["no entry skipped for its shape"]
+
+
+def test_cli_add_instagram_explain_skips_prints_the_list_and_other_adapters_refuse_it(tmp_path):
+    run = _cli(tmp_path)
+    run("init", str(tmp_path / "lb"), "--timezone", "Europe/Oslo")
+    folder = _newer(tmp_path)
+    _new_shapes(folder)
+    archive = _zip(folder, tmp_path / "instagram.zip")
+    out = run("add", "instagram", str(archive), "--dry-run", "--explain-skips").stdout
+    assert "3 entries in a shape this version cannot read" in out
+    assert "liked_posts.json: 2 entries; keys: label_values" in out
+    assert "SYNTHvalue1" not in out
+    assert "liked_posts.json" not in run("add", "instagram", str(archive), "--dry-run").stdout
+    notes = tmp_path / "notes.txt"
+    notes.write_text("a note", encoding="utf-8")
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        run("add", "whatsapp", str(notes), "--explain-skips")
+    assert (
+        e.value.returncode == 2
+        and "--explain-skips is not an option of the whatsapp adapter" in e.value.stderr
+    )

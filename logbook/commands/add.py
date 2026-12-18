@@ -159,10 +159,10 @@ def _append_with(
     `recorded_as` — the input as the owner knows it (`import-backup` passes the source's folder
     under inbox/, whose every file the run read) — so `inbox list` can say the input is consumed.
     `given` are the command's own options (`source`, `tier`, `at`, `since`, `account`, `attachments`,
-    `only_labels`, `skip_labels`, `public`, `asset`, `routes`), passed when the adapter's `run` takes them;
-    one it does not take exits 2, so a flag is never silently ignored. An adapter whose `run` takes
-    `owner_emails` gets the record's own addresses from `logbook.json` (RFC 0015), with a hint when
-    there are none; one
+    `only_labels`, `skip_labels`, `public`, `asset`, `routes`, `explain_skips`), passed when the
+    adapter's `run` takes them; one it does not take exits 2, so a flag is never silently ignored. An
+    adapter whose `run` takes `owner_emails` gets the record's own addresses from `logbook.json` (RFC 0015),
+    with a hint when there are none; one
     whose `run` takes `resolved` gets the refs the record already resolves, as `{(kind, value):
     entity id}` (RFC 0006), so a contacts import never mints a second id for a person it knows; one
     that takes `asset` must be given a registered one; one whose `run` takes `existing` gets the
@@ -245,7 +245,10 @@ def _append_with(
         if _takes(adapter, name):
             options[name] = value
         elif name != "at":  # `--at` has always been the sentence's time; a file adapter ignores it
-            print(f"add: --{name} is not an option of the {adapter.NAME} adapter", file=sys.stderr)
+            print(
+                f"add: --{name.replace('_', '-')} is not an option of the {adapter.NAME} adapter",
+                file=sys.stderr,
+            )
             sys.exit(2)
     if _takes(adapter, "airports") and "airports" not in options:
         options["airports"] = _airports(None)
@@ -555,6 +558,12 @@ def add_arguments(sub: Subparsers) -> None:
         " write nothing",
     )
     s.add_argument(
+        "--explain-skips",
+        action="store_true",
+        help="instagram: after the count, name each file with entries skipped for their shape, how many,"
+        " and the keys of one of them (keys only, never a value), for pasting",
+    )
+    s.add_argument(
         "--verbose",
         action="store_true",
         help="a folder: name every file no adapter reads (default: count them in the folder's last line)",
@@ -596,6 +605,7 @@ def _add(a: argparse.Namespace) -> None:
         "public": a.public,
         "asset": a.asset,
         "routes": Path(a.routes).expanduser() if a.routes else None,
+        "explain_skips": True if a.explain_skips else None,
     }
     if a.trip is not None:
         _add_name(lb, a)

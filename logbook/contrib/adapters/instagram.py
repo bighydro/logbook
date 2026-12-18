@@ -39,7 +39,10 @@ reaction added later is not a new line. A message with nothing in it is skipped 
 (`skipped_no_body`), as is one timed before Instagram existed (`skipped_bad_date`), and a thread file
 that does not parse (`skipped_unreadable_file`). An entry of a list or of the owner's content in a
 shape this version does not read (Meta moves files to new shapes, `label_values` among them) is
-skipped and counted (`skipped_unknown_shape`), never guessed at.
+skipped and counted (`skipped_unknown_shape`), never guessed at. With `explain_skips` (`add
+instagram --explain-skips`) the run's `report` names, per file name, how many entries it skipped so
+and the keys of the first one, nested (`label_values[{href, label, value}], timestamp`): keys only,
+never a value, and the file's name, never its folders, so the owner can paste it to have the shape read.
 
 **Calls.** A message with `call_duration` is a call: one `call/v1` line (RFC 0012), `direction` by
 who placed it, `answered` when the duration is more than 0, `end` `at` plus the duration then,
@@ -272,6 +275,7 @@ class _Run:
     counts: dict[str, int]
     hash_media: bool
     owner: frozenset[str] = frozenset()
+    shapes: dict[str, tuple[int, str]] | None = None  # file name → (skipped, keys of the first one)
 
 
 @dataclass
@@ -290,12 +294,15 @@ def run(
     since: str | None = None,
     counts: dict[str, int] | None = None,
     owner_aliases: Mapping[str, Iterable[str]] | None = None,
+    report: list[str] | None = None,
+    explain_skips: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """The export's lines: messages and calls thread by thread, then the connections, the owner's posts,
     stories and reels, and the interactions. `since` (RFC3339 UTC) leaves out a line before it; `counts`
     tallies what was skipped and noted; `owner_aliases` (`policy/owner.json`) names the owner where the
-    export does not. Raises `Unreadable` for an input that is no Instagram export, an HTML one, a zip that
-    does not read, or messages with no owner to be found."""
+    export does not; `explain_skips` adds to `report`, once the run ends, one line per file name with the
+    entries skipped for their shape and the keys of one of them. Raises `Unreadable` for an input that is
+    no Instagram export, an HTML one, a zip that does not read, or messages with no owner to be found."""
     counts = counts if counts is not None else {}
     path = Path(path)
     if not sniff(path):
@@ -307,7 +314,7 @@ def run(
             f"{path.name}: the export could not be read ({type(e).__name__}); nothing read"
         ) from None
     try:
-        yield from _lines(path, archive, since, counts, owner_aliases)
+        yield from _lines(path, archive, since, counts, owner_aliases, report, explain_skips)
     except READ_ERRORS as e:
         raise Unreadable(
             f"{path.name}: the export could not be read ({type(e).__name__}); nothing read"
@@ -322,9 +329,11 @@ def _lines(
     since: str | None,
     counts: dict[str, int],
     owner_aliases: Mapping[str, Iterable[str]] | None,
+    report: list[str] | None = None,
+    explain_skips: bool = False,
 ) -> Iterator[dict[str, Any]]:
     hash_media = os.environ.get(HASH_MEDIA_ENV, "1").strip() != "0"
-    state = _Run(archive, counts, hash_media)
+    state = _Run(archive, counts, hash_media, shapes={} if explain_skips else None)
     threads = _threads(state)
     connections = [n for n in archive.names if n.suffix == ".json" and _stem(n) in CONNECTIONS]
     content = [
@@ -346,6 +355,8 @@ def _lines(
     for draft in found:
         if not (since and draft["at"] < since):
             yield draft
+    if state.shapes is not None and report is not None:
+        report.extend(_explained(state.shapes))
 
 
 def _chain(*parts: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -369,6 +380,66 @@ def _in_messages(name: PurePosixPath) -> bool:
 
 def _count(counts: dict[str, int], key: str, n: int = 1) -> None:
     counts[key] = counts.get(key, 0) + n
+
+
+# -- what was skipped for its shape, explained: keys only, never a value --------------------------------
+
+KEY_DEPTH = 4  # nested keys shown this deep, `…` below
+
+
+def _unknown_shape(state: _Run, name: PurePosixPath, entry: Mapping[str, Any]) -> None:
+    """An entry skipped for its shape: counted, and with `explain_skips` noted under its file's name."""
+    _count(state.counts, "skipped_unknown_shape")
+    if state.shapes is None:
+        return
+    n, keys = state.shapes.get(name.name, (0, ""))
+    state.shapes[name.name] = (n + 1, keys if n else _keys(entry))
+
+
+def _keys(value: object, depth: int = 0) -> str:
+    """An object's keys, sorted, each followed by the keys of what it holds: `{…}` for an object,
+    `[…]` for a list (the keys of all its objects together). Never a value."""
+    if isinstance(value, Mapping):
+        if depth >= KEY_DEPTH:
+            return "…"
+        return ", ".join(f"{key}{_inner(value[key], depth + 1)}" for key in sorted(map(str, value)))
+    return ""
+
+
+def _inner(value: object, depth: int) -> str:
+    if isinstance(value, Mapping):
+        return f"{{{_keys(value, depth)}}}" if value else ""
+    if isinstance(value, list):
+        merged: dict[str, list[Any]] = {}
+        for item in value:
+            if isinstance(item, Mapping):
+                for key, held in item.items():
+                    merged.setdefault(str(key), []).append(held)
+        if not merged:
+            return ""
+        if depth >= KEY_DEPTH:
+            return "[…]"
+        parts = [f"{key}{_inner(_together(held), depth + 1)}" for key, held in sorted(merged.items())]
+        return f"[{{{', '.join(parts)}}}]"
+    return ""
+
+
+def _together(held: list[Any]) -> object:
+    """What one key holds across a list's objects, as one value whose keys are all of theirs."""
+    lists = [v for v in held if isinstance(v, list)]
+    if lists:
+        return [item for v in lists for item in v]
+    maps = [v for v in held if isinstance(v, Mapping)]
+    return {k: v for m in maps for k, v in m.items()} if maps else None
+
+
+def _explained(shapes: Mapping[str, tuple[int, str]]) -> list[str]:
+    if not shapes:
+        return ["no entry skipped for its shape"]
+    lines = ["skipped for their shape, by file (the keys of one entry, never its values):"]
+    for file_name, (n, keys) in sorted(shapes.items()):
+        lines.append(f"  {file_name}: {n:,} entr{'y' if n == 1 else 'ies'}; keys: {keys or '(none)'}")
+    return lines
 
 
 def _load(state: _Run, name: PurePosixPath) -> Any:
@@ -695,9 +766,7 @@ def _social(state: _Run, name: PurePosixPath, action: str) -> Iterator[dict[str,
         values = entry.get("string_map_data")
         listed = entry.get("string_list_data")
         if not isinstance(values, Mapping) and not isinstance(listed, list):
-            _count(
-                state.counts, "skipped_unknown_shape"
-            )  # a newer shape (`label_values`): said, never guessed
+            _unknown_shape(state, name, entry)  # a newer shape (`label_values`): said, never guessed
             continue
         if isinstance(values, Mapping):
             yield from _one(state, name, action, *_from_map(values, title))
@@ -775,7 +844,7 @@ def _content(state: _Run, name: PurePosixPath, kind: str) -> Iterator[dict[str, 
             if isinstance(i, Mapping) and _text(i.get("uri"))
         ]
         if not items:
-            _count(state.counts, "skipped_unknown_shape")
+            _unknown_shape(state, name, entry)
             continue
         caption = _text(entry.get("title")) or next((t for i in items if (t := _text(i.get("title")))), None)
         post: dict[str, Any] = {"kind": kind, "id": f"{kind}:{PurePosixPath(str(items[0]['uri'])).name}"}
