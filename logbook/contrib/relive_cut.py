@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from ..core import people, present, reading, stars, trips
+from ..core import present, reading, stars, trips
 from ..core.flights import Airports
 from ..core.reading import Reading
 from ..core.store import Logbook
@@ -181,8 +181,6 @@ def read(lb: Logbook, cut: Cut, tiers: Sequence[int], airports: Airports | None 
         tracks = tracks_of(rd, {s["day"] for s in slides})
         for slide in slides:
             slide["map"] = framed([*tracks.get(slide["day"], []), *_placed(slide["photos"])])
-    if cut.person is not None and person_name is None:
-        person_name = _name_of(lb, cut.person)
     return {
         "reader": READER,
         "cut": {
@@ -223,12 +221,6 @@ def _company(rd: Reading) -> Callable[[str], list[dict[str, str]]]:
         return [{"id": k, "name": v} for k, v in sorted(found.items(), key=lambda kv: (kv[1], kv[0]))]
 
     return on
-
-
-def _name_of(lb: Logbook, person: str) -> str | None:
-    """A person's canonical name (`people.directory`), for a cut whose window holds none of their days."""
-    found = people.directory(lb).known.get(person)
-    return None if found is None else str(found.name)
 
 
 def _framer(lb: Logbook) -> Callable[[Sequence[Sequence[float]]], bool] | None:
