@@ -663,3 +663,29 @@ def test_the_kinds_and_spans_are_read_down_the_index(tmp_path: Path) -> None:
         assert idx.span("note") == ("2026-06-02", "2026-06-05")
         assert idx.span("call") is None
         assert idx.last_file("note") == "logbook/2026/06.jsonl" and idx.last_file("call") == ""
+
+
+def test_an_index_another_connection_holds_is_never_discarded(lb: Logbook):
+    """`database is locked` is another writer at work (a rebuild, an index being added), not a file
+    SQLite cannot read: opening it raises that, and the file is left whole for its writer (on the
+    owner's Air, 16 Dec 2026, a build met the index held by another writer and tried to discard it)."""
+    _build(lb)
+    size = lb.index_path.stat().st_size
+    holder = sqlite3.connect(lb.index_path, timeout=0, isolation_level=None)
+    try:
+        holder.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            index.Index.open(lb)
+        assert lb.index_path.exists() and lb.index_path.stat().st_size == size, "never discarded"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert [line["seq"] for line in lb.day_lines("2026-03-02")] == [3, 4]
+    assert _head_in_index(lb) == lb.meta["head"]
+
+
+def test_held_tells_another_writer_from_a_file_sqlite_cannot_read():
+    assert index.held(sqlite3.OperationalError("database is locked"))
+    assert index.held(sqlite3.OperationalError("database table is locked"))
+    assert not index.held(sqlite3.DatabaseError("file is not a database"))
+    assert not index.held(sqlite3.OperationalError("no such table: lines"))

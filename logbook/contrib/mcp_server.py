@@ -236,9 +236,21 @@ class GatedLogbook(Logbook):
         self.window_days = policy.WRITE_WINDOW_DAYS  # how far back a write tool may write (`call` sets it)
 
     def index(self) -> Index:
+        """`Logbook.index` through the gate: built from the files when it is not current, but read as
+        it stands while another writer is between `logbook.json` and the index (`Index.behind`,
+        `writing`), as every other reader reads it; never rebuilt from under that writer."""
         idx = GatedIndex.open(self)
-        if not idx.matches(self.meta):
-            idx.rebuild()
+        meta = self.meta
+        if not idx.matches(meta):
+            if idx.behind(meta) and self.writing():
+                return idx
+            try:
+                idx.rebuild(
+                    unless_current=True
+                )  # waits for another writer and looks again, as `Logbook.index`
+            except BaseException:
+                idx.close()
+                raise
         return idx
 
 
