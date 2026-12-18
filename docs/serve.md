@@ -1280,8 +1280,8 @@ its hash; it fetches nothing. Without it the line is drawn whole, and each year 
 day) and a year (150 m, at most 48 a day); the third level, a journey's, is relive mode's own. They are
 kept in one file beside the built pages, in the cache folder (`<cache dir>/logbook/<owner_id>/voyage/`),
 never in the record. A later reading reads again only the days a new location line landed on; a new
-retraction reads every day again. A sealed record keeps none unless `plaintext_cache` is on. The page is
-one of the doors the build writes, so opening it reads no line.
+retraction reads every day again. A sealed record keeps none unless `plaintext_cache` is on. The build
+writes it with the doors, following Life's link to it, so opening it reads no line.
 
 **For an agent.** `/life/voyage.json` (and `?year=`) is the same voyage as JSON: its first and last day, its
 years, chapters, flights and gaps, and its runs, each a kind (`solid`, `thin`, `sea`, `flight`), a chapter

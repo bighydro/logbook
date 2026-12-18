@@ -29,7 +29,8 @@ folder and never in the record's state, 0600, named by the SHA-256 of the gate a
 the last `seq` it read. A later reading reads again only the days a location line appended since landed on
 (ADR 0025, by delta); a new retraction, which can take a point from any day, reads every day again. A record
 that may keep no reading on this disk (`library_build.allowed`) keeps none, and reads every day each time.
-The page itself is built ahead with the doors (`library_build.DOORS`), so opening it reads no line.
+The page itself is built ahead with the doors (the build follows Life's link to it, `library_build.targets`),
+so opening it reads no line.
 
 The page is `page`, served by `serve.Site`; it reads, and has no act. Its one script (`SCRIPT`) moves the
 slider, plays it, and opens the day of the point nearest a click; without it the line is drawn whole and
@@ -790,13 +791,14 @@ def page(site: Site, params: Mapping[str, str], data: Mapping[str, Any]) -> str:
     value = (date.fromisoformat(moment) - date.fromisoformat(first)).days if moment else total
     shown = moment or last
     if not site.static:
-        day_href = site.href(f"/day/{shown}") or ""
+        # the slider's link takes its day from the script, which shows the slider: the page built ahead links
+        # to no Day of its own (today's is live, and a link to it would keep a Day the build never renews)
         parts.append(
             '<div class="when" hidden><button id="play" type="button">Play</button>'
             f'<input id="when" type="range" min="0" max="{total}" value="{value}"'
             ' aria-label="the day the voyage is at">'
             f'<output id="when-said">{escape(shown)}</output>'
-            f'<a id="when-day" href="{escape(day_href)}">open the day</a></div>\n'
+            '<a id="when-day">open the day</a></div>\n'
         )
     if moment is not None:
         parts.append(f"<p>{_link(site, f'open {moment}', f'/day/{moment}')}</p>\n")

@@ -466,7 +466,7 @@ def test_the_whole_life_fits_its_budgets(lb: Logbook) -> None:
 def test_it_is_built_ahead_and_opens_from_the_build_without_reading_a_line(
     lb: Logbook, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert PAGE in library_build.DOORS
+    assert PAGE in library_build.targets(_site(lb), TODAY), "built with the doors: Life links to it"
     library = library_build.Library(lb, tmp_path / "library")
     built = library_build.build(lb, _site(lb), library, only=[PAGE])
     assert not built.failed, built.failed
