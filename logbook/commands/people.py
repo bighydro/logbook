@@ -239,13 +239,10 @@ def cmd_people(a: argparse.Namespace) -> None:
     `people merge` the duplicates (`_people_merge`)."""
     from . import who
 
-    if a.ceiling is not None and a.name != ASK:
-        print("people: --ceiling goes with `people ask NAME QUESTION`", file=sys.stderr)
-        sys.exit(2)
-    if a.dry_run and a.name not in (ASK, REVIEW, MERGE):
+    if (a.ceiling is not None and a.name != ASK) or (a.dry_run and a.name not in (ASK, REVIEW, MERGE)):
         print(
-            "people: --dry-run goes with `people ask NAME QUESTION`, `people review --auto` and"
-            " `people merge --pair`",
+            "people: --ceiling and --dry-run go with `people ask NAME QUESTION`; --dry-run also with"
+            " `people review --auto` and `people merge --pair`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -711,6 +708,26 @@ def _people_nearby(lb: Logbook, a: argparse.Namespace) -> None:
         return
     for text in people_nearby.rows(found):
         print(text)
+
+
+def render_listing(argv: Sequence[str]) -> str | None:
+    """What `logbook <argv>` prints, run in this process with its output caught; None when the command
+    exits with a status other than 0. The close reads the people's listings through it
+    (`people_ahead.build`), so a kept listing is the command's own output, byte for byte."""
+    import contextlib
+    import io
+
+    from .parser import build_parser
+
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            a = build_parser().parse_args(list(argv))
+            a.fn(a)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            return None
+    return out.getvalue()
 
 
 def _people_priority(lb: Logbook, a: argparse.Namespace) -> None:

@@ -16,6 +16,7 @@ from review_rules_people import rules_record
 
 from logbook import cli
 from logbook.commands import sync
+from logbook.commands.people import render_listing
 from logbook.contrib import people_ahead, people_merge, people_review, review_rules
 from logbook.core.store import Logbook
 
@@ -63,7 +64,7 @@ def test_the_close_without_the_rules_file_writes_nothing_and_says_what_the_rules
     lb = rules_record(tmp_path, monkeypatch)
     seq = lb.meta["seq"]
     said: list[str] = []
-    done = people_ahead.close(lb, NOW, say=said.append)
+    done = people_ahead.close(lb, render_listing, NOW, say=said.append)
     assert Logbook(lb.root).meta["seq"] == seq, "no file, no line written"
     assert (done.placed, done.would, done.for_you, done.kept) == (0, 18, 3, 6)
     assert said == [done.line]
@@ -82,7 +83,7 @@ def test_with_the_rules_file_the_close_places_by_it(
     lb = rules_record(tmp_path, monkeypatch)
     review_rules.write_default(lb.root)
     seq = int(lb.meta["seq"])
-    done = people_ahead.close(lb, NOW, say=lambda _line: None)
+    done = people_ahead.close(lb, render_listing, NOW, say=lambda _line: None)
     assert done.line == "people: 18 placed by the rules, 3 for you"
     assert (done.placed, done.rejected, done.for_you) == (18, 7, 3)
     assert int(Logbook(lb.root).meta["seq"]) > seq
@@ -95,7 +96,7 @@ def test_the_commands_answer_from_the_close_byte_for_byte_while_the_head_and_the
 ) -> None:
     lb = rules_record(tmp_path, monkeypatch)
     live = _live(capsys, lb)
-    people_ahead.close(lb, NOW, say=lambda _line: None)
+    people_ahead.close(lb, render_listing, NOW, say=lambda _line: None)
     with monkeypatch.context() as m:
         _refuse(m)
         for name, argv in people_ahead.LISTINGS.items():
@@ -111,7 +112,7 @@ def test_a_line_appended_since_or_a_new_day_reads_the_record_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lb = rules_record(tmp_path, monkeypatch)
-    people_ahead.close(lb, NOW, say=lambda _line: None)
+    people_ahead.close(lb, render_listing, NOW, say=lambda _line: None)
     assert people_ahead.served(lb, "review", LATER) is not None
     assert people_ahead.served(lb, "priority", TOMORROW) is None, "the ranking ends today: a new day reads"
     lb.append(
@@ -122,7 +123,7 @@ def test_a_line_appended_since_or_a_new_day_reads_the_record_again(
         payload={"schema": "note/v1", "text": "x"},
     )
     assert people_ahead.served(Logbook(lb.root), "review", LATER) is None, "the head moved"
-    people_ahead.close(Logbook(lb.root), NOW, say=lambda _line: None)
+    people_ahead.close(Logbook(lb.root), render_listing, NOW, say=lambda _line: None)
     assert people_ahead.served(Logbook(lb.root), "review", LATER) is not None
     (lb.root / "policy" / "review.json").write_text(json.dumps({"yes": [], "no": []}), encoding="utf-8")
     assert people_ahead.served(Logbook(lb.root), "review", LATER) is None, "a policy changed"

@@ -25,8 +25,6 @@ Never the close's failure: whatever goes wrong is one line, and the commands rea
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import os
 from collections.abc import Callable, Sequence
@@ -107,27 +105,23 @@ def served(lb: Logbook, name: str, now: datetime | None = None) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def build(lb: Logbook, now: datetime | None = None) -> int:
-    """Every listing of `LISTINGS` read through its command at the record's head and kept with the stamp;
-    a command that exits non-zero is not kept. How many were kept."""
-    global _building
-    from ..commands.parser import build_parser
+Render = Callable[[Sequence[str]], "str | None"]  # a command's arguments → what it prints, None on a refusal
 
+
+def build(lb: Logbook, render: Render, now: datetime | None = None) -> int:
+    """Every listing of `LISTINGS` read through its command (`render`, which the command layer gives:
+    `logbook.commands.people.render_listing`) at the record's head, and kept with the stamp; a command
+    that refuses is not kept. How many were kept."""
+    global _building
     root = Logbook(lb.root)  # the record as it stands, after anything the close wrote
     day = today_of(root, now)
     listings: dict[str, str] = {}
     _building = True
     try:
         for name, argv in LISTINGS.items():
-            out = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                    a = build_parser().parse_args(list(argv))
-                    a.fn(a)
-            except SystemExit as e:
-                if e.code not in (None, 0):
-                    continue
-            listings[name] = out.getvalue()
+            text = render(argv)
+            if text is not None:
+                listings[name] = text
     finally:
         _building = False
     kept.save(
@@ -169,12 +163,14 @@ def line_of(placed: int, would: int, for_you: int, written: bool) -> str:
     )
 
 
-def close(lb: Logbook, now: datetime | None = None, say: Callable[[str], None] = print) -> Closed:
-    """The close's people step: placed by the rules when the owner's file is there, the listings kept,
-    the Today line written to `state/people-today.json` and said."""
+def close(
+    lb: Logbook, render: Render, now: datetime | None = None, say: Callable[[str], None] = print
+) -> Closed:
+    """The close's people step: placed by the rules when the owner's file is there, the listings kept
+    (read through `render`), the Today line written to `state/people-today.json` and said."""
     written = review_rules.path_of(lb.root).exists()
     placed, rejected, would, for_you = place(lb)
-    count = build(lb, now)
+    count = build(lb, render, now)
     line = line_of(placed, would, for_you, written)
     closed = Closed(placed, rejected, would, for_you, count, line)
     at = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")

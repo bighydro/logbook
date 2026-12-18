@@ -163,7 +163,6 @@ def test_dry_run_prints_counts_per_rule_and_decision_and_writes_nothing(
         "no": 7,
         "for you": 3,
     }
-    Logbook.find.cache_clear() if hasattr(Logbook.find, "cache_clear") else None
     assert Logbook(lb.root).meta["seq"] == seq, "nothing written"
     assert not review_rules.path_of(lb.root).exists(), "a dry run writes no policy file either"
 

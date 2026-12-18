@@ -512,9 +512,10 @@ def _people_ahead(lb: Logbook) -> str:
     and the priority ranking kept so the three commands answer from them, and the Today page's line in
     `state/people-today.json`. Never an error of the run. What it did, in a few words, for the summary."""
     from ..contrib import people_ahead
+    from .people import render_listing
 
     try:
-        done = people_ahead.close(Logbook(lb.root))
+        done = people_ahead.close(Logbook(lb.root), render_listing)
     except Exception as e:  # the record is closed and synced; the people are read again when asked
         print(f"people: not read ahead: {type(e).__name__}: {e}")
         return "people not read"
