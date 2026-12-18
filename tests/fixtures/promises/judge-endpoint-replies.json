@@ -1,0 +1,538 @@
+{
+ "about": "Synthetic: recorded fake replies of a cloud judge to the candidates of tests/fixtures/promises/wider-net.json, keyed by the candidate sentence, as an OpenAI-compatible endpoint answers. Written by hand to the labels with one deliberate miss (a terse German promise judged below the threshold); no model wrote them and no test calls one. Nobody here exists.",
+ "model": "cloud-judge-example",
+ "replies": {
+  "I'll send the mooring photos by Friday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I'll send the mooring photos by Friday\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I will book the crane for the 20th.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I will book the crane for the 20th\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Can you send me the berth number before Friday?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Can you send me the berth number before Friday\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I'll call the yard tomorrow.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I'll call the yard tomorrow\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Schick mir die Fotos vom Anleger.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Schick mir die Fotos vom Anleger\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Will do, by Friday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Will do, by Friday\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Hei Kari, ich schicke dir die Liste morgen.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Hei Kari, ich schicke dir die Liste morgen\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Ich kümmere mich um den Kran.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Ich kümmere mich um den Kran\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Could you pick up the chart on your way?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Could you pick up the chart on your way\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Ich melde mich bis Freitag wegen Tromsø.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Ich melde mich bis Freitag wegen Tromsø\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I'm going to order the bilge pump this week.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I'm going to order the bilge pump this week\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Kannst du mir die Flugnummer schicken?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Kannst du mir die Flugnummer schicken\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Let me get back to you on the price next week.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Let me get back to you on the price next week\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Let me check the forecast and I'll text you tonight.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Let me check the forecast and I'll text you tonight\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Let me know by Thursday if nine works.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Let me know by Thursday if nine works\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Schick ich dir heute Abend.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Schick ich dir heute Abend\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I promise I'll be there at nine.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I promise I'll be there at nine\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Mach ich, bis Donnerstag hast du die Unterlagen.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Mach ich, bis Donnerstag hast du die Unterlagen\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Don't forget to bring the spare key.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Don't forget to bring the spare key\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Erledige ich am Montag.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Erledige ich am Montag\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Would you mind forwarding the quote to Ola?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Would you mind forwarding the quote to Ola\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I need to renew the insurance before the 15th.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I need to renew the insurance before the 15th\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Sag mir Bescheid, wenn du die Liste hast.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Sag mir Bescheid, wenn du die Liste hast\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "We'll bring the spare anchor on Saturday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"We'll bring the spare anchor on Saturday\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Ich bringe die Karten am Samstag mit.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Ich bringe die Karten am Samstag mit\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Bis Freitag, versprochen.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"bis Freitag\", \"due\": null, \"confidence\": 0.55}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I'll send you the photos tonight.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"Ola Nordmann\", \"to\": \"owner\", \"what\": \"send the photos tonight\", \"due\": null, \"confidence\": 0.9}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Ich melde mich morgen.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"Kari Nordmann\", \"to\": \"owner\", \"what\": \"melde mich morgen\", \"due\": null, \"confidence\": 0.75}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I'll have a look at the engine on Sunday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"Ola Nordmann\", \"to\": \"owner\", \"what\": \"look at the engine on Sunday\", \"due\": null, \"confidence\": 0.7}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "We will see about the weather.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": false, \"by\": \"unknown\", \"to\": \"unknown\", \"what\": \"\", \"due\": null, \"confidence\": 0.95}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Could you send the slides to Kari after this?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Could you send the slides to Kari after this\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I'll write up the minutes tonight.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I'll write up the minutes tonight\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "I will book the meeting room for next Tuesday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"I will book the meeting room for next Tuesday\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Kannst du die Zahlen bis Mittwoch nachreichen?": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"unknown\", \"to\": \"owner\", \"what\": \"Kannst du die Zahlen bis Mittwoch nachreichen\", \"due\": null, \"confidence\": 0.85}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Ich schicke die Zahlen bis Mittwoch.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Ich schicke die Zahlen bis Mittwoch\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Let me get back to you on the budget by Friday.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"owner\", \"to\": \"unknown\", \"what\": \"Let me get back to you on the budget by Friday\", \"due\": null, \"confidence\": 0.88}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Perfect, I'll call the yard then.": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": true, \"by\": \"Ola Nordmann\", \"to\": \"unknown\", \"what\": \"call the yard\", \"due\": null, \"confidence\": 0.8}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  },
+  "Bis Freitag dann!": {
+   "choices": [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"is_commitment\": false, \"by\": \"unknown\", \"to\": \"unknown\", \"what\": \"\", \"due\": null, \"confidence\": 0.9}"
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 60
+   }
+  }
+ }
+}

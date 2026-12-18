@@ -1,7 +1,8 @@
 """What a run that calls a model may spend, and what it spent (docs/spend.md).
 
 Every command that sends something to the model of `LOGBOOK_DREAM_ENDPOINT` (`dream` in all its
-forms, `transcript synthesize`, `people ask`, and serve's *Dream the day so far*) runs inside one
+forms, `transcript synthesize`, `people ask`, `promises --judge --engine endpoint` and serve's *Dream
+the day so far*) runs inside one
 `Meter`. The meter is the one place that says yes or no to a call: `model_client.complete` asks it
 before each send and tells it what came back.
 
@@ -609,11 +610,13 @@ def morning_refusal(lines: Sequence[Mapping[str, Any]], now: datetime, hours: in
 
 
 def models_named(policy_data: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, str]:
-    """The models a run may call, by where they are named: the `model` of the `dream` and
-    `relationship` entries of `policy/crossing.json`, and `LOGBOOK_DREAM_MODEL` where no entry names
-    one (an entry's model wins over the variable, `model_client.from_env`)."""
+    """The models a run may call, by where they are named: the `model` of the `dream`,
+    `relationship` and `promise_judge` entries of `policy/crossing.json`, and `LOGBOOK_DREAM_MODEL`
+    where no entry names one (an entry's model wins over the variable, `model_client.from_env`)."""
     found: dict[str, str] = {}
-    entries = [key for key in ("dream", "relationship") if isinstance(policy_data.get(key), Mapping)]
+    entries = [
+        key for key in ("dream", "relationship", "promise_judge") if isinstance(policy_data.get(key), Mapping)
+    ]
     variable = (env.get(model_client.MODEL_ENV) or "").strip()
     for key in entries:
         model = policy_data[key].get("model")

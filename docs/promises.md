@@ -1,7 +1,7 @@
 # Promises
 
-`logbook promises [--since YYYY-MM-DD] [--mine | --theirs] [--source KIND] [--open] [--all] [--judge]
-[--json]` reads the record's own words for two things: what you said you would do, and what other
+`logbook promises [--since YYYY-MM-DD] [--mine | --theirs] [--source KIND] [--open] [--all] [--judge
+[--engine local|endpoint] [--compare]] [--json]` reads the record's own words for two things: what you said you would do, and what other
 people asked you to do. "I'll send you the photos by Friday", "ich melde mich bis Montag", "mach
 ich" in a mail or a message you sent, in your turn of a meeting, in a note; "can you send me the
 berth number", "kannst du mir die Liste schicken", "let me know by Thursday" in a mail or a message
@@ -10,8 +10,9 @@ you received, in someone else's turn. It looks in every `mail/v1` line (RFC 0015
 `transcript/v1` line (RFC 0004) whose text is in the attachment store and every `note/v1` line
 (RFC 0010). The **rules** find every sentence that carries a cue, by regular expressions alone, and
 the direction comes from who wrote the line, never from the words. That is the whole reader by
-default: no model runs, nothing leaves the machine. The **judge**, a local instruct model, is an
-opt-in second reading of your own commitments (`--judge`), as before. What the command prints are
+default: no model runs, nothing leaves the machine. The **judge** is an opt-in second reading of your
+own commitments (`--judge`): a local instruct model, or your own model once you write its policy
+entry ([judging with your cloud model](#judging-with-your-cloud-model)). What the command prints are
 **proposals**, never facts. A sentence that reads like a promise is one until you say so; the
 command's job is to make sure you see it.
 
@@ -27,7 +28,7 @@ logbook promises --json                 # the report as one JSON object, every p
 logbook promises done 7c1d2e3f4a5b6c7d  # it was kept: one task/v1 line, status done; --open hides it
 logbook promises done 7c1d… --note "photos came Thursday"
 logbook day sign 2026-06-11 --confirm 019e…   # the line a row names: the day's signature confirms it (RFC 0034)
-logbook promises --judge                # read your commitments with a local model first, then list
+logbook promises --judge                # read your commitments with a model first (local, or yours once allowed), then list
 ```
 
 ## The two sections
@@ -234,8 +235,9 @@ instruct model the hub serves in MLX format. It needs the `judge` extra ([Option
 so, and everything else works. It is imported only when `--judge` runs, and while it runs the hub
 is told it is offline (`HF_HUB_OFFLINE`), so no socket is opened for any reason. A model not yet on
 the machine stops the command naming the one flag that fetches it, `--fetch-model`, which
-downloads the model before the first candidate and nothing else, ever. There is no cloud model and
-there will not be one: a record's words are read on the record's machine.
+downloads the model before the first candidate and nothing else, ever. The local engine sends
+nothing anywhere; the one way a candidate leaves the machine is the endpoint engine below, which you
+turn on by writing its policy entry.
 
 The judge is a second reading of the rules' candidates, never a third extractor: it changes neither
 a proposal, nor its id, nor what `done` writes, and it writes nothing to the chain.
@@ -274,6 +276,78 @@ counterparts, the days and the closes, and never lets an extractor write. A loca
 a text and returns the same shape slots in with no change to the report, the ids (a digest of line
 and sentence, so a model quoting the same sentence agrees with the rules) or `done`, whose task
 lines record which extractor proposed what.
+
+## Judging with your cloud model
+
+The local model is the weak link of the review: it takes "let me get back to you" for filler and
+misses terse promises. `--engine endpoint` asks your own model instead, the one `dream` uses, at
+`LOGBOOK_DREAM_ENDPOINT` and `LOGBOOK_DREAM_MODEL` ([the dream](dream.md)), through the same gate and
+the same [spending ceiling](spend.md).
+
+**Nothing goes until you write the entry.** Add a `promise_judge` entry to `policy/crossing.json` by
+hand; no command writes it:
+
+```json
+{
+  "promise_judge": {"max_tier": 2, "model": "claude-opus-5-5", "until": "2027-06-30"}
+}
+```
+
+- `max_tier`: the highest tier of line a candidate may be read from. A candidate from a line above it
+  is never sent: it is counted (`3 candidates above tier 2 not sent`) and left for `--engine local`.
+  No name the record learned above it is in a prompt either: the candidates are read a second time
+  through these tiers, and that reading is what is sent. Tier 3 (health, money) goes only when you
+  write `"max_tier": 3`. A candidate whose own line is under the tier but whose speaker the record
+  knows only from a line above it is not sent either; it is counted apart (`not sent: read through the
+  entry's tiers…`).
+- `model` (optional): the model's name as your endpoint knows it; it wins over `LOGBOOK_DREAM_MODEL`.
+- `until` (optional): the last day the entry holds; from the next it sends nothing until you write a
+  new date.
+- No `write` list: the judge writes nothing, and an entry that names write tools is refused.
+
+Without the entry, `--engine endpoint` stops before it reads anything and says what to add. Once the
+entry is written, `--judge` uses your model by default; `--engine local` still runs the local one.
+
+**What is sent** for each commitment the rules found and no verdict covers yet: the prompt above,
+that is the candidate sentence, the two sentences before and after it in the same line, who said
+each, the kind of line, its title or subject, the day, your name and the names the record resolves in
+that line at or under `max_tier`. Never the whole thread, never a request (a request is not judged),
+never a line above the entry's tier. Each candidate is one call.
+
+**The ceiling.** The run is one metered run (`promises --judge` in `state/spend.jsonl`): it needs a
+ceiling (`ceiling_usd` in `policy/spend.json`, or `--ceiling USD`) and a price for the model, and it
+counts against the 7-day ceiling. At the ceiling it stops, keeps every verdict it got, prints what it
+spent and the command that goes on, and exits 3. `--dry-run` sends nothing and prints the calls and
+their estimated cost:
+
+```sh
+logbook promises --judge --engine endpoint --dry-run
+logbook promises --judge --engine endpoint --ceiling 2
+```
+
+**The cost.** A call sends about 450 tokens and gets back about 60, plus whatever the model spends
+thinking. At Claude Opus 5.5's list price ($4 per million tokens in, $20 out; put it in `prices` as
+`{"input_usd_per_million": 4, "output_usd_per_million": 20}`) that is about $0.003 to $0.01 a
+candidate: a few dollars for a thousand candidates, once, since a verdict is kept. The dry run's
+figure is higher, because it assumes `reply_tokens` (2,000) for every reply. Opus 5.5 takes no
+temperature: set `LOGBOOK_DREAM_TEMPERATURE=none`, as for the dream.
+
+**The verdicts** are kept as the local judge's are, in `policy/promises-cache.endpoint.json`, the same
+shape, with `"engine": "endpoint"` and the model's name. The report reads your model's verdict first
+and the local one where yours has none (`--engine local` turns that round). A verdict is a proposal,
+as every judgement is: it decides only whether a row shows, and `promises done` or your signed day
+is what makes it a fact.
+
+**Comparing the two.** `--judge --compare` judges the same candidates with both engines (each only
+what it has not judged yet; `--limit N` is N for each) and prints how many both judged, how many they agree on, and the ids of
+those they do not, by which engine shows it. It prints no words of the record; `promises --all
+--engine local` and `--all --engine endpoint` show each reading of a row.
+
+```
+compared 28 of 38 candidates judged by both mlx-lm (mlx-community/Qwen2.5-7B-Instruct-4bit) and endpoint (claude-opus-5-5): 24 agree, 4 disagree
+  0 mlx-lm (mlx-community/Qwen2.5-7B-Instruct-4bit) shows, endpoint (claude-opus-5-5) sets aside
+  4 endpoint (claude-opus-5-5) shows, mlx-lm (mlx-community/Qwen2.5-7B-Instruct-4bit) sets aside: 1c0e… 5a92… 8b31… e07d…
+```
 
 ## What it does not do
 
