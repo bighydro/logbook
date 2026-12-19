@@ -39,13 +39,14 @@ LEDE = (
     " new chapter, and these stay. It is yours alone: never exported, nothing in it is sent."
 )
 STYLE = """
-.door-people .book section.chapter{border-top:1px solid var(--line, #E3DED3);padding:24px 0}
-.door-people .book section.chapter>h2{margin:0 0 12px}
-.door-people .book ul.photos{list-style:none;display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:12px 0}
-.door-people .book ul.photos a{display:block;min-width:44px;min-height:44px}
-.door-people .book ul.photos img{display:block;width:96px;height:96px;object-fit:cover;border-radius:8px}
-.door-people .book ul.plain{list-style:none;padding:0;margin:8px 0}
-.door-people .book .lede{color:var(--pencil, #62666D);max-width:40rem}
+.door-people.book section.chapter{border-top:1px solid var(--line, #E3DED3);padding:24px 0}
+.door-people.book section.chapter>h2{margin:0 0 12px}
+.door-people.book ul.photos{list-style:none;display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:12px 0}
+.door-people.book ul.photos a{display:block;min-width:44px;min-height:44px}
+.door-people.book ul.photos img{display:block;width:96px;max-width:100%;height:96px;object-fit:cover;
+border-radius:8px}
+.door-people.book ul.plain{list-style:none;padding:0;margin:8px 0}
+.door-people.book .lede{color:var(--pencil, #62666D);max-width:40rem}
 """
 
 

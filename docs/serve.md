@@ -1342,6 +1342,21 @@ due; the anniversaries of the coming month; what was said, the words of the last
 a sentence that sets a figure beside a name held; and how the record knows them (the addresses its
 resolution lines bind to them). `?at=DAY` marks that day's moment.
 
+### This week
+
+At the top of the People door, **This week** names at most five people to reach, each with one reason:
+
+1. **a promise you still owe them** (from `logbook promises`, the oldest first), quoted: *You said: …*;
+2. **their birthday** within two weeks;
+3. **a friendship gone quiet**, as `logbook people drift` reads it: at least 20 days together in one
+   year and no real contact for more than a year, the most days together first.
+
+Someone you were really in touch with in the last 30 days (a day together, a meeting, an answered call,
+a direct message) is left off, unless a promise to them is open, so the list moves on as you reach out.
+Each person links to their page and to their friendship book (`/people/ID/book`, [people](people.md#the-friendship-book)).
+No number stands beside a name. The reasons rest on your words and contacts, tier 2: a page that reads
+tier 1 shows nobody here. Nothing is sent: reaching out is yours.
+
 ## The Manifest
 
 `/manifest` is the shelf of RFC 0037 §11, the orgs you named (`review org`), each under what you

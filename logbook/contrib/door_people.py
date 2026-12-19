@@ -89,6 +89,10 @@ NAME_HALF = 26  # half a first name's width, about, in the orbit's units
 LISTED = 60  # names a page of the list under "Everyone else"
 CARD = 5  # moments the card on `/people` shows before it links to the whole thread
 RECENT = 24  # past moments the whole thread shows
+THIS_WEEK = 5  # people This week names at most: a short list, never a backlog
+IN_TOUCH_DAYS = 30  # a real contact this recent leaves a person off This week, unless a promise is open
+BIRTHDAY_DAYS = 14  # a birthday this near is a reason for This week
+WORDS_TIER = 2  # the owner's words and contacts, which This week's reasons rest on
 COMING = 3  # what is coming up with them, at most
 ROWS_READ = 400  # of each channel, the most recent lines whose index rows the thread reads
 LATEST_WRITTEN = 4  # how many more of a channel's last-written lines are read than are kept
@@ -829,6 +833,11 @@ def beside_guard(names: Iterable[str]) -> re.Pattern[str]:
 
 
 STYLE = """
+.door-people section.this-week{margin:0 0 32px}
+.door-people section.this-week ol.picks{list-style:none;padding:0;margin:12px 0 0}
+.door-people section.this-week li.pick{padding:8px 0;border-top:1px solid var(--line, #E3DED3)}
+.door-people section.this-week p{margin:0}
+.door-people section.this-week a{display:inline-flex;align-items:center;min-height:44px}
 main.door{max-width:72rem}
 .door-people{--dp-paper:var(--paper,#F4F1EA);--dp-surface:var(--surface,#FBFAF6);
 --dp-line:var(--line,#E3DED3);--dp-soft:var(--line-soft,#ECE7DD);--dp-tint:var(--tint,#EDE8DE);
@@ -1012,6 +1021,8 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     head_year = year or ("" if found is None else min(found.today, found.everyone.window[1])[:4])
     shown = [] if found is None else found.near
     parts.append(_head(site, found, shown, year))
+    if found is not None and shown:
+        parts.append(_this_week_html(site, found))
     if not shown:
         parts.append(f'<p class="empty">{escape(EMPTY)}</p>\n')
     else:
@@ -1437,6 +1448,100 @@ def _anniversaries(site: Site, found: Circle, t: Thread) -> str:
 
 
 # -- one person's page ----------------------------------------------------------------------------------
+
+
+# -- This week: five to reach -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Pick:
+    """One person This week names: who, why (one sentence) and what the reason is (`owed`, `birthday`,
+    `quiet`)."""
+
+    person: people.Person
+    why: str
+    reason: str
+
+
+MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+
+
+def _day_words(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d.day} {MONTH_NAMES[d.month - 1]} {d.year}"
+
+
+def this_week(site: Site, found: Circle) -> list[Pick]:
+    """At most `THIS_WEEK` people to reach, each once, with one reason, in this order: a promise the owner
+    still owes them (the oldest first), their birthday within `BIRTHDAY_DAYS` (the soonest first), a
+    friendship gone quiet as `people drift` reads it (the most days together in a year first). Someone
+    really in touch within `IN_TOUCH_DAYS` is left out unless a promise to them is open. The reasons
+    rest on the owner's words and contacts, tier 2: a gate without tier 2 names nobody here."""
+    if site.tiers is not None and WORDS_TIER not in {int(t) for t in site.tiers}:
+        return []
+    today = found.today
+    persons = [n.person for n in found.near]
+    contacts = found.everyone.contacts
+    owed = people_drift.promises_with(site.lb, persons, proposals=found.everyone.proposals)
+    until = min(found.everyone.window[1], today)
+    owed_picks: list[tuple[str, Pick]] = []
+    birthdays: list[tuple[str, Pick]] = []
+    quiet: list[tuple[int, int, str, Pick]] = []
+    for p in persons:
+        mine = sorted((pr for pr, yours in owed.get(p.entity, []) if yours), key=lambda pr: pr.day)
+        if mine:
+            owed_picks.append((mine[0].day, Pick(p, f"You said: {_quote(mine[0].match.quote)}", "owed")))
+            continue
+        contact = contacts.get(p.entity)
+        if contact is not None and contact.day <= today and _apart(contact.day, today) <= IN_TOUCH_DAYS:
+            continue
+        if p.birthday is not None:
+            next_ = _next_birthday(p.birthday, today)
+            if next_ is not None and _apart(today, next_) <= BIRTHDAY_DAYS:
+                birthdays.append((next_, Pick(p, f"Their birthday is on {_day_words(next_)}.", "birthday")))
+                continue
+        v = people_drift.verdict(p, contact if contact is None or contact.day <= until else None, until)
+        if v.drifted and v.year is not None:
+            since = f"Quiet since {_day_words(v.contact.day)}" if v.contact is not None else "Quiet for years"
+            silent = v.silent if v.silent is not None else 10**9
+            quiet.append(
+                (
+                    -v.days_in_year,
+                    -silent,
+                    p.name.casefold(),
+                    Pick(p, f"{since}; your year together was {v.year}.", "quiet"),
+                )
+            )
+    picks = [pk for _d, pk in sorted(owed_picks, key=lambda x: (x[0], x[1].person.name))]
+    picks += [pk for _d, pk in sorted(birthdays, key=lambda x: (x[0], x[1].person.name))]
+    picks += [q[3] for q in sorted(quiet, key=lambda q: q[:3])]
+    return picks[:THIS_WEEK]
+
+
+def _this_week_html(site: Site, found: Circle) -> str:
+    picks = this_week(site, found)
+    out = [
+        '<section class="this-week">\n<h2>This week</h2>\n',
+        '<p class="lede">A few people to reach, and why. Someone you were in touch with this month moves'
+        " off the list.</p>\n",
+    ]
+    if not picks:
+        out.append('<p class="empty">Nobody is waiting on you this week.</p>\n')
+        return "".join(out) + "</section>\n"
+    out.append('<ol class="picks">\n')
+    for pk in picks:
+        entity = pk.person.entity
+        out.append('<li class="pick">\n')
+        out.append(f'<p class="who">{_link(site, escape(pk.person.name), person_path(entity))}</p>\n')
+        out.append(f'<p class="why">{escape(pk.why)}</p>\n')
+        if not site.static:
+            book = f"/people/{quote(entity, safe='')}/book"
+            out.append(f'<p class="also">{_link(site, "Your years together", book)}</p>\n')
+        out.append("</li>\n")
+    return "".join(out) + "</ol>\n</section>\n"
 
 
 def _book_link(site: Site, entity: str) -> str:
