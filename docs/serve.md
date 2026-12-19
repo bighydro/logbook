@@ -1274,6 +1274,16 @@ so a page linked or bookmarked opens where it was.
   **Month** is its weeks, each a link to its week page (`/week/YYYY-Www`) and each day to its Day;
   **Week** its seven days; **Day** a fortnight, or `?from=&to=` (92 days at most). *Earlier* and *later*
   move by the zoom's own step, never past the bounds.
+- **What I did**: your life as a CV, by chapter, the latest first. Under each chapter you named:
+  **Work**, the organisations you accepted (`review org`) whose cited lines or status days fall in it,
+  each with your own word on it at the chapter's end (`hold` reads "invested, holding"); **Projects**,
+  your named ideas whose band crosses it, with their stage; **Lived**, the three places with the most
+  nights in it; **Journeys**, the trips that began in it, by your name for each; **People**, how many
+  people first appeared in it, a count and never a name. Every row ends in the record lines behind it,
+  each a link to its line. A model's draft of the chapter is pencil, apart from your ink. What the record
+  lacks is asked, never made up: a chapter with no organisation asks *Where did you work from 2019 to
+  2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
+  that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
 - **Not yet placed**: a chapter line with no first day, and the command that dates one.
 - **Volumes**: the years of the record as spines, this one *being written*, each a link to its days.
 
