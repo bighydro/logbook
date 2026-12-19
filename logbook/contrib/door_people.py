@@ -1021,8 +1021,6 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     head_year = year or ("" if found is None else min(found.today, found.everyone.window[1])[:4])
     shown = [] if found is None else found.near
     parts.append(_head(site, found, shown, year))
-    if found is not None and shown:
-        parts.append(_this_week_html(site, found))
     if not shown:
         parts.append(f'<p class="empty">{escape(EMPTY)}</p>\n')
     else:
@@ -1035,6 +1033,7 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         parts.append(_orbit(site, drawn, selected, year, listed))
         parts.append(_card(site, found, selected, params.get("at") or None))
         parts.append("</div>\n")
+        parts.append(_this_week_html(site, found))
         parts.append(_everyone_else(site, rest, year, int(listed)))
         parts.append(_shelf(site, found))
     if not site.static and day_rhythm.reads_up_to(REVIEW_TIER, site.tiers):
