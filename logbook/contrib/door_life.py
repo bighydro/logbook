@@ -52,7 +52,7 @@ from ..core import day_start, drafts, goals, notes, reading, signing, stars, tri
 from ..core.export import parse_day
 from ..core.index import Index
 from ..core.store import retractions
-from . import doors, entities, gaps, ideas, journeys, shelf_goals
+from . import doors, entities, gaps, ideas, journeys, shelf_goals, what_i_did
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from .serve import Site
@@ -320,6 +320,7 @@ class Idea:
     last: str
     stage: str | None
     since: str | None
+    lines: tuple[str, ...] = ()  # the lines behind it: the owner's naming, its status, its last touch
 
     @property
     def path(self) -> str:
@@ -607,7 +608,19 @@ def _ideas(site: Site, today: str) -> list[Idea]:
         stage = None if r.status is None else r.status.status
         closed = stage in ("built", "killed") and r.since is not None
         last = r.since if closed and r.since else r.last.day if r.last is not None else first
-        out.append(Idea(r.idea.id, r.idea.label, first, max(first, str(last)), stage, r.since))
+        behind = [*r.idea.lines, *(() if r.status is None else (r.status.line,))]
+        behind += [] if r.last is None else [r.last.line]
+        out.append(
+            Idea(
+                r.idea.id,
+                r.idea.label,
+                first,
+                max(first, str(last)),
+                stage,
+                r.since,
+                tuple(dict.fromkeys(behind)),
+            )
+        )
     return sorted(out, key=lambda i: (i.first, i.name))
 
 
@@ -822,11 +835,12 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         _goals_html(rec),
         "</div>\n",
         _timeline_html(site, rec, b, v),
+        what_i_did.html(site, rec),
         _unplaced_html(rec),
         _volumes_html(site, rec),
         "</div>\n",
     ]
-    return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE)
+    return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE + what_i_did.STYLE)
 
 
 def _a(site: Site, inner: str, path: str, cls: str = "", title: str = "", style: str = "") -> str:
