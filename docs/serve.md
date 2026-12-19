@@ -1291,7 +1291,8 @@ Through a gate (`export site --tier 1`, a page read at tier 1), Life shows no ch
 reflection, each your own words at tier 2, and says so; the trips, the signed days and the silences are
 read at the gate's tiers. It reads no track over the whole record: the Year reads its year as `/journeys`
 does, and shares that reading with it; the Life zoom reads the marks the index hands out by kind and the
-days kept beside the index (the reading `/gaps` keeps).
+days kept beside the index (the reading `/gaps` keeps). What I did reads the same year readings for the
+years its chapters cover, and the people of the record as the People and Places doors keep them.
 
 ## People
 
