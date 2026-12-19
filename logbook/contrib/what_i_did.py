@@ -9,8 +9,8 @@ One block per chapter the owner named (`chapter/v1`, RFC 0036, ink), the latest 
   asks nothing.
 - **Projects**: the named ideas (RFC 0037) whose band, spark to last touch, crosses the chapter, with
   their stage.
-- **Lived**: the places with the most nights in the chapter (the World's kept reading, the one the
-  Places door reads), the most first.
+- **Lived**: the named places with the most nights in the chapter, the most first, from the Journeys
+  door's reading of each year (the one the Year zoom shares, `Site.shared`).
 - **Journeys**: the trips that began in it (the Journeys door's reading of each year, `Site.shared`),
   by the owner's name for each when there is one.
 - **People**: how many people first appeared in it, a count and never a name (RFC 0047 §3 rule 4; the
@@ -182,8 +182,8 @@ def read(site: Site, rec: Record) -> list[Chapter] | None:
             if site.with_drafts:
                 c.draft = door_life._chapter_draft(site, idx, retracted, c.line)
             c.rows += _work(c, orgs, statuses, days, site.tiers)
-        lived = _lived(site, idx, found)
         firsts = _newcomers(site, idx, found)
+    lived = _lived(site, rec, found)
     for c in found:
         c.rows += _projects(c, rec)
         c.rows += lived.get(c.line, [])
@@ -286,59 +286,42 @@ def _projects(c: Chapter, rec: Record) -> list[Row]:
     return rows
 
 
-def _lived(site: Site, idx: Index, found: Sequence[Chapter]) -> dict[str, list[Row]]:
-    """chapter line → the places with the most nights in it, from the World's bundle (the reading the
-    Places door keeps), each linked to the first fix of its first night and the last of its last."""
-    bundle = door_places._bundle(site, door_places.today_of(site))
-    if bundle is None or not found:
-        return {}
-    days = day_start.of(site.lb.meta)
-    start = days.span(str(bundle["window"]["from"]))[0]
-    names = {str(p["id"]): str(p["name"]) for p in bundle.get("places", [])}
-    nights: dict[str, str] = {}  # night's day → the place it was spent at
-    for s in bundle.get("stays", []):
-        if not s.get("night") or not s.get("place") or str(s["place"]) not in names:
-            continue
-        at = start + timedelta(minutes=int(s["t0"]))
-        end = start + timedelta(minutes=int(s["t1"]))
-        d = days.day(at)
-        while d <= days.day(end):
-            night = days.span(d)[1] + timedelta(hours=3)  # the small hours after the day, as the Places door
-            if at <= night < end:
-                nights[d.isoformat()] = names[str(s["place"])]
-            d += timedelta(days=1)
+def _lived(site: Site, rec: Record, found: Sequence[Chapter]) -> dict[str, list[Row]]:
+    """chapter line → the places with the most nights in it, from the Journeys door's reading of each year
+    it covers (the one the Year zoom shares, `Site.shared`), each linked to the first point of its first
+    night's stay and the last of its last."""
+    nights: dict[str, tuple[str, tuple[str, ...]]] = {}  # night's day → the place, its stay's lines
+    for year in _years(rec, found):
+        for day, place, lines in site.shared(("journeys", year), _shelf(site, year)).nights:
+            nights.setdefault(day, (place, lines))
     out: dict[str, list[Row]] = {}
     for c in found:
         by_place: dict[str, list[str]] = {}
-        for day, place in sorted(nights.items()):
+        for day, (place, _lines) in sorted(nights.items()):
             if c.first <= day <= c.last:
                 by_place.setdefault(place, []).append(day)
         ranked = sorted(by_place.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:LIVED_MOST]
         for place, slept in ranked:
-            lines = [
-                i
-                for i in (_fix(site, idx, slept[0], first=True), _fix(site, idx, slept[-1], first=False))
-                if i
-            ]
+            first, last = nights[slept[0]][1], nights[slept[-1]][1]
+            behind = [*first[:1], *last[-1:]]
             html = (
                 f'<span class="hidden">A place you lived: </span>{escape(place)},'
                 f' <span class="count">{escape(_plural(len(slept), "night"))}</span>'
             )
-            out.setdefault(c.line, []).append(Row("lived", html, tuple(dict.fromkeys(lines))))
+            out.setdefault(c.line, []).append(Row("lived", html, tuple(dict.fromkeys(behind))))
     return out
 
 
-def _fix(site: Site, idx: Index, day: str, first: bool) -> str | None:
-    """The owner's first (or last) location line of `day`, through the gate."""
-    where = "kind = 'location' AND subject IS NULL AND day_local = ?"
-    params: list[object] = [day]
-    if site.tiers is not None:
-        where += f" AND tier IN ({','.join('?' * len(site.tiers)) or 'NULL'})"
-        params += [int(t) for t in site.tiers]
-    row = idx.db.execute(
-        f"SELECT id FROM lines WHERE {where} ORDER BY at {'ASC' if first else 'DESC'}, seq LIMIT 1", params
-    ).fetchone()
-    return None if row is None else str(row[0])
+def _years(rec: Record, found: Sequence[Chapter]) -> list[str]:
+    """The years the chapters cover that the record holds days in, oldest first."""
+    if rec.first_day is None:
+        return []
+    years: set[int] = set()
+    for c in found:
+        since, until = max(c.first, rec.first_day), min(c.last, rec.today)
+        if since <= until:
+            years.update(range(int(since[:4]), int(until[:4]) + 1))
+    return [str(y) for y in sorted(years)]
 
 
 def _journeys(site: Site, rec: Record, c: Chapter) -> list[Row]:

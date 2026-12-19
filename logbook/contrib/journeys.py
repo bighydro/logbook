@@ -39,7 +39,7 @@ writes."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
@@ -126,6 +126,8 @@ class Shelf:
     journeys: list[Journey]
     warning: str | None = None
     reads: tuple[str, str] | None = None  # the local days read: the year, the margin, its journeys whole
+    nights: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # each night of the reading at a named place:
+    # its day, the place, the lines of its stay (the first and last point); for Life's What I did, never JSON
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -163,8 +165,9 @@ def shelf(
     airports = airports or Airports.load()
     rd = reading.read(lb, since, until, airports, tiers, READ_KINDS)
     found, warning = trips.trips(rd)
+    slept = tuple(slept_at(rd))
     if warning:
-        return Shelf(year, years, [], warning)
+        return Shelf(year, years, [], warning, nights=slept)
     begun = [t for t in found if t.start[:YEAR_DIGITS] == year]
     pairs: list[tuple[trips.Trip, Reading]] = []
     for t in begun:
@@ -183,7 +186,17 @@ def shelf(
     out = [_journey(t, r, named, drafted, allowed, tiers, people) for t, r in pairs]
     out.sort(key=lambda j: j.trip.start, reverse=True)
     through = (date.fromisoformat(max(until, last)) + timedelta(days=SPILL_DAYS)).isoformat()
-    return Shelf(year, years, out, reads=(since, through))
+    return Shelf(year, years, out, reads=(since, through), nights=slept)
+
+
+def slept_at(rd: Reading) -> Iterator[tuple[str, str, tuple[str, ...]]]:
+    """Each night of the reading spent at a named place (the innermost stay's, as `lab chapters` counts
+    them): its day, the place, and the first and last point of its stay."""
+    for night in rd.nights:
+        lay, stay = night.innermost, night.stay
+        if lay is None or stay is None or not lay.place:
+            continue
+        yield night.day, lay.place, tuple(dict.fromkeys(i for i in (stay.first_line, stay.last_line) if i))
 
 
 def _journey(
