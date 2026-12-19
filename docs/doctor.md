@@ -173,6 +173,15 @@ variables: ``pass  sync:drive  configured (LOGBOOK_DRIVE_SA_KEY, LOGBOOK_DRIVE_U
 to 14 days; history not read (before 2026-09-25: `logbook sync drive --since <date>`)``. The note never
 changes the line's status: nothing is broken, and the history may be one you never want read.
 
+## A close that ran long
+
+The 06:00 close keeps `state/close.json`, its stages and when each began and ended ([the
+schedule](schedule.md#timed-stage-by-stage)). When a close is running and has run longer than 60 minutes,
+or the last one took longer, a `close` line names it and the stage: ``warn  close  the close has been
+running for 2 h 5 min, now in library for 1 h 40 min; the close's own lines say where the time went``,
+or ``warn  close  the last close (2026-12-18) was stopped after 9 h 17 min; most of it in library, 8 h 55
+min``. A close within the hour, or none, has no line at all.
+
 ## Implausible dates
 
 A calendar entry a parser placed in 1948, or a mail a sender's broken clock dated 2612, is not a

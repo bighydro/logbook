@@ -16,11 +16,17 @@ link (exFAT, a network share, a different volume) gets a copy. The copy is writt
 `.<timestamp>.partial` and renamed into place only after it verifies, so a crash or a bad copy
 leaves no directory that looks like a snapshot; `list` never shows a dotted directory.
 
+A snapshot is the record at one seq, whatever writes meanwhile: `logbook.json` is read once, before
+anything is copied, and the copy is cut back to it (`_cut_to`): the copy's `logbook.json` is those bytes,
+and every copied month file ends at its last line at or before that seq (SPEC §3: a line is on disk
+before `logbook.json` names it, so every line up to it is in the files; a line appended since, or one
+half written, is at a month file's end and is cut). So a backup taken while the 06:00 close or any
+other writer appends verifies, and takes no lock: it never waits for a writer, and no writer waits for
+it (18 Dec 2026: the backup during a close of nine hours said "seq changed during the copy").
+
 Verified, every time: `Logbook.verify` runs on the copy (the files, never an index) and its head
-must be the head `logbook.json` named when the copy began. A line appended during the copy makes
-the files run ahead of the copied `logbook.json`; that copy does not verify, is removed, and the
-owner is told to run again. `--verify` also hashes every attachment in the copy against its name
-(SPEC §1.1: a verifier may; a file whose bytes do not match its name is an error).
+must be the head `logbook.json` named when the copy began. `--verify` also hashes every attachment in
+the copy against its name (SPEC §1.1: a verifier may; a file whose bytes do not match its name is an error).
 
 Refused before anything is written: a destination inside the record, and one under a folder a sync
 client owns, by `doctor.cloud_folder`'s detection (a backup there is on someone else's server, and
@@ -42,7 +48,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core import attachments
-from ..core.store import Logbook
+from ..core.chain import parse_line
+from ..core.store import Logbook, last_line
 from . import doctor
 
 META = "logbook.json"
@@ -215,6 +222,56 @@ def _copy_tree(
     return copied, copied_bytes, linked, total
 
 
+def _cut_to(copy: Path, named: bytes, seq: int) -> None:
+    """The copy at `copy` made the record at `seq`: its `logbook.json` the bytes `named` (read before the
+    copy began), and every month file cut after its last line at or before `seq`, so a line appended
+    while the copy ran, or one half written, is not in it. A file is cut by writing the lines it keeps to
+    a new file and moving that into place, never in place: a hard link to the previous snapshot stays as
+    it was. A month file left with no line is removed. A line that is not one, before the cut, is left
+    for `verify` to name."""
+    if (copy / META).read_bytes() != named:  # moved while the copy ran: the seq read first is the snapshot's
+        _replace(copy / META, named)
+    folder = copy / "logbook"
+    for path in sorted(folder.glob("*/*.jsonl")) if folder.is_dir() else []:
+        found = last_line(path)
+        if found is not None and found[1].endswith(b"\n"):
+            try:
+                if _seq_in(found[1]) <= seq:
+                    continue  # nothing past `seq` in this file: kept as copied (or linked)
+            except ValueError:
+                continue  # not a line: `verify` names it
+        kept = bytearray()
+        with path.open("rb") as fh:
+            for raw in fh:
+                if raw.strip():
+                    if not raw.endswith(b"\n"):
+                        break  # half written: never named by `logbook.json`
+                    try:
+                        if _seq_in(raw) > seq:
+                            break  # the file is in seq order (SPEC §3): every line after is past it too
+                    except ValueError:
+                        pass  # not a line: kept, for `verify` to name
+                kept += raw
+        if kept.strip():
+            _replace(path, bytes(kept))
+        else:
+            path.unlink()
+
+
+def _seq_in(raw: bytes) -> int:
+    seq = parse_line(raw).get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        raise ValueError("no seq")
+    return seq
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """`data` at `path` as a new file moved into place (a hard link elsewhere keeps its bytes)."""
+    tmp = path.with_name(f".{path.name}.cut")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def _verify_copy(copy: Path, expected_head: str | None, check_attachments: bool) -> tuple[int, str, int]:
     """(seq, head, attachments checked) of the copy at `copy`, by the files alone; Invalid when
     it does not verify, when its head is not `expected_head`, or, with `check_attachments`, when a
@@ -270,7 +327,8 @@ def snapshot(
     """One snapshot of `lb` under `dest/<owner_id>/`, linked against the previous one where files
     are unchanged, verified before it gets its name. Refused before anything is written; Invalid
     when the copy does not verify, and nothing is left behind."""
-    meta = lb.meta
+    named = lb.meta_path.read_bytes()  # the seq this snapshot is of, read before anything is copied
+    meta = json.loads(named)
     lb._check_format(meta)  # a 0.1 record is not verified by this code: migrate first, as everywhere
     check_destination(dest, lb.root, os.environ if env is None else env)
     owner_dir = dest / str(meta["owner_id"])
@@ -284,6 +342,7 @@ def snapshot(
     try:
         partial.mkdir()
         copied, copied_bytes, linked, total = _copy_tree(lb.root, files, partial, previous)
+        _cut_to(partial, named, int(meta["seq"]))
         seq, head, checked = _verify_copy(partial, str(meta["head"]), verify_attachments)
         os.rename(partial, final)
     except BaseException:

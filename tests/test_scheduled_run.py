@@ -303,11 +303,9 @@ def test_the_close_syncs_then_catches_the_dream_up_then_says_one_summary_line(
     synced, dreamed = out.index("sync --all: 1 source"), out.index("2026-10-07  dreamed")
     summary = out.index("scheduled run, the close (dream caught up, library built): ")
     assert synced < dreamed < summary, "sync, then the catch-up, then the summary"
-    assert (
-        out.rstrip()
-        .splitlines()[-1]
-        .startswith("scheduled run, the close (dream caught up, library built): ")
-    )
+    lines = out.rstrip().splitlines()
+    assert lines[-1].startswith("close: ended "), "the close's last line says how long it took in all"
+    assert sum(line.startswith("scheduled run, the close (") for line in lines) == 1
     assert _last_run(lb)["sources"] == {"alpha": {"result": "ok", "lines": 1}}
 
 

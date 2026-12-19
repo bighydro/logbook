@@ -391,6 +391,7 @@ def test_the_day_is_read_through_the_index_never_a_scan(
     monkeypatch.setattr(Logbook, "lines", scan)
     monkeypatch.setattr(Logbook, "lines_unsorted", scan)
     monkeypatch.setattr(Logbook, "located_lines", scan)
+    monkeypatch.setattr(Logbook, "located_after", scan)  # a build of the index, from any line
     monkeypatch.setattr(Index, "of_kind", scan)
     data = day_reader.read(lb, "2026-06-10")
     assert data["day"] == "2026-06-10"
