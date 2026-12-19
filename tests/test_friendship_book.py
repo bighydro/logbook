@@ -85,11 +85,19 @@ def test_the_photos_of_the_days_together(years: Logbook) -> None:
 
 
 def test_promises_and_gifts_in_the_year_they_belong_to(years: Logbook) -> None:
-    chapters = _chapters(_book(_site(years), _id(years, ASTRID)))
-    words = {y: html.unescape(re.sub(r"<[^>]*>", " ", c)) for y, c in chapters.items()}
-    assert "harbour map" in words["2022"] and "harbour map" not in words["2025"]
-    assert GIFT in words["2025"] and "given" in words["2025"].lower()
-    assert PROMISE  # the record's own words, quoted on her page as the thread quotes them
+    """Bjørn Lie's two promises of March 2024 are in his 2024 chapter; the harbour map the owner promised
+    in 2022 names Astrid only in its words, a line the record binds to nobody, so her book claims
+    nothing of it. The gift given to Astrid in December 2025 is in her 2025 chapter, in ink."""
+    bjorn = _chapters(_book(_site(years), _id(years, "Bjørn Lie")))
+    words = {y: html.unescape(re.sub(r"<[^>]*>", " ", c)) for y, c in bjorn.items()}
+    assert "the photos by Friday" in words["2024"] and "the charts next time" in words["2024"]
+    assert all("charts" not in w for y, w in words.items() if y != "2024")
+    astrid = _chapters(_book(_site(years), _id(years, ASTRID)))
+    said = {y: html.unescape(re.sub(r"<[^>]*>", " ", c)) for y, c in astrid.items()}
+    assert GIFT in said["2025"] and "Given" in said["2025"]
+    assert all(GIFT not in w for y, w in said.items() if y != "2025")
+    assert all(PROMISE not in w for w in said.values()), "a promise the record binds to nobody is nobody's"
+    assert f'<li class="ink">Given: {GIFT}</li>' in astrid["2025"]
 
 
 def test_the_person_s_page_opens_the_book(years: Logbook) -> None:

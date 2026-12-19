@@ -205,6 +205,7 @@ from . import (
     entities,
     entity_review,
     entity_status,
+    friendship_book,
     gaps,
     held_mail,
     ideas,
@@ -295,6 +296,7 @@ CUT_TWIN = "/relive/cut.json"  # the same cut as JSON
 CUT_MAP = re.compile(r"^/relive/cut/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$")  # a day's map in a cut
 RELIVE_BACK = re.compile(_RELIVE + r"\?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$")  # where a star on it returns
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
+BOOK_PATH = re.compile(r"^/people/([^/]+)/book$")  # the friendship book of one person (`friendship_book`)
 PLACE_PATH = re.compile(r"^/places/([^/]+)$")  # a named place, by its id (`door_places`, RFC 0047 §4.4)
 ORG_PATH = re.compile(r"^/org/([^/]+)$")  # a named org, by entity id (RFC 0037 §11)
 IDEA_PATH = re.compile(r"^/idea/([^/]+)$")  # a named idea, by entity id (RFC 0037 §11)
@@ -933,7 +935,9 @@ class Site:
             path == "/life" or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
-        if path == "/people" or PERSON_PATH.match(path) is not None:  # People (`door_people`): its fonts
+        if (
+            path == "/people" or PERSON_PATH.match(path) is not None or BOOK_PATH.match(path) is not None
+        ):  # People (`door_people`) and a friendship book: its fonts, its photos from here
             csp = doors.CSP
         if path == door_ask.PATH:  # Ask: its fonts from here, nothing else
             csp = doors.CSP
@@ -1967,6 +1971,7 @@ class Site:
             and RELIVE_TWIN.match(path) is None
             and RELIVE_MAP.match(path) is None
             and PERSON_PATH.match(path) is None
+            and BOOK_PATH.match(path) is None
             and PLACE_PATH.match(path) is None
             and ORG_PATH.match(path) is None
             and door_gear.ORG_PATH.match(path) is None
@@ -2321,6 +2326,8 @@ class Site:
             return self.page_people(params)
         if (m := PERSON_PATH.match(path)) is not None:
             return self.page_person(unquote(m.group(1)), params)
+        if (m := BOOK_PATH.match(path)) is not None:
+            return friendship_book.page(self, unquote(m.group(1)))
         if path == "/manifest":
             asked = params.get("portfolio") or ""
             return self.page_manifest(params.get("page") or "1", asked if asked.strip() else None)

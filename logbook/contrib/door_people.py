@@ -1439,6 +1439,15 @@ def _anniversaries(site: Site, found: Circle, t: Thread) -> str:
 # -- one person's page ----------------------------------------------------------------------------------
 
 
+def _book_link(site: Site, entity: str) -> str:
+    """The person's friendship book (`friendship_book`), where the server answers one: never on an
+    exported site, where the book is not."""
+    if site.static:
+        return ""
+    path = f"/people/{quote(entity, safe='')}/book"
+    return f'<p class="book-link">{_link(site, "Your years together, as a book", path, "pill")}</p>\n'
+
+
 def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     """`/people/ID`: the whole thread (see the module); `?said=1` with the words of the last few
     messages and recordings; `?at=DAY` marks the moment of that day."""
@@ -1456,6 +1465,7 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
         f'<h1 id="thread-name">{escape(p.name)}</h1>\n',
         f'<p class="last">{escape(t.last or "No real contact in the record yet.")}</p>\n',
         _pills(site, t),
+        _book_link(site, p.entity),
         _facts(site, found, t),
         _strip(site, p, _years(site, t)),
         '<div class="sides">\n<div>\n<section class="part"><h2>The thread</h2>\n',
