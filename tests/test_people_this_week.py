@@ -1,6 +1,7 @@
 """This week, on the People door: at most five people to reach, each with one reason, so that catching up
-is a short list and never a backlog. A reason is one of three, in this order: a promise the owner still
-owes them; their birthday within two weeks; a friendship gone quiet (as `people drift` reads it: many
+is a short list and never a backlog. A reason is one of three, in this order: a promise the owner made
+them in the last 90 days and still owes; their birthday within two weeks; a friendship gone quiet (as
+`people drift` reads it: many
 days together in one year, no real contact for more than a year). Someone the owner was really in touch
 with in the last 30 days is left out, unless a promise to them is still open, so the list moves on as
 the owner acts. Each person links to their page and to their friendship book; no number stands beside a
@@ -69,12 +70,23 @@ def _picks(section: str) -> list[tuple[str, str]]:
     return out
 
 
-def test_at_most_five_each_once_the_promise_first(years: Logbook) -> None:
+def test_at_most_five_each_once(years: Logbook) -> None:
     picks = _picks(_section(_site(years)))
     assert 1 <= len(picks) <= door_people.THIS_WEEK
     names = [n for n, _w in picks]
     assert len(set(names)) == len(names), "each person once"
-    assert picks[0][0] == "Bjørn Lie" and picks[0][1].startswith("You said"), picks[0]
+
+
+def test_a_recent_promise_comes_first_and_an_old_one_is_no_reason(years: Logbook) -> None:
+    """Bjørn Lie is owed a promise from 9 March 2024. Five weeks later it leads the list. Twenty-one months
+    later it is no reason on its own (a throwaway line from years ago would otherwise lead the list for
+    ever; the Promises shelf keeps it): he is named for the silence since."""
+    spring = serve.Site(years, now=lambda: datetime(2024, 4, 15, 12, 0, tzinfo=UTC))
+    first = _picks(_section(spring))[0]
+    assert first[0] == "Bjørn Lie" and first[1].startswith("You said"), first
+    later = dict(_picks(_section(_site(years))))
+    assert all(not why.startswith("You said") for why in later.values()), later
+    assert later.get("Bjørn Lie", "").startswith("Quiet since"), later
 
 
 def test_the_quiet_friendships_are_the_ones_drift_reads(years: Logbook) -> None:

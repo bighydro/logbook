@@ -1346,7 +1346,9 @@ resolution lines bind to them). `?at=DAY` marks that day's moment.
 
 At the top of the People door, **This week** names at most five people to reach, each with one reason:
 
-1. **a promise you still owe them** (from `logbook promises`, the oldest first), quoted: *You said: …*;
+1. **a promise you made them in the last 90 days and still owe** (from `logbook promises`, the oldest
+   first), quoted: *You said: …*; an older one is no reason here (the Promises shelf keeps it), or a
+   throwaway line from years ago would lead the list for ever;
 2. **their birthday** within two weeks;
 3. **a friendship gone quiet**, as `logbook people drift` reads it: at least 20 days together in one
    year and no real contact for more than a year, the most days together first.

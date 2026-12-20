@@ -92,6 +92,7 @@ RECENT = 24  # past moments the whole thread shows
 THIS_WEEK = 5  # people This week names at most: a short list, never a backlog
 IN_TOUCH_DAYS = 30  # a real contact this recent leaves a person off This week, unless a promise is open
 BIRTHDAY_DAYS = 14  # a birthday this near is a reason for This week
+PROMISE_DAYS = 90  # a promise said this recently is a reason; an older one is the Promises shelf's
 WORDS_TIER = 2  # the owner's words and contacts, which This week's reasons rest on
 COMING = 3  # what is coming up with them, at most
 ROWS_READ = 400  # of each channel, the most recent lines whose index rows the thread reads
@@ -1475,7 +1476,9 @@ def _day_words(day: str) -> str:
 
 def this_week(site: Site, found: Circle) -> list[Pick]:
     """At most `THIS_WEEK` people to reach, each once, with one reason, in this order: a promise the owner
-    still owes them (the oldest first), their birthday within `BIRTHDAY_DAYS` (the soonest first), a
+    made them within `PROMISE_DAYS` and still owes (the oldest first; an older one is no reason here,
+    or a throwaway line from years ago would lead the list for ever), their birthday within
+    `BIRTHDAY_DAYS` (the soonest first), a
     friendship gone quiet as `people drift` reads it (the most days together in a year first). Someone
     really in touch within `IN_TOUCH_DAYS` is left out unless a promise to them is open. The reasons
     rest on the owner's words and contacts, tier 2: a gate without tier 2 names nobody here."""
@@ -1490,7 +1493,14 @@ def this_week(site: Site, found: Circle) -> list[Pick]:
     birthdays: list[tuple[str, Pick]] = []
     quiet: list[tuple[int, int, str, Pick]] = []
     for p in persons:
-        mine = sorted((pr for pr, yours in owed.get(p.entity, []) if yours), key=lambda pr: pr.day)
+        mine = sorted(
+            (
+                pr
+                for pr, yours in owed.get(p.entity, [])
+                if yours and pr.day <= today and _apart(pr.day, today) <= PROMISE_DAYS
+            ),
+            key=lambda pr: pr.day,
+        )
         if mine:
             owed_picks.append((mine[0].day, Pick(p, f"You said: {_quote(mine[0].match.quote)}", "owed")))
             continue
