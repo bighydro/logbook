@@ -34,6 +34,7 @@ stay one. A page with no other line on the day keeps it as a row. `show` keeps b
 
 from __future__ import annotations
 
+import functools
 import unicodedata
 from collections.abc import Container, Mapping, Sequence
 from datetime import datetime, time, tzinfo
@@ -65,10 +66,15 @@ def fold(
     folds nothing."""
     by_minute: dict[int | None, list[list[Line]]] = {}
     clusters: list[list[Line]] = []
+    flights: dict[str, tuple[str, str] | None] = {}  # each title's flight, searched for once a fold
+    seen: dict[
+        int, _Seen
+    ] = {}  # each event line as a comparison reads it, read once (by the line's identity)
     for line in lines:
         if line.get("kind") != "event" or str(line["id"]) in retracted:
             continue
-        at = instant(line.get("at"))
+        mine = seen[id(line)] = _seen(line)
+        at = mine.start
         minute = None if at is None else int(at.timestamp()) // SAME_START_S
         near = [None] if minute is None else [minute - 1, minute, minute + 1]
         found = next(
@@ -76,7 +82,7 @@ def fold(
                 cluster
                 for key in near
                 for cluster in by_minute.get(key, [])
-                if _same_event(cluster[0], line, airlines)
+                if _same(seen[id(cluster[0])], mine, airlines, flights)
             ),
             None,
         )
@@ -142,20 +148,57 @@ def _extra(line: Line) -> dict[str, Any]:
     return extra if isinstance(extra, dict) else {}
 
 
-def _same_event(a: Line, b: Line, airlines: Airlines) -> bool:
-    start_a, start_b = instant(a.get("at")), instant(b.get("at"))
-    if (start_a is None) != (start_b is None):
+class _Seen(NamedTuple):
+    """What a comparison reads of an event line, read once: its start, whether it is all-day, its
+    length in seconds (None without an end or a start) and its title."""
+
+    start: datetime | None
+    all_day: bool
+    duration: float | None
+    title: str
+
+
+def _seen(line: Line) -> _Seen:
+    start = instant(line.get("at"))
+    return _Seen(
+        start,
+        _all_day(line),
+        None if start is None else _duration(line, start),
+        str(_payload(line).get("title") or ""),
+    )
+
+
+def _same_event(
+    a: Line, b: Line, airlines: Airlines, flights: dict[str, tuple[str, str] | None] | None = None
+) -> bool:
+    """Whether two event lines are one event: the same start (and length, unless one is all-day), and
+    the same title once normalised or the same flight named in both. `flights` keeps each title's
+    flight for the caller's fold, so a title compared with many is searched once."""
+    return _same(_seen(a), _seen(b), airlines, flights)
+
+
+def _same(a: _Seen, b: _Seen, airlines: Airlines, flights: dict[str, tuple[str, str] | None] | None) -> bool:
+    if (a.start is None) != (b.start is None):
         return False
-    if start_a is not None and start_b is not None:
-        if abs((start_a - start_b).total_seconds()) >= SAME_START_S:
+    if a.start is not None and b.start is not None:
+        if abs((a.start - b.start).total_seconds()) >= SAME_START_S:
             return False
-        if not (_all_day(a) or _all_day(b)) and _duration(a, start_a) != _duration(b, start_b):
+        if not (a.all_day or b.all_day) and a.duration != b.duration:
             return False
-    title_a, title_b = (str(_payload(line).get("title") or "") for line in (a, b))
-    if _normal(title_a) == _normal(title_b):
+    if _normal(a.title) == _normal(b.title):
         return True
-    flight = designator(title_a, airlines)
-    return flight is not None and flight == designator(title_b, airlines)
+    flight = _flight(a.title, airlines, flights)
+    return flight is not None and flight == _flight(b.title, airlines, flights)
+
+
+def _flight(
+    title: str, airlines: Airlines, known: dict[str, tuple[str, str] | None] | None
+) -> tuple[str, str] | None:
+    if known is None:
+        return designator(title, airlines)
+    if title not in known:
+        known[title] = designator(title, airlines)
+    return known[title]
 
 
 def _payload(line: Line) -> dict[str, Any]:
@@ -236,6 +279,7 @@ def _richness(line: Line) -> tuple[int, int, int]:
     return (0 if _all_day(line) else 1, filled, len(attendees) if isinstance(attendees, list) else 0)
 
 
+@functools.lru_cache(maxsize=65536)
 def _normal(title: str) -> str:
     """The title with accents stripped (NFKD, the combining marks dropped), case folded and
     whitespace collapsed, so `Zürich` and `Zurich`, `Café  Olsen` and `cafe olsen` compare equal."""
