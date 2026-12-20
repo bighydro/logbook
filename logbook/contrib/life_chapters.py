@@ -129,7 +129,10 @@ def _row(
             f'<p class="ink"><span class="hidden">Your chapter: </span>{escape(owner_name)}</p>\n'
             f"{when}</li>\n"
         )
-    title = str(c["title"]).replace("home: ", "At ").replace("trip: ", "Away: ")
+    if c["kind"] == chapter_cuts.TRIP:
+        title = f"Away: {suggested_name(c)}"  # where it went, in words: never the coordinates
+    else:
+        title = str(c["title"]).replace("home: ", "At ")
     parts = [
         '<li class="found proposed">\n',
         f'<p class="pencil" title="A rule\'s reading of where you slept, not your words">'

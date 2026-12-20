@@ -78,6 +78,8 @@ def test_every_chapter_the_record_finds_is_proposed_in_pencil_with_its_command(l
 def test_a_long_trip_is_a_chapter_named_by_where_it_went(lb: Logbook) -> None:
     proposed = _rows(_page(_site(lb)), "proposed")
     assert any('logbook chapter open "Barcelona"' in html.unescape(r) for r in proposed)
+    trip = next(r for r in proposed if "Barcelona" in r)
+    assert "Away: Barcelona" in re.sub(r"<[^>]*>", "", trip) and "41.39" not in trip, "words, not coordinates"
 
 
 def test_a_chapter_the_owner_named_is_ink_and_asks_nothing(
