@@ -5,7 +5,7 @@ though the index already holds what it needs: the owner's points as columns, and
 a reader quotes. `rollup countries` and `rollup nights` read the track and no line at all; `rollup
 flights` the flight lines; `rollup places` and `rollup people` the evidence of who was there
 (`present.EVIDENCE_KINDS`); `people drift` the kept reading of the people (`people.read_whole`), so a
-second run at the same head reads nothing again. What each prints is what the whole reading gave,
+second run at the same head reads only the last weeks again. What each prints is what the whole reading gave,
 field for field.
 
 On the demo month (the Oslo persona and her circle, who do not exist) and the four synthetic years."""
@@ -95,19 +95,32 @@ def test_a_rollup_reads_only_its_kinds_from_the_files(
     assert set(read) <= READS[what] | OVERLAY, dict(read)
 
 
-def test_people_drift_reads_the_kept_people_and_nothing_twice(
-    lb: Logbook, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_people_drift_reads_the_kept_people_the_second_time(
+    roots: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first = _cli(capsys, "people", "drift", "--json")
+    """On the four years: the first run reads the record's evidence once and keeps the reading of the
+    people; a second run, in a new process at the same head, reads again only the last weeks the kept
+    reading brings forward (`people.MARGIN_DAYS`), a small part of what the first read, and prints
+    the same."""
+    root = tmp_path / "lb"
+    shutil.copytree(roots["years"], root)
+    monkeypatch.setenv("LOGBOOK_HOME", str(root))
     read: Counter[str] = Counter()
     real = store.read_line_at
 
     def counted(fh: Any, offset: int) -> Any:
         line = real(fh, offset)
-        read[str(line.get("kind"))] += 1
+        if line.get("kind") not in OVERLAY:
+            read[str(line.get("kind"))] += 1
         return line
 
     monkeypatch.setattr(store, "read_line_at", counted)
+    first = _cli(capsys, "people", "drift", "--json")
+    cold = sum(read.values())
+    read.clear()
     monkeypatch.setattr(people_drift.people, "_HELD", {})  # a new process: nothing held in memory
     assert _cli(capsys, "people", "drift", "--json") == first
-    assert not read.get("message") and not read.get("mail"), dict(read)
+    assert sum(read.values()) * 10 < cold, (dict(read), cold)

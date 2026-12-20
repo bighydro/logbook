@@ -10,7 +10,19 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
 
-from ..core import apps, day_start, drifting, flights, health, ledger, listen_rollup, reading, rollup, stays
+from ..core import (
+    apps,
+    day_start,
+    drifting,
+    flights,
+    health,
+    ledger,
+    listen_rollup,
+    present,
+    reading,
+    rollup,
+    stays,
+)
 from ..core.chain import Line
 from ..core.export import parse_day
 from ..core.store import Logbook
@@ -130,7 +142,7 @@ def cmd_rollup(a: argparse.Namespace) -> None:
                 _kind_window(lb, apps.KIND, *window), tz, *window, a.by, apps.read(lb.root), start
             )
         else:
-            read = reading.read(lb, window[0], window[1], _airports(a.airports))
+            read = reading.read(lb, window[0], window[1], _airports(a.airports), kinds=READS.get(a.what))
             data = rollup.places(read, with_table=a.with_) if a.what == "places" else ROLLUPS[a.what](read)
     except (ValueError, stays.SettingsError) as e:
         print(f"rollup: {e}", file=sys.stderr)
@@ -204,6 +216,17 @@ ROLLUPS: dict[str, Callable[[reading.Reading], dict[str, Any]]] = {
     "places": rollup.places,
     "people": rollup.people,
     "money": ledger.rollup,
+}
+
+# What each rollup reads of the lines; the owner's stays come from the index's own columns
+# (`reading.read` with `kinds`), so a record of millions of lines is not parsed for a table of nights.
+# One not named here (money) reads every line of its window, as before.
+READS: dict[str, tuple[str, ...]] = {
+    "countries": (),
+    "nights": (),
+    "flights": (flights.KIND,),
+    "places": present.EVIDENCE_KINDS,
+    "people": present.EVIDENCE_KINDS,
 }
 
 
