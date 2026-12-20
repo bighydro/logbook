@@ -213,6 +213,7 @@ from . import (
     keep,
     label_game,
     library_build,
+    life_chapters,
     orgs,
     phone,
     places_review,
@@ -279,6 +280,7 @@ RECORD_PAGES = frozenset(
     | {"/search"}  # the record's words (`search_page`)
     | {SHELVES}  # the shelves listed, the front page before Today
     | {"/life"}  # the Life door (`door_life`)
+    | {life_chapters.PATH}  # the chapters the record suggests (`life_chapters`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
@@ -932,7 +934,7 @@ class Site:
         if path == "/":  # Today: its fonts and its memory's thumbnail from here, the Day's forms
             csp = DOOR_CSP if self._records() else doors.CSP
         if (
-            path == "/life" or path in door_gear.FRAMED
+            path == "/life" or path == life_chapters.PATH or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
         if (
@@ -2365,6 +2367,8 @@ class Site:
             return week_page.page_week(self, m.group(1), expanded=params.get("open") == "1")
         if path == "/life":
             return self.page_life(params)
+        if path == "/life/chapters" and not self.static:  # `life_chapters.PATH`; never on an exported site
+            return life_chapters.page(self)
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
             return self.page_gear(path, params)
         raise NotFound(f"no page at {path}")

@@ -1284,6 +1284,14 @@ so a page linked or bookmarked opens where it was.
   lacks is asked, never made up: a chapter with no organisation asks *Where did you work from 2019 to
   2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
   that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
+- **Chapters the record suggests** (`/life/chapters`, linked from *This chapter* and from an empty
+  *What I did*): the record cut where you moved home, where a long trip began and where the track went
+  quiet, as `logbook lab chapters` reads it, oldest first. One you have not named is a suggestion in
+  pencil, with its days, the places and people of it, and the one command that names it
+  (`logbook chapter open "the Copenhagen flat" --from 2005-08-15 --to 2008-01-09`; change the name to
+  your own words). One that a chapter of yours covers for more than half its days is listed under your
+  name for it, in ink, and asks nothing. Nothing is accepted for you. The page reads the whole record
+  once per head and keeps the reading; Life itself only links to it. An exported site has no such page.
 - **Not yet placed**: a chapter line with no first day, and the command that dates one.
 - **Volumes**: the years of the record as spines, this one *being written*, each a link to its days.
 

@@ -109,6 +109,8 @@ TIERS: dict[str, tuple[str, ...]] = {
         "door_places",
         "what_i_did",
         "friendship_book",
+        "chapter_cuts",
+        "life_chapters",
         "held_mail",
         "dream",
         "dream_chapter",
@@ -330,6 +332,8 @@ NEW_IN_0_6: frozenset[str] = frozenset(
         "door_places",
         "what_i_did",
         "friendship_book",
+        "chapter_cuts",
+        "life_chapters",
         "sender_fates",
         "held_mail",
     }

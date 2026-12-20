@@ -15,6 +15,9 @@ logbook lab chapters --json            # the same with every number's line ids
 logbook lab companies 2026-09-15       # the orgs one day touched: updates, meetings, documents
 ```
 
+`lab chapters` has a page in the Library too: `/life/chapters` proposes the chapters it finds to you, in
+pencil ([serve](serve.md#life)); its reader lives in `logbook/contrib/chapter_cuts.py` for that reason.
+
 `lab companies DAY` reads one day, not a window: the orgs the Manifest names that the day's lines
 touched, grouped by portfolio, for the Day page's Companies row (RFC 0043); its reader lives in
 `logbook/contrib/companies.py` beside the orgs readers it shares a definition with. See

@@ -406,6 +406,7 @@ def html(site: Site, rec: Record) -> str:
             f" <code>{escape(door_life.CHAPTER_COMMAND)}</code>"
             " and your life reads here as a CV, by chapter.</p>\n"
         )
+        out.append(door_life.chapters_link(site))
         return "".join(out) + "</section>\n"
     out.append(f'<p class="prov">{escape(LEDE)}</p>\n')
     for c in found:
