@@ -370,7 +370,7 @@ def rows(run: Run, written: bool) -> list[str]:
 
 def day_text(d: Day) -> str:
     """What signing would write on a day, or why it is left out, as the dry run says it."""
-    return " ".join(_row(d, written=False).split())
+    return " ".join(_row(d, written=False).split()).removeprefix("skip ")
 
 
 def _row(d: Day, written: bool) -> str:

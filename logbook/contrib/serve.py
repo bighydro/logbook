@@ -32,12 +32,13 @@ Nine pages write, on a POST. `/places` carries the review queue of `setup places
 (`places_review.read`, the same order, `PAGE_SIZE` clusters a page), and its forms post to
 `/places/review` (`Site.write`), which names a cluster or rejects it through the engine's own
 `accept` and `reject`, so `places.json`, the naming note and `state/places-review.json` are what the
-CLI writes. A journey's page posts its name to `/journeys/name` (`journeys.name`, what `logbook add
---trip` runs), and its signing page, `/journeys/FIRST/LAST/sign`, to `/journeys/sign`, which signs the
-days it showed in one act (`journey_sign`, `day sign --journey ID --expect DIGEST`); the People page's
-queue posts to `/people/review`, Merge through `people_review.accept` and Not the same
-person through `people_review.reject` (`people review --accept`, `--reject`); the Manifest's queue posts to `/manifest/review` (`entity_review.accept` and
-`reject`, `review org --accept`, `--name`, `--reject`) and an org's page its status and its
+CLI writes. A journey's page posts its name to `/journeys/name` (`journeys.name`, what `logbook add --trip`
+runs), and its signing page, `/journeys/FIRST/LAST/sign`, to `/journeys/sign`, which signs the days it
+showed in one act (`journey_sign`, `day sign --journey ID --expect DIGEST`); the People page's queue posts
+to `/people/review`, Merge through `people_review.accept` and Not the same person through
+`people_review.reject` (`people review --accept`, `--reject`); the Manifest's queue posts to
+`/manifest/review` (`entity_review.accept` and `reject`, `review org --accept`, `--name`, `--reject`) and an
+org's page its status and its
 portfolio to `/manifest/status` (`entity_status.write`, `status org … --portfolio`); the Ideas
 shelf's queue posts to `/ideas/review` and an idea's page its status to `/ideas/status`, through the
 same functions as `review idea` and `status idea`. The Day

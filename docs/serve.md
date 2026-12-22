@@ -12,11 +12,11 @@ logbook serve --install-service   # kept running by launchd or systemd (As a ser
 It is a reader (ADR 0013) with another output: the pages are the commands' own readers rendered as
 HTML instead of text, built from the index and nothing else, and nothing is written by reading. Open
 the address it prints, read, close it. There is no login because there is no one to log in: the server
-answers this machine and no other. Four pages ask you something and write your answer, each
+answers this machine and no other. Five pages ask you something and write your answer, each
 through the command that writes the same thing: the Places page names the places you return to
 ([Places — name this place](#places--name-this-place)), a journey's page names the journey
-([Journeys](#journeys)), the People page merges or tells apart who the sources saw
-([People](#people)), and the Day is where you reflect on the day and sign it
+([Journeys](#journeys)) and its signing page signs its days ([Sign a journey](#sign-a-journey)),
+the People page merges or tells apart who the sources saw ([People](#people)), and the Day is where you reflect on the day and sign it
 ([Reflect and Sign](#reflect-and-sign)), star a line and say who was there ([The Day — Star and
 With](#the-day--star-and-with)). The acts, from a terminal and on the page, are on
 [their own page](acts.md).
@@ -37,6 +37,7 @@ aboard the yacht Nordlys. Nothing in it is real.*
 | `/trips?year=` | the trips of the year: first and last day (a link to those days), nights, route, flights in and out, places, people. Without a year, the record's last; every year the record covers is a link | `logbook show trips --year` |
 | `/journeys?year=` | the journeys that began in the year, the latest first: the name or the dates (a link to the journey), the nights away, the return day, the route, the photos, the places, the people the record names, the draft folded, the evidence folded ([Journeys](#journeys)). Without a year, the record's last | `logbook show trips --year`, grown |
 | `/journeys/FIRST/LAST` | one journey: its name and the form that names it, its draft folded, its stays as dots on a plain canvas and one row each, its days one row each (a link to the Day), the promises made on it, its people and photos | `logbook show trip ID` |
+| `/journeys/FIRST/LAST/sign` | the journey's days as signing would leave them, and one button that signs them ([Sign a journey](#sign-a-journey)) | `logbook day sign --journey ID --dry-run` |
 | `/people`, `?year=`, `?sel=ID` | the People door (RFC 0047 §4.3): everyone by closeness on four rings around you (Home, Family, Friends, Everyone else), the closest thread open beside them, the rest A to Z; below, the review queue of `people review`, the only place someone the record has not placed appears ([People](#people)) | `logbook people --year`, `people review` |
 | `/people/ID` | one person's whole thread: the days together as marks over the years, every moment newest first and the beginning, the promises open both ways, what was said (the words with `?said=1`), the places shared, what a model drafted about them in pencil | `logbook people NAME` |
 | `/manifest?portfolio=` | the orgs you named under what you decided about them (holding, exited, passed — the anti-portfolio, each reason in full —, let go, no status), the most recent touch first, the stale ones flagged, each with its portfolio, each row's evidence folded; a filter by portfolio; below, the review queue of `review org` with its acts ([the Manifest](#the-manifest)) | `logbook show orgs [--portfolio TEXT]`, `review org` |
@@ -1168,6 +1169,20 @@ part of a journey that enters the record. The latest standing name wins; a name 
 days still names it after a recompute has moved its bounds. A name is never read out of a note's
 prose: only the label and the id make a note a name. A form from a page older than the record,
 naming a journey that is no longer one, is a `409`; a blank name a `400`; nothing written either way.
+
+### Sign a journey
+
+A journey's page says how many of its days are signed and links to `/journeys/FIRST/LAST/sign`: what
+`logbook day sign --journey ID --dry-run` prints, each day a link to its Day, and one button. It posts to
+`/journeys/sign`, which signs one signature per day through the function the command runs
+([the signed day](signed-day.md#a-journey-in-one-act)), and only the pages you were shown: when one
+changed since, or the journey was signed already, a `409` and nothing is signed. A day whose usual
+sources are not all in is left out until you ask to include it. Pencil is never confirmed and no promise
+is closed. It is answered from this machine and from your named phone ([from your phone](#from-your-phone));
+a Library that reads through a tier gate, and an exported site, have neither the link nor the page.
+
+Under it, and at the top of Life, is the one count of days signed: out of the record's days, as `logbook
+show progress` counts them. Two numbers, never a percentage or a streak.
 
 ## Relive a journey
 

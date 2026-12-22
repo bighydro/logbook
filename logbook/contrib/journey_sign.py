@@ -27,6 +27,7 @@ from . import progress, sign_run
 if TYPE_CHECKING:
     from .serve import Site
 
+EN_DASH = "\u2013"
 POST = "/journeys/sign"  # the page's form (`serve.JOURNEY_SIGN_PATH`)
 WRITES = "Sign writes one signature per day listed to be signed; nothing else here does"
 STYLE = "form.sign-journey{margin:1.2rem 0}ol.sign-days p{margin:.2rem 0}"
@@ -94,7 +95,7 @@ def page(site: Site, first: str, last: str, unready: bool) -> str:
     writes = sum(counts[s] for s in sign_run.WRITES)
     left = counts[sign_run.NOT_READY]
     out = [
-        f"<h1>Sign this journey <small>{escape(first)} – {escape(last)}</small></h1>\n",
+        f"<h1>Sign this journey <small>{escape(first)} {EN_DASH} {escape(last)}</small></h1>\n",
         f'<p class="pager">{site.link("← the journey", f"/journeys/{first}/{last}")}</p>\n',
     ]
     if writes:
@@ -114,6 +115,8 @@ def page(site: Site, first: str, last: str, unready: bool) -> str:
             out.append(f'<p class="mute">{_days(again)} signed before and changed since, signed again.</p>\n')
     elif run.days and not left:
         out.append("<p>Every day of this journey is signed.</p>\n")
+    elif counts[sign_run.UNCHANGED]:
+        out.append("<p>Every day that is ready is signed.</p>\n")
     else:
         out.append("<p>No day of this journey can be signed here yet.</p>\n")
     if left:
@@ -133,7 +136,7 @@ def page(site: Site, first: str, last: str, unready: bool) -> str:
             f'<p class="facts">{escape(sign_run.day_text(d))}</p></li>\n'
         )
     out.append("</ol>\n")
-    return site.document(f"sign {first} – {last}", "".join(out), style=STYLE, writes=WRITES)
+    return site.document(f"sign {first} {EN_DASH} {last}", "".join(out), style=STYLE, writes=WRITES)
 
 
 def _days(n: int) -> str:

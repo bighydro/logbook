@@ -283,8 +283,8 @@ class Act(NamedTuple):
 def _acts(years: Logbook, manifest: Logbook, shelf_of_ideas: Logbook) -> list[Act]:
     """Every act the Library serves, each with a form as its page sends it: the shelves' (Places, a
     journey's name and its signing, the People queue), the Manifest's (its queue, an org's status), the
-    Ideas' (its queue, an idea's status) and the Day's (Reflect in words and by a recording, Sign, a star and an
-    unstar, the "with…" field). Before the lock: a reflection on the day, so the Day carries its Sign
+    Ideas' (its queue, an idea's status) and the Day's (Reflect in words and by a recording, Sign, a star
+    and an unstar, the "with…" field). Before the lock: a reflection on the day, so the Day carries its Sign
     form, and a star, to unstar."""
     site = _years_site(years)
     assert (
