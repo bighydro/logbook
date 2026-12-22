@@ -67,7 +67,7 @@ def _add_file(
         seq_before, produced = int(lb.meta["seq"]), [0]
         n = lb.append_many(_counted(_jsonl(p), produced), progress=_progress)
         print(f"added {n} lines from {p.name}")
-        inbox.record(lb.root, inbox.finished(lb, p, inbox.JSONL, produced[0], n, seq_before))
+        inbox.record(lb.root, inbox.finished(lb, p, inbox.JSONL, produced[0], n, seq_before, left=0))
         return True
     if not quiet:
         print(
@@ -268,19 +268,25 @@ def _append_with(
                 _keepers_of_import(lb, adapter.NAME, marked, counts, dry_run=True)
             return 0
         already = 0
+        left = [0]  # files the drafts name and the record does not hold (`inbox.left_behind`)
 
         def skipped(_draft: dict[str, Any]) -> None:  # the store's own dedupe: same source and raw_id (#79)
             nonlocal already
             already += 1
 
         n = lb.append_many(
-            _counted(drafts, produced),
+            _counting_left(lb.root, _counted(drafts, produced), left),
             progress=_progress,
             committed=cursor.commit if cursor is not None else None,
             skipped=skipped,
         )
     except stream.MissingExtra as e:  # the export streams through ijson, which is not installed
+        from ..contrib import doctor
+
         print(f"add: {adapter.NAME}: {e}", file=sys.stderr)
+        # `--force`: a pipx that sees `openlogbook` installed may otherwise do nothing (docs/doctor.md)
+        how = doctor.how_to_add("stream").replace("pipx inject ", "pipx inject --force ", 1)
+        print(f"to add it: {how}", file=sys.stderr)
         sys.exit(2)
     except adapters.Unreadable as e:  # not the input the adapter reads: one sentence (`github`)
         print(f"add: {adapter.NAME}: {e}", file=sys.stderr)
@@ -293,8 +299,22 @@ def _append_with(
         print(f"  {text}")
     if marked is not None:
         _keepers_of_import(lb, adapter.NAME, marked, counts)
-    inbox.record(lb.root, inbox.finished(lb, recorded_as or p, adapter.NAME, produced[0], n, seq_before))
+    # an import that picked up where an earlier one stopped saw only the rest of the files the lines name
+    unseen = cursor is not None and bool(cursor.resumed) and not left[0] and not given.get("attachments")
+    entry = inbox.finished(
+        lb, recorded_as or p, adapter.NAME, produced[0], n, seq_before, left=None if unseen else left[0]
+    )
+    inbox.record(lb.root, entry)
     return n
+
+
+def _counting_left(
+    root: Path, drafts: Iterable[dict[str, Any]], tally: list[int]
+) -> Iterator[dict[str, Any]]:
+    """`drafts` as they pass, counting in `tally[0]` the files they name whose bytes stay in the input."""
+    for draft in drafts:
+        tally[0] += inbox.left_behind(root, draft.get("payload"))
+        yield draft
 
 
 def _noting_marks(
@@ -1233,7 +1253,7 @@ def cmd_inbox(a: argparse.Namespace) -> None:
         print(f"freed {inbox.size_text(done.freed)}: {count} {where}")
     if done.kept:
         k = len(done.kept)
-        print(f"kept {k:,} file{'s' if k != 1 else ''} not imported in full; logbook inbox list says which")
+        print(f"kept {k:,} file{'s' if k != 1 else ''}, each for the reason beside it")
 
 
 def _inbox_list(lb: Logbook, as_json: bool) -> None:

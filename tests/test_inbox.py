@@ -320,6 +320,85 @@ def test_inbox_clean_never_overwrites_at_the_destination(lb: Logbook, tmp_path, 
     assert "kept export.json: already at" in out
 
 
+# -- an input that holds the only copy of a photo or a file -----------------------------------
+
+
+def _google_photos(folder: Path) -> Path:
+    album = folder / "Google Photos" / "Photos from 2026"
+    album.mkdir(parents=True)
+    (album / "IMG_0001.jpg").write_bytes(b"the only copy of an invented photo")
+    sidecar = {"title": "IMG_0001.jpg", "photoTakenTime": {"timestamp": "1781690400"}}
+    (album / "IMG_0001.jpg.supplemental-metadata.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    return folder / "Google Photos"
+
+
+def test_a_photo_export_is_never_called_deletable(lb: Logbook, tmp_path, capsys):
+    photos = _google_photos(tmp_path)
+    cli.main(["add", str(photos)])
+    out = capsys.readouterr().out
+    assert "added 1 lines from google-takeout-photos" in out
+    assert "can be deleted" not in out
+    assert out.strip().splitlines()[-1].startswith("keep Google Photos: ") and "holds no copy" in out
+    cli.main(["add", str(photos)])  # nothing new to write, and the photo is still only there
+    assert "can be deleted" not in capsys.readouterr().out
+
+
+def test_a_photo_export_whose_pictures_are_in_the_store_may_go(lb: Logbook, tmp_path, capsys):
+    photos = _google_photos(tmp_path)
+    lb.attach((photos / "Photos from 2026" / "IMG_0001.jpg").read_bytes())
+    cli.main(["add", str(photos)])
+    assert "can be deleted" in capsys.readouterr().out
+
+
+def test_a_takeout_says_what_may_go_and_what_to_keep(lb: Logbook, tmp_path, capsys):
+    photos = _google_photos(tmp_path / "Takeout")
+    (photos.parent / "Points").mkdir()
+    shutil.copy(DAWARICH, photos.parent / "Points" / "export.json")
+    cli.main(["add", str(photos.parent)])
+    may_go, keep = capsys.readouterr().out.strip().splitlines()[-2:]
+    assert "export.json imported in full and can be deleted" in may_go
+    assert keep.startswith("keep Takeout: ")
+
+
+def test_inbox_clean_delete_keeps_the_only_copy_and_to_moves_it(lb: Logbook, tmp_path, capsys):
+    photos = _google_photos(lb.root / "inbox")
+    picture = photos / "Photos from 2026" / "IMG_0001.jpg"
+    cli.main(["add", str(photos)])
+    assert "can be cleaned" not in capsys.readouterr().out
+    cli.main(["import", "inbox", "clean", "--delete"])
+    out = capsys.readouterr().out
+    assert picture.is_file() and "holds no copy" in out
+    cli.main(["import", "inbox", "clean", "--to", str(tmp_path / "disk")])
+    assert not picture.exists()
+    assert (tmp_path / "disk" / "Google Photos" / "Photos from 2026" / "IMG_0001.jpg").is_file()
+
+
+def test_inbox_clean_delete_keeps_what_an_older_version_imported(lb: Logbook, capsys):
+    dropped = _drop(lb, DAWARICH, "export.json")
+    cli.main(["add", str(dropped)])
+    ledger = lb.root / "state" / "imports.jsonl"
+    entry = json.loads(ledger.read_text(encoding="utf-8"))
+    del entry["left"]
+    ledger.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    cli.main(["import", "inbox", "clean", "--delete"])
+    assert dropped.is_file() and "import it again" in capsys.readouterr().out
+    cli.main(["add", str(dropped)])
+    cli.main(["import", "inbox", "clean", "--delete"])
+    assert not dropped.exists()
+
+
+def test_a_mailbox_may_go_only_when_its_attachments_are_stored(lb: Logbook, tmp_path, capsys):
+    mbox = tmp_path / "mail.mbox"
+    shutil.copy(ROOT / "tests" / "fixtures" / "mail" / "takeout.mbox", mbox)
+    for _again in range(2):  # the second run reads nothing: the first got to the end
+        cli.main(["add", "mail", str(mbox)])
+        out = capsys.readouterr().out
+        assert "can be deleted" not in out and "keep mail.mbox: " in out
+    for _again in range(2):
+        cli.main(["add", "mail", str(mbox), "--attachments"])
+        assert "mail.mbox imported in full and can be deleted" in capsys.readouterr().out
+
+
 # -- import-backup ----------------------------------------------------------------------
 
 
