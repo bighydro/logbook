@@ -1348,7 +1348,7 @@ class Index:
         brings itself forward (`people.read_whole`); nothing read from the files."""
         rows = self.db.execute(
             "SELECT kind, min(day_local), count(*), sum(supersedes IS NOT NULL) FROM lines WHERE seq > ?"
-            " GROUP BY kind",
+            " GROUP BY +kind",  # `+`: seek the lines past `seq`; bare, SQLite walks a whole index by kind
             (seq,),
         ).fetchall()
         return {str(kind): (str(day), int(n), int(sup or 0)) for kind, day, n, sup in rows}
@@ -1358,7 +1358,7 @@ class Index:
         the months') a line of it went to, and how many of them supersede another line. What a reading
         kept in file order asks before it reads on from where it stopped (`entity_review`)."""
         rows = self.db.execute(
-            "SELECT kind, min(file), sum(supersedes IS NOT NULL) FROM lines WHERE seq > ? GROUP BY kind",
+            "SELECT kind, min(file), sum(supersedes IS NOT NULL) FROM lines WHERE seq > ? GROUP BY +kind",
             (seq,),
         ).fetchall()
         return {str(kind): (str(file), int(sup or 0)) for kind, file, sup in rows}
