@@ -372,7 +372,10 @@ def test_a_signature_never_confirms_the_draft_line(lb: Logbook) -> None:
         assert signature["payload"]["page"]["lines"] == 6  # the digest still covers the draft
 
 
-def test_the_door_s_sign_day_never_confirms_the_draft_and_takes_nothing_new(lb: Logbook) -> None:
+def test_the_door_s_sign_day_never_confirms_the_draft_and_takes_nothing_new(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_server, "_today", lambda _lb: "2026-10-22")  # the fixture's day, not the clock
     data = json.loads(policy.policy_path(lb.root).read_text(encoding="utf-8"))
     data["mcp"] = {"max_tier": 2, "write": ["sign_day"]}
     policy.policy_path(lb.root).write_text(json.dumps(data), encoding="utf-8")

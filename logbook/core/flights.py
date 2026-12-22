@@ -72,6 +72,7 @@ NEAR_KM = 8.0  # a location point this close to an airport's reference point is 
 MIN_LEG = timedelta(minutes=20)
 MIN_KM = 150.0  # … and the shortest great-circle distance between the two airports: closer is a drive
 CELL_KM = 100.0  # up to this radius `nearest` searches the nine one-degree cells around a point
+DEGREE_KM = 110.0  # under the shortest degree of latitude (110.57 km): a radius in degrees, rounded up
 BEFORE = timedelta(hours=4)  # location points are searched this long before a calendar entry
 AFTER = timedelta(hours=8)  # … and this long after its end (a delay, a long taxi, a late upload)
 NO_END = timedelta(hours=6)  # an entry with no end is given this span
@@ -117,6 +118,10 @@ class Airports:
         self._rows: list[Airport] = []
         self._by_code: dict[str, Airport] = {}
         self._cells: dict[tuple[int, int], list[Airport]] = {}  # by whole degree of (lat, lon)
+        self._order: dict[
+            str, int
+        ] = {}  # each row's place in the table, by IATA code: the later row wins a tie
+        self._added = 0
         for airport in rows:
             self._add(airport)
 
@@ -128,6 +133,8 @@ class Airports:
             for code in (previous.iata, previous.icao):
                 self._by_code.pop(code, None)
         self._rows.append(airport)
+        self._added += 1
+        self._order[airport.iata] = self._added
         self._cells.setdefault(_cell(airport.lat, airport.lon), []).append(airport)
         self._by_code[airport.iata] = airport
         if airport.icao:
@@ -157,23 +164,58 @@ class Airports:
         return self._by_code.get(code.strip().upper())
 
     def nearest(self, lat: float, lon: float, within_km: float = NEAR_KM) -> Airport | None:
-        """The closest airport to a point, when one is within `within_km`."""
-        best: Airport | None = None
-        best_km = within_km
-        for airport in self._near(lat, lon) if within_km <= CELL_KM else self._rows:
+        """The closest airport to a point, when one is within `within_km`; of two equally near, the
+        later row of the table."""
+        if within_km <= CELL_KM:
+            best: Airport | None = None
+            best_km = within_km
+            for airport in self._near(lat, lon):
+                km = distance_km(lat, lon, airport.lat, airport.lon)
+                if km <= best_km:
+                    best, best_km = airport, km
+            return best
+        best, best_km, best_order = None, within_km, 0
+        for airport in self._reach(lat, lon, within_km):
             km = distance_km(lat, lon, airport.lat, airport.lon)
-            if km <= best_km:
-                best, best_km = airport, km
+            order = self._order[airport.iata]
+            if km < best_km or (km == best_km and order > best_order):
+                best, best_km, best_order = airport, km, order
         return best
 
     def within(self, lat: float, lon: float, km: float) -> list[tuple[Airport, float]]:
-        """Every airport within `km` of a point with its distance in km, nearest first."""
+        """Every airport within `km` of a point with its distance in km, nearest first; equally near,
+        in the table's order."""
         found = []
-        for airport in self._near(lat, lon) if km <= CELL_KM else self._rows:
+        near = self._near(lat, lon) if km <= CELL_KM else self._reach(lat, lon, km)
+        for airport in near:
             distance = distance_km(lat, lon, airport.lat, airport.lon)
             if distance <= km:
                 found.append((airport, distance))
+        if km > CELL_KM:
+            found.sort(key=lambda pair: self._order[pair[0].iata])
         return sorted(found, key=lambda pair: pair[1])
+
+    def _reach(self, lat: float, lon: float, km: float) -> Iterable[Airport]:
+        """The airports that can lie within `km` of a point: those of the one-degree cells the radius
+        reaches, a band of rows either side of the point's and the columns the radius spans at the
+        band's widest latitude, each with a cell to spare. Every airport within `km` is among them;
+        the caller measures each. The whole table when the radius reaches a pole (every longitude is
+        near it) or spans more than half the globe."""
+        reach = math.radians(km / DEGREE_KM)  # the radius as an angle, on the short side of a degree
+        widest = math.radians(min(90.0, abs(lat) + km / DEGREE_KM))
+        if widest >= math.pi / 2 or math.sin(reach) >= math.cos(widest):
+            return self._rows
+        columns = math.ceil(math.degrees(math.asin(math.sin(reach) / math.cos(widest)))) + 1
+        if columns >= 90:
+            return self._rows
+        rows = math.ceil(km / DEGREE_KM) + 1
+        row, column = _cell(lat, lon)
+        return (
+            airport
+            for d_row in range(-rows, rows + 1)
+            for d_column in range(-columns, columns + 1)
+            for airport in self._cells.get((row + d_row, (column + d_column + 180) % 360 - 180), ())
+        )
 
     def _near(self, lat: float, lon: float) -> Iterator[Airport]:
         """The airports in the point's one-degree cell and the eight around it: every airport

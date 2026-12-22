@@ -205,6 +205,7 @@ from . import (
     entities,
     entity_review,
     entity_status,
+    friendship_book,
     gaps,
     held_mail,
     ideas,
@@ -212,6 +213,7 @@ from . import (
     keep,
     label_game,
     library_build,
+    life_chapters,
     orgs,
     phone,
     places_review,
@@ -278,6 +280,7 @@ RECORD_PAGES = frozenset(
     | {"/search"}  # the record's words (`search_page`)
     | {SHELVES}  # the shelves listed, the front page before Today
     | {"/life"}  # the Life door (`door_life`)
+    | {life_chapters.PATH}  # the chapters the record suggests (`life_chapters`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
@@ -295,6 +298,7 @@ CUT_TWIN = "/relive/cut.json"  # the same cut as JSON
 CUT_MAP = re.compile(r"^/relive/cut/map/([0-9]{4}-[0-9]{2}-[0-9]{2})\.svg$")  # a day's map in a cut
 RELIVE_BACK = re.compile(_RELIVE + r"\?day=[0-9]{4}-[0-9]{2}-[0-9]{2}$")  # where a star on it returns
 PERSON_PATH = re.compile(r"^/people/([^/]+)$")  # a canonical person, by entity id
+BOOK_PATH = re.compile(r"^/people/([^/]+)/book$")  # the friendship book of one person (`friendship_book`)
 PLACE_PATH = re.compile(r"^/places/([^/]+)$")  # a named place, by its id (`door_places`, RFC 0047 §4.4)
 ORG_PATH = re.compile(r"^/org/([^/]+)$")  # a named org, by entity id (RFC 0037 §11)
 IDEA_PATH = re.compile(r"^/idea/([^/]+)$")  # a named idea, by entity id (RFC 0037 §11)
@@ -930,10 +934,12 @@ class Site:
         if path == "/":  # Today: its fonts and its memory's thumbnail from here, the Day's forms
             csp = DOOR_CSP if self._records() else doors.CSP
         if (
-            path == "/life" or path in door_gear.FRAMED
+            path == "/life" or path == life_chapters.PATH or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
-        if path == "/people" or PERSON_PATH.match(path) is not None:  # People (`door_people`): its fonts
+        if (
+            path == "/people" or PERSON_PATH.match(path) is not None or BOOK_PATH.match(path) is not None
+        ):  # People (`door_people`) and a friendship book: its fonts, its photos from here
             csp = doors.CSP
         if path == door_ask.PATH:  # Ask: its fonts from here, nothing else
             csp = doors.CSP
@@ -1967,6 +1973,7 @@ class Site:
             and RELIVE_TWIN.match(path) is None
             and RELIVE_MAP.match(path) is None
             and PERSON_PATH.match(path) is None
+            and BOOK_PATH.match(path) is None
             and PLACE_PATH.match(path) is None
             and ORG_PATH.match(path) is None
             and door_gear.ORG_PATH.match(path) is None
@@ -2321,6 +2328,8 @@ class Site:
             return self.page_people(params)
         if (m := PERSON_PATH.match(path)) is not None:
             return self.page_person(unquote(m.group(1)), params)
+        if (m := BOOK_PATH.match(path)) is not None:
+            return friendship_book.page(self, unquote(m.group(1)))
         if path == "/manifest":
             asked = params.get("portfolio") or ""
             return self.page_manifest(params.get("page") or "1", asked if asked.strip() else None)
@@ -2358,6 +2367,8 @@ class Site:
             return week_page.page_week(self, m.group(1), expanded=params.get("open") == "1")
         if path == "/life":
             return self.page_life(params)
+        if path == "/life/chapters" and not self.static:  # `life_chapters.PATH`; never on an exported site
+            return life_chapters.page(self)
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
             return self.page_gear(path, params)
         raise NotFound(f"no page at {path}")

@@ -125,6 +125,23 @@ entity id, then as a label (case aside), then as a word of a label: `Ola` finds 
 no one else is an Ola; `Nordmann` with three Nordmanns names several and is refused, as is a name
 nobody has, and the owner's own. Exit status 2 with the reason on stderr.
 
+## The friendship book
+
+`/people/ID/book` in the Library is one person's years with you, a chapter a year, the latest first.
+The person's page links to it ("Your years together, as a book"). Each chapter holds, through the page's
+tier gate:
+
+- the moments of their thread that begin in that year: the days together (a stay away as one span,
+  with where), and the mail, messages, calls and recordings between you, each opening its Day;
+- the photos of your days together, each a thumbnail linked to its line;
+- the promises still open between you that were said that year, both ways, in pencil (a rule read them);
+- the gifts you gave and were given that year (`logbook add gift`), in ink.
+
+What a model drafted about them is pencil, above the chapters. The book grows as the record does: a
+new year is a new chapter and the earlier ones stay. It is yours alone: an exported site has no book and
+no link to one, and nothing in it is sent. A promise whose line names them only in its words, with no
+resolution binding it to them, is in nobody's book.
+
 ## The same person twice
 
 A record gets its people by several roads: the phone's address book mints an entity per card
