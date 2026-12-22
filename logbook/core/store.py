@@ -840,10 +840,11 @@ class Logbook:
         `append_many` take it themselves, and a command that will append takes it around its whole
         run, so the walk of a `sync` by hand is inside it (a scheduled one shares: `append_shared`).
         One process, one holder: a block inside a block of the same process re-enters.
-        Another process's lock is waited for, polled every LOCK_POLL_S, after one line on stderr (`notice`) naming its command and start; with `wait`
-        False (`--no-wait`) `Locked` is raised instead. A lock whose pid is gone is taken over,
-        said in one line. A reader never calls this. The lock is a courtesy between writers; what
-        keeps the chain whole is the head re-check before every batch (`append_many`)."""
+        Another process's lock is waited for, polled every LOCK_POLL_S, after one line on stderr
+        (`notice`) naming its command and start; with `wait` False (`--no-wait`) `Locked` is raised
+        instead. A lock whose pid is gone is taken over, said in one line. A reader never calls this.
+        The lock is a courtesy between writers; what keeps the chain whole is the head re-check before
+        every batch (`append_many`)."""
         path = self._lock_path()
         if _held.get(path, 0):
             _held[path] += 1
