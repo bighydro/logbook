@@ -110,6 +110,7 @@ ROUTES = frozenset(
         "/timeline",
         "/timeline/Z",
         "/life",
+        "/life/voyage",
     }
     | {*door_gear.FRAMED, *door_gear.OLD, "/gear/org/ID"}  # the gear's, through `door_gear.page`
 )  # every page `Site._page` answers
