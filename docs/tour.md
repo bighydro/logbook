@@ -291,6 +291,7 @@ logbook sync --all                                # every configured source, one
 logbook sync --all --dry-run                      # count per source, write nothing
 LOGBOOK_WEATHER=1 logbook sync weather --since 2026-06-01   # the weather of your days' places, one decimal of latitude (docs/adapters/weather.md)
 logbook sync --install-schedule                   # 00:00, 06:00 (the close), 12:00 and 18:00 local
+logbook sync --install-schedule --quick           # and messages, mail and calendar every ten minutes
 logbook sync --scheduled                          # what the schedule runs: sync --all, then doctor
 logbook sync --uninstall-schedule
 ```

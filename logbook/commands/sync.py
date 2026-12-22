@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import sys
@@ -14,11 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from ..contrib import asset_status, first_run, gaps, home, last_run, schedule
+from ..contrib import asset_status, first_run, gaps, home, last_run, quick_run, schedule
 from ..core import assets, places, policy, stays, stopping
 from ..core import weather as weather_reader
 from ..core.export import day_range, parse_day
-from ..core.store import Logbook, now_utc, retractions
+from ..core.store import Locked, Logbook, now_utc, retractions
 from .common import (
     EN_DASH,
     Subparsers,
@@ -69,6 +70,7 @@ def _page_progress(
 
 
 SLOW_LAST = ("immich",)  # a walk over a photo library takes hours: `--all` runs it after the rest
+WEATHER = "weather"  # a few requests about yesterday, by its own road (`_sync_weather`)
 NOTION = "notion"  # the one source with `--relations-backfill`
 
 
@@ -156,7 +158,16 @@ def sync_arguments(sub: Subparsers) -> None:
         " these four runs",
     )
     s.add_argument(
-        "--uninstall-schedule", action="store_true", help="remove those agents or timers, all four runs"
+        "--uninstall-schedule",
+        action="store_true",
+        help="remove those agents or timers, all four runs, and the ten-minute one when it is there",
+    )
+    s.add_argument(
+        "--quick",
+        action="store_true",
+        help="with --install-schedule: one job more, every ten minutes, that reads the messages, the mail and"
+        " the calendar alone (imessage, beeper, telegram, mail, gmail, gcal); with --scheduled: that run,"
+        " by hand; the outcome to state/quick-run.json",
     )
     s.add_argument(
         "--system",
@@ -254,6 +265,9 @@ def cmd_sync(a: argparse.Namespace) -> None:
     if getattr(a, "scheduled", False):  # `setup` builds its own namespace without the flag
         _sync_scheduled(a)
         return
+    if getattr(a, "quick", False):
+        print("sync: --quick goes with --scheduled or --install-schedule", file=sys.stderr)
+        sys.exit(2)
     if getattr(a, "close", False):
         print("sync: --close goes with --scheduled: the 06:00 run of the schedule", file=sys.stderr)
         sys.exit(2)
@@ -334,26 +348,42 @@ def _run_all(
             print(f"{name}: {reason}; skipped")
             results.append(last_run.Source(name, f"skipped ({reason})", 0))
             continue
-        status = 0
-        before = int(lb.meta["seq"])
-        try:
-            one = {**vars(a), "name": name, "all": False, "scheduled": False, "first_run": bound}
-            _sync_source(argparse.Namespace(**one))
-        except stopping.Stopped:
-            results.append(last_run.Source(name, "stopped", max(0, int(lb.meta["seq"]) - before)))
-            continue
-        except SystemExit as e:
-            status = e.code if isinstance(e.code, int) else 1
-        except Exception as e:
-            print(f"sync: {name}: {type(e).__name__}: {e}", file=sys.stderr)
-            status = 1
-        lines = max(0, int(lb.meta["seq"]) - before)
-        if status == 130:  # Ctrl-C while the source listened: the owner wants out, not the next source
-            interrupted = True
-            results.append(last_run.Source(name, "interrupted", lines))
-            continue
-        results.append(last_run.Source(name, "ok" if status == 0 else f"failed (status {status})", lines))
+        one = _run_source(a, lb, name, bound)
+        interrupted = one.result == "interrupted"  # Ctrl-C while it listened: the owner wants out
+        results.append(one)
     return results, interrupted
+
+
+def _run_source(
+    a: argparse.Namespace, lb: Logbook, name: str, bound: first_run.Window | None, quick: bool = False
+) -> last_run.Source:
+    """One source of a run over several: pulled as a single run pulls it, whatever goes wrong said and
+    kept to its result. A scheduled run (`bound`) shares the record while it reads (`_sync_source`), so
+    the lines it wrote are counted as it writes them: the record's `seq` moves for other writers too.
+    A `quick` run leaves a source another run is reading to that run."""
+    before = int(lb.meta["seq"])
+    wrote: list[int] | None = [] if bound is not None and name != WEATHER else None
+    one = {**vars(a), "name": name, "all": False, "scheduled": False, "first_run": bound}
+    one.update(wrote=wrote, wait_for_source=False if quick else None)
+
+    def lines() -> int:
+        return sum(wrote) if wrote is not None else max(0, int(lb.meta["seq"]) - before)
+
+    status = 0
+    try:
+        _sync_source(argparse.Namespace(**one))
+    except stopping.Stopped:
+        return last_run.Source(name, "stopped", lines())
+    except SystemExit as e:
+        status = e.code if isinstance(e.code, int) else 1
+    except Exception as e:
+        if quick and isinstance(e, Locked):
+            return last_run.Source(name, quick_run.BUSY, lines())
+        print(f"sync: {name}: {type(e).__name__}: {e}", file=sys.stderr)
+        status = 1
+    if status == 130:
+        return last_run.Source(name, "interrupted", lines())
+    return last_run.Source(name, "ok" if status == 0 else f"failed (status {status})", lines())
 
 
 def _say_all(runs: list[last_run.Source], interrupted: bool) -> None:
@@ -399,11 +429,53 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
     if any(x is not None for x in others):
         print("sync: --scheduled takes no source and no other option", file=sys.stderr)
         sys.exit(2)
+    if getattr(a, "quick", False) and getattr(a, "close", False):
+        print("sync: --quick or --close, not both", file=sys.stderr)
+        sys.exit(2)
     lb = Logbook.find()
+    if getattr(a, "quick", False):
+        _quick(a, lb)
+        return
     if getattr(a, "close", False):
         _close(a, lb)
         return
     _scheduled_run(a, lb, None)
+
+
+def _quick(a: argparse.Namespace, lb: Logbook) -> None:
+    """`sync --scheduled --quick`: the messages, the mail and the calendar alone (`quick_run.SOURCES`),
+    every ten minutes, so what happens is in the record soon after it does. The sync and nothing else:
+    no doctor, no restore test, no message, no model. It never holds the record while it reads a
+    source, and leaves a source another run is reading to that run. What a source prints is kept back
+    unless it wrote a line or failed, and one line sums the run up: the log of 144 runs a day stays
+    readable. The outcome goes to `state/quick-run.json`, which `doctor` reads. Exit 1 when a source
+    failed."""
+    from ..contrib import adapters
+
+    started = last_run.now()
+    bound = first_run.window(lb.meta, started)
+    disabled = _disabled(lb)
+    runs: list[last_run.Source] = []
+    for adapter in adapters.live_adapters():
+        name = adapter.NAME
+        if name not in quick_run.SOURCES:
+            continue
+        reason = "disabled" if name in disabled else _unconfigured(adapter)
+        if reason is not None:
+            runs.append(last_run.Source(name, f"skipped ({reason})", 0))
+            continue
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            run = _run_source(a, lb, name, bound, quick=True)
+        if run.lines or run.failed:
+            sys.stdout.write(out.getvalue())
+            sys.stderr.write(err.getvalue())
+        runs.append(run)
+    quick_run.write(lb.root, started, last_run.now(), runs)
+    clock = started.astimezone(ZoneInfo(str(lb.meta["timezone"])))
+    print(f"quick run {clock:%Y-%m-%d %H:%M}: {quick_run.text(runs)}")
+    if any(r.failed for r in runs):
+        sys.exit(1)
 
 
 def _close(a: argparse.Namespace, lb: Logbook) -> None:
@@ -696,8 +768,10 @@ def _sync_schedule(a: argparse.Namespace) -> None:
         sys.exit(2)
     lb = Logbook.find()
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    try:
-        plan = schedule.plan(
+    evening_hour = schedule.evening_hour_of(os.environ, Path.home(), print)
+
+    def planned(quick: bool) -> schedule.Plan:
+        return schedule.plan(
             schedule.system(),
             Path.home(),
             sys.executable,
@@ -705,15 +779,21 @@ def _sync_schedule(a: argparse.Namespace) -> None:
             Path(xdg).expanduser() if xdg else None,
             user=service.user_name() if system_wide else None,
             system_root=service.SYSTEM_ROOT,
-            evening_hour=schedule.evening_hour_of(os.environ, Path.home(), print),
+            evening_hour=evening_hour,
+            quick=quick,
         )
+
+    try:
+        plan = planned(True)
+        if not getattr(a, "quick", False) and not schedule.has_quick(plan):
+            plan = planned(False)  # neither asked for nor there: a ten-minute job there stays, or goes too
     except schedule.ScheduleError as e:
         print(f"sync: {flag}: {e}", file=sys.stderr)
         sys.exit(2)
     if a.uninstall_schedule:
         _uninstall_schedule(plan, flag)
         return
-    replacing = schedule.installed(plan)
+    replacing = any(path.exists() for path in (plan.copies or tuple(plan.files)))
     schedule.install(plan, print)
     for text in schedule.summary(plan, replacing=replacing):
         print(text)
@@ -763,13 +843,22 @@ def _uninstall_schedule(plan: schedule.Plan, flag: str) -> None:
 
 def _sync_source(a: argparse.Namespace) -> None:
     """One source's pull, under the record's writer lock for the whole of it, the walk included
-    (#234): a second writer waits or, with --no-wait, refuses. A dry run appends nothing and takes
-    no lock."""
+    (#234): a second writer waits or, with --no-wait, refuses. A source of a scheduled run (`wrote`, set
+    by `_run_source`) is read with the writer lock free and taken for each batch alone
+    (`append_shared`): a photo walk of hours, or a slow mail server, keeps nobody from writing. Either
+    way one run at a time reads a source (`Logbook.reading`). A dry run appends nothing and takes no
+    lock."""
     if a.dry_run:
         _sync_one(a)
         return
-    with Logbook.find().writer():
-        _sync_one(a)
+    lb = Logbook.find()
+    name = "drive-videos" if getattr(a, "videos", False) else a.name  # its own state file
+    with lb.reading(name, wait=getattr(a, "wait_for_source", None)):
+        if getattr(a, "wrote", None) is not None:
+            _sync_one(a)
+            return
+        with lb.writer():
+            _sync_one(a)
 
 
 def _sync_one(a: argparse.Namespace) -> None:
@@ -975,11 +1064,13 @@ def _sync_one(a: argparse.Namespace) -> None:
             for _ in drafts:
                 pass
         else:
-            n = lb.append_many(  # the page lines above are the progress; one stream, not two
-                drafts,
-                skipped=(lambda d: already_in_group.update([group(d)])) if group else None,
-                committed=walk.commit if walk is not None else None,
-            )
+            skip = (lambda d: already_in_group.update([group(d)])) if group else None
+            commit = walk.commit if walk is not None else None
+            wrote: list[int] | None = getattr(a, "wrote", None)  # a scheduled run's: the record is shared
+            if wrote is not None:
+                n = lb.append_shared(drafts, skipped=skip, committed=commit, wrote=wrote.append)
+            else:  # the page lines above are the progress; one stream, not two
+                n = lb.append_many(drafts, skipped=skip, committed=commit)
     except (OSError, ValueError) as e:  # urllib's errors are OSErrors, a malformed page a ValueError;
         said = str(e)  # what was pulled before is checkpointed
         if a.dry_run and isinstance(e, adapters.LimitReached):  # told not to wait, and it did not

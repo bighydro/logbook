@@ -17,6 +17,8 @@ logbook sync --install-schedule --system          # a machine nobody logs in to:
 logbook sync --scheduled                          # what the schedule runs, by hand
 logbook sync --scheduled --close                  # what it runs at 06:00
 logbook doctor                                    # the last-run and restore-test lines
+logbook sync --install-schedule --quick           # and every ten minutes: messages, mail, calendar
+logbook sync --scheduled --quick                  # what it runs every ten minutes
 logbook sync --uninstall-schedule [--system]
 ```
 
@@ -90,6 +92,32 @@ before it does.
 The runs at 00:00, 12:00 and 18:00 never dream. If your day begins later than 06:00, the close still
 runs at 06:00: the catch-up drafts the days that have ended, and the one that has not waits for the
 next morning.
+
+## Every ten minutes: `--quick`
+
+Four runs a day leave a message up to six hours outside the record. `logbook sync --install-schedule
+--quick` adds a third job (`org.logbook.sync.quick`, or `logbook-sync-quick.timer`) that runs `logbook sync
+--scheduled --quick` at 5, 15, 25, 35, 45 and 55 minutes past every hour. It reads the messages, the mail
+and the calendar, whichever of `imessage`, `beeper`, `telegram`, `mail`, `gmail` and `gcal` you have set up,
+and does nothing else: no doctor, no restore test, no message to you, no model. The lines go in unsigned,
+as every sync's do. The four runs stay as they are and still read every source.
+
+- **It keeps nobody waiting.** A scheduled run, this one or one of the four, pulls from a source with the
+  record free and takes the writer lock only to write what it pulled, up to 500 lines at a time. So a photo
+  walk of hours no longer keeps the mail out, and you can sign a day while either reads. The weather, a few
+  requests, and a sync by hand hold the record for their whole walk, as before.
+- **One reader per source.** `state/sync-<name>.lock` names the run reading a source. The quick run leaves
+  a source another run is reading to that run; every other run waits for it.
+- **What still makes it wait.** A command that holds the record, above all the dream's catch-up in the 06:00
+  close. What was pulled is written when that command is done.
+- **Quiet.** A run with nothing new is one line in the log, `quick run 2026-10-08 19:05: gmail 0, gcal 0
+  lines`; a source prints its own lines only when it wrote something or failed.
+- **`doctor`** reads its outcome, `state/quick-run.json`, on a machine that has the job: `quick-run` is a
+  warn when no run has ended for an hour, or a source has not been read to its end for that long. One
+  failure the next run makes good is not.
+
+Installing the schedule again keeps the job when it is there, and `--uninstall-schedule` removes it with the
+rest. With `--system` the commands to run are printed, as below.
 
 ## On a machine nobody logs in to: `--system`
 

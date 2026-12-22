@@ -4,6 +4,9 @@ four times a day, at 00:00, 06:00, 12:00 and 18:00 local, by the scheduler the m
 06:00 run is the close (`sync --scheduled --close`): the same run, then the dream's catch-up when this
 version has the dream and the policy allows it, so the day that ended at the owner's `day_start` is
 read once it is over (RFC 0036). Two jobs, then: the runs at 00:00, 12:00 and 18:00, and the close.
+With `--quick` a third, asked for: `sync --scheduled --quick` every ten minutes (QUICK_MINUTES, never the
+minute the others begin), which reads the messages, the mail and the calendar alone
+(`logbook.contrib.quick_run`). Installing again keeps it, and uninstalling removes it, when it is there.
 
 - Without `--system`, the user's: two launchd agents on macOS (`~/Library/LaunchAgents/org.logbook.sync.plist`
   and `org.logbook.sync.close.plist`), two systemd user timers on Linux
@@ -55,13 +58,17 @@ LABEL = "org.logbook.sync"  # launchd: the runs at HOURS
 CLOSE_LABEL = "org.logbook.sync.close"  # launchd: the run at CLOSE_HOUR
 UNIT = "logbook-sync"  # systemd
 CLOSE_UNIT = "logbook-sync-close"
+QUICK_LABEL = "org.logbook.sync.quick"  # launchd: the run at QUICK_MINUTES, only when asked for
+QUICK_UNIT = "logbook-sync-quick"
 HOURS = (0, 12, 18)  # local: `sync --scheduled`
 CLOSE_HOUR = 6  # local: `sync --scheduled --close`, the run that closes the day (RFC 0036)
+QUICK_MINUTES = (5, 15, 25, 35, 45, 55)  # of every hour: never the minute the other runs begin
 RUNS = tuple(sorted((*HOURS, CLOSE_HOUR)))  # the four, as the owner reads them
 ENV_FILE = ".config/logbook/sync.env"  # relative to the home directory; the owner's, never written here
 LOG = ("Library", "Logs", "logbook-sync.log")  # launchd's stdout and stderr; launchd creates it, not we
 ARGS = ("-m", "logbook.cli", "sync", "--scheduled")
 CLOSE_ARGS = (*ARGS, "--close")
+QUICK_ARGS = (*ARGS, "--quick")
 DAEMONS = ("Library", "LaunchDaemons")  # under the system root: where the system domain reads a daemon
 SYSTEM_UNITS = ("etc", "systemd", "system")
 
@@ -116,26 +123,31 @@ def plan(
     user: str | None = None,
     system_root: Path = Path("/"),
     evening_hour: int | None = None,
+    quick: bool = False,
 ) -> Plan:
     """The files and commands for `system`: `darwin` two launchd agents, `linux` two systemd user
     timers; with `user`, daemons or system units that run as that account, written to `home` with the
     sudo commands that install them under `system_root`. `python` is the interpreter the jobs run;
     `logbook_home` the record they are pointed at (none: they find the record as the shell would);
     `config_home` overrides `~/.config` (Linux, `$XDG_CONFIG_HOME`, the user's timers); `evening_hour`
-    the daily loop's evening question, one more hour of the runs when it is none of the four.
-    ScheduleError for any other platform."""
+    the daily loop's evening question, one more hour of the runs when it is none of the four;
+    `quick` adds the ten-minute job. ScheduleError for any other platform."""
     if system == "darwin":
-        return _launchd(home, python, logbook_home, user, system_root, evening_hour)
+        return _launchd(home, python, logbook_home, user, system_root, evening_hour, quick)
     if system == "linux":
-        return _systemd(home, python, logbook_home, config_home, user, system_root, evening_hour)
+        return _systemd(home, python, logbook_home, config_home, user, system_root, evening_hour, quick)
     raise ScheduleError(f"no scheduler here for {system}: launchd (macOS) and systemd user timers (Linux)")
 
 
-def _jobs(evening_hour: int | None = None) -> tuple[tuple[str, str, tuple[str, ...], tuple[int, ...]], ...]:
-    """(launchd label, systemd unit, arguments, local hours) of each job: the runs, then the close.
+def _jobs(
+    evening_hour: int | None = None, quick: bool = False
+) -> tuple[tuple[str, str, tuple[str, ...], tuple[int, ...]], ...]:
+    """(launchd label, systemd unit, arguments, local hours) of each job: the runs, the close, then with
+    `quick` the ten-minute run, which has no hours: every hour, at QUICK_MINUTES.
     An evening hour that is none of the four is one more hour of the runs."""
     hours = HOURS if evening_hour is None or evening_hour in RUNS else tuple(sorted((*HOURS, evening_hour)))
-    return ((LABEL, UNIT, ARGS, hours), (CLOSE_LABEL, CLOSE_UNIT, CLOSE_ARGS, (CLOSE_HOUR,)))
+    jobs = ((LABEL, UNIT, ARGS, hours), (CLOSE_LABEL, CLOSE_UNIT, CLOSE_ARGS, (CLOSE_HOUR,)))
+    return (*jobs, (QUICK_LABEL, QUICK_UNIT, QUICK_ARGS, ())) if quick else jobs
 
 
 def evening_hour_of(
@@ -171,13 +183,14 @@ def _launchd(
     user: str | None,
     system_root: Path,
     evening_hour: int | None = None,
+    quick: bool = False,
 ) -> Plan:
     environment = {"HOME": str(home)} if user is not None else {}  # a daemon has no HOME of its own
     if logbook_home is not None:
         environment["LOGBOOK_HOME"] = str(logbook_home)
     env_file = f'"$HOME/{ENV_FILE}"'
     files: dict[Path, str] = {}
-    for label, _unit, args, hours in _jobs(evening_hour):
+    for label, _unit, args, hours in _jobs(evening_hour, quick):
         script = (
             f"if [ -r {env_file} ]; then set -a; . {env_file}; set +a; fi; "
             f"exec {shlex.quote(python)} {' '.join(args)}"
@@ -187,7 +200,8 @@ def _launchd(
             ("/bin/sh", "-c", script),
             home.joinpath(*LOG),
             environment,
-            calendar=[{"Hour": hour, "Minute": 0} for hour in hours],
+            calendar=[{"Hour": hour, "Minute": 0} for hour in hours]
+            or [{"Minute": minute} for minute in QUICK_MINUTES],
             user=user,
         )
         directory = home if user is not None else home / "Library" / "LaunchAgents"
@@ -260,6 +274,7 @@ def _systemd(
     user: str | None,
     system_root: Path,
     evening_hour: int | None = None,
+    quick: bool = False,
 ) -> Plan:
     if user is None:
         directory = (config_home or home / ".config") / "systemd" / "user"
@@ -269,12 +284,14 @@ def _systemd(
     environment = [environment_line("LOGBOOK_HOME", str(logbook_home))] if logbook_home is not None else []
     files: dict[Path, str] = {}
     timers: list[str] = []
-    for _label, unit, args, hours in _jobs(evening_hour):
-        what = (
-            "the run that closes the day, then the dream's catch-up"
-            if unit == CLOSE_UNIT
-            else "every configured live source, then doctor"
-        )
+    for _label, unit, args, hours in _jobs(evening_hour, quick):
+        what = {
+            CLOSE_UNIT: "the run that closes the day, then the dream's catch-up",
+            QUICK_UNIT: "the messages, the mail and the calendar",
+        }.get(unit, "every configured live source, then doctor")
+        minutes = ",".join(f"{m:02d}" for m in QUICK_MINUTES)
+        calendar = f"{','.join(f'{h:02d}' for h in hours)}:00:00" if hours else f"*:{minutes}:00"
+        when = f"at {_hours_text(hours)} local" if hours else "every ten minutes"
         files[directory / f"{unit}.service"] = unit_file(
             ("Unit", [f"Description=logbook {' '.join(args[2:])}: {what}"]),
             (
@@ -289,11 +306,11 @@ def _systemd(
             ),
         )
         files[directory / f"{unit}.timer"] = unit_file(
-            ("Unit", [f"Description=logbook {' '.join(args[2:])} at {_hours_text(hours)} local"]),
+            ("Unit", [f"Description=logbook {' '.join(args[2:])} {when}"]),
             (
                 "Timer",
                 [
-                    f"OnCalendar=*-*-* {','.join(f'{h:02d}' for h in hours)}:00:00",
+                    f"OnCalendar=*-*-* {calendar}",
                     "Persistent=true",
                     f"Unit={unit}.service",
                 ],
@@ -327,7 +344,12 @@ def _systemd(
         user,
         copies,
         (cp, _sudo("systemctl", "enable", "--now", *timers)),
-        (cp, _sudo("systemctl", "daemon-reload"), _sudo("systemctl", "restart", *timers)),
+        (
+            cp,
+            _sudo("systemctl", "daemon-reload"),
+            *([_sudo("systemctl", "enable", *timers)] if quick else []),  # it may be new beside the others
+            _sudo("systemctl", "restart", *timers),
+        ),
         (_sudo("systemctl", "disable", "--now", *timers), _sudo("rm", *map(str, copies))),
     )
 
@@ -406,6 +428,22 @@ def installed(plan: Plan) -> bool:
     return all(path.exists() for path in (plan.copies or tuple(plan.files)))
 
 
+def has_quick(plan: Plan) -> bool:
+    """Whether the ten-minute job is installed on this machine; `plan` is one made with `quick`."""
+    names = (f"{QUICK_LABEL}.plist", f"{QUICK_UNIT}.timer")
+    return any(path.exists() for path in (plan.copies or tuple(plan.files)) if path.name in names)
+
+
+def replacing_commands(plan: Plan) -> tuple[Command, ...]:
+    """`replace_by_hand` for this machine: `launchctl bootout` names only the copies that are there, since
+    one it does not know (the ten-minute job, added to an older schedule) is an error to it."""
+    missing = {str(path) for path in plan.copies if not path.exists()}
+    return tuple(
+        Command(tuple(arg for arg in c.args if arg not in missing)) if "bootout" in c.args else c
+        for c in plan.replace_by_hand
+    )
+
+
 def summary(plan: Plan, replacing: bool = False) -> list[str]:
     """What was installed and where the secrets go, after the files. For `--system`, the commands to
     run by hand come first (`replace_by_hand` over copies installed before), each on a line of its own,
@@ -416,9 +454,14 @@ def summary(plan: Plan, replacing: bool = False) -> list[str]:
         f" {CLOSE_HOUR:02d}:00 as `sync --scheduled --close`, which then runs the dream's catch-up when this"
         " version has it and policy/crossing.json has a dream entry"
     )
+    if any(path.name.startswith((QUICK_LABEL, QUICK_UNIT)) for path in plan.files):
+        runs += (
+            "; every ten minutes `sync --scheduled --quick` reads the messages, the mail and the calendar"
+            " alone, its outcome in state/quick-run.json"
+        )
     head = [f"installed: {runs}{log}; the outcome goes to state/last-run.json and `logbook doctor` reads it"]
     if plan.system_wide:
-        commands = plan.replace_by_hand if replacing else plan.install_by_hand
+        commands = replacing_commands(plan) if replacing else plan.install_by_hand
         head = [
             f"written: {len(plan.files)} files for the system domain, running as {plan.user} from boot:"
             f" {runs}; nothing runs until you install them, as an administrator:",

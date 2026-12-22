@@ -63,8 +63,10 @@ class Holder:
         hold_s: float = HOLD_S,
         during: Callable[[sqlite3.Connection], None] | None = None,
         commit: bool = False,
+        until: threading.Event | None = None,
     ):
         self.path, self.mode, self.hold_s, self.during, self.commit = path, mode, hold_s, during, commit
+        self.until = until  # held until this is set, however slow the machine, in place of `hold_s`
         self.holding, self.done = threading.Event(), threading.Event()
         self.there_at_release: bool | None = None
         self.error: BaseException | None = None
@@ -77,7 +79,10 @@ class Holder:
             if self.during is not None:
                 self.during(db)
             self.holding.set()
-            time.sleep(self.hold_s)
+            if self.until is not None:
+                assert self.until.wait(60)
+            else:
+                time.sleep(self.hold_s)
             self.there_at_release = self.path.exists()
             db.execute(
                 "PRAGMA busy_timeout = 5000"
@@ -285,8 +290,14 @@ def test_a_stale_index_a_rebuild_holds_past_the_wait_is_left_whole(
     meta["timezone"] = "Europe/Zurich"
     lb._save_meta(meta)
     _quick(monkeypatch)
-    with Holder(lb.index_path, "IMMEDIATE") as holder:
-        line = lb.append(at="2026-06-09T09:00:00Z", source="manual", kind="note", tier=1, payload=_note("x"))
+    appended = threading.Event()  # not a time: a slow machine appended after 0.6 s, the index let go by then
+    with Holder(lb.index_path, "IMMEDIATE", until=appended) as holder:
+        try:
+            line = lb.append(
+                at="2026-06-09T09:00:00Z", source="manual", kind="note", tier=1, payload=_note("x")
+            )
+        finally:
+            appended.set()
         assert int(line["seq"]) == int(lb.meta["seq"]) == 4
     assert holder.there_at_release and lb.index_path.exists()
 
