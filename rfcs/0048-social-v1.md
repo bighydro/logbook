@@ -1,6 +1,6 @@
 # RFC 0048 — payload profile `social/v1`: an act on a social network
 
-Status: **adopted** · 2026-12-06 · written 2026-10-30 as a draft; its two weeks of comment ended 2026-11-13 with no comment, and the captain adopted it as written
+Status: **adopted** · 2026-12-06 · written 2026-10-30 as a draft; its two weeks of comment ended 2026-11-13 with no comment, and the captain adopted it as written · amended 2026-12-22 (the `connect` action; below)
 
 One act between the owner and an account on a social network, as the network's own export recorded it: the owner followed an account or was followed by one, marked it a close friend, blocked or restricted it, asked to follow it or was asked, stopped following it; liked a post, commented on one, liked a story, searched for a profile. The first writer is the `instagram` adapter (Meta's "Export your information" archive); an export of another network that keeps the same acts writes the same profile with its own `network`.
 
@@ -58,3 +58,18 @@ Anything else the source reports MAY be kept under `extra` (`instagram`: `list`,
 
 1. Should a reader show the day's `social` lines at all, and where? Nothing reads them yet; they are kept so the record has them.
 2. Should `people review` observe a counterpart (a handle followed both ways) as a person? Today it reads mail, message, transcript and event lines only, and a follower list would fill the queue with accounts that have no name to match by.
+
+## Amendment 2026-12-22: a mutual connection (`linkedin`)
+
+One value of `action`, additive: no field is removed, renamed or retyped, and no line written before changes.
+
+`connect`: the owner and the `counterpart` became connected on a network where a connection is mutual
+(LinkedIn). Neither `follow` nor `followed_by` says it: the network's list does not say who asked.
+
+A network may give the day of an act and no time (LinkedIn's `Connected On`). Then `at` is the start of
+that day in the record's zone, `extra.date` is the day (`YYYY-MM-DD`), and the day stands for the time in
+`raw_id`. The digest in a `connect` line's `raw_id` is of the handle alone, or of the `url` when there is no
+handle. Rule 3 holds: a connection missing from a later export is not an act.
+
+`extra` MAY carry what the network's list says of the account: `name`, `email`, `company`, `position`. They
+are the network's words on the day of the export, never a resolution (rule 2).

@@ -28,12 +28,14 @@ WORDS = {  # action → the words before the account
     "comment": "commented on a post by",
     "story_like": "liked a story by",
     "search": "searched for",
+    "connect": "connected with",
 }
 ALONE = {  # action → the words when the export named no account
     "like": "liked a post",
     "comment": "commented on a post",
     "story_like": "liked a story",
     "search": "searched",
+    "connect": "connected with someone",
 }
 
 

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from ..contrib import attach, inbox, ios_backup, ios_backup_crypto, stream
 from ..core import assets, attachments, flights, gifts, keepers, places, stays, story
+from ..core.chain import is_sealed
 from ..core.export import parse_day
 from ..core.resolve import Ref, identities_from, labels
 from ..core.store import Logbook, dedupe_key, now_utc
@@ -231,6 +232,8 @@ def _append_with(
         options["owner_aliases"] = _owner_aliases(lb, "add")
     if _takes(adapter, "agents"):
         options["agents"] = _agents(lb, "add")
+    if _takes(adapter, "bridged"):  # an export of chats Beeper may have brought already (`linkedin`)
+        options["bridged"] = _bridged(lb)
     if _takes(adapter, "owner_emails"):
         owner_emails = lb.meta.get("owner_emails") or []
         options["owner_emails"] = owner_emails
@@ -404,6 +407,28 @@ def _resolved(lb: Logbook) -> dict[Ref, str]:
     with lb.index() as idx:
         found = identities_from([*idx.retractions(), *idx.resolutions()])
     return {ref: identity.entity for ref, identity in found.items() if identity.entity}
+
+
+def _bridged(lb: Logbook) -> Callable[[str, str, str], list[dict[str, Any]]]:
+    """For a file adapter whose `run` takes `bridged`: the record's message lines of one network between
+    two local days that Beeper brought, live (`beeper-<network>`) or from the phone's cache (`beeper`, the
+    network under `extra`), read through the index. A sealed line that does not open raises `Unreadable`:
+    what it says cannot be compared, and the export would be written beside it."""
+
+    def bridged(network: str, first: str, last: str) -> list[dict[str, Any]]:
+        from ..contrib import adapters
+
+        with lb.index() as idx:
+            live = idx.of_source("message", f"beeper-{network}", first, last)
+            phone = idx.of_source("message", "beeper", first, last)
+        if any(is_sealed(line) for line in (*live, *phone)):
+            raise adapters.Unreadable(
+                "the record's Beeper messages are sealed and its identity is not here, so a message it"
+                " already holds cannot be told: pass --identity-file; nothing read"
+            )
+        return [*live, *(ln for ln in phone if (ln["payload"].get("extra") or {}).get("network") == network)]
+
+    return bridged
 
 
 def _counted(drafts: Iterable[dict[str, Any]], tally: list[int]) -> Iterator[dict[str, Any]]:
