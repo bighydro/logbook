@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -84,17 +84,27 @@ def read(
     tiers: Sequence[int] | None = None,
     *,
     found: tuple[Reading, trips.Trip] | None = None,
+    with_: tuple[Mapping[str, str], Collection[str]] | None = None,
 ) -> dict[str, Any]:
     """One day of the journey `ref` (its first when `day` is None) as one JSON-ready object: the
     journey (id, bounds, name, its days), where its track is drawn (`map`), and the day (`day`): its
     place among the days, its track, photos, people and draft. `found` is the journey as `located`
-    gave it, for a caller that keeps it. `ValueError` for no journey there or a day not one of its
-    days. Nothing is written to the record."""
+    gave it, for a caller that keeps it. With `with_`, a person (`{"id", "name"}`) and the days you were
+    together (the person page's, `together.days_with`), the journey from their side: only those of its
+    days, and `with` names them. `ValueError` for no journey there, a day not one of its days, or a
+    person with
+    you on none of them. Nothing is written to the record."""
     rd, trip = found or located(lb, ref, airports, tiers)
     days = days_of(trip)
+    person = None
+    if with_ is not None:
+        person = {"id": str(with_[0]["id"]), "name": str(with_[0]["name"])}
+        days = [d for d in days if d in set(with_[1])]
+        if not days:
+            raise ValueError(f"you were together on no day of {trip.id}")
     day = day or days[0]
     if day not in days:
-        raise ValueError(f"{day} is not a day of {trip.id}: it runs {days[0]} to {days[-1]}")
+        raise ValueError(f"{day} is not a day of {trip.id} you can relive here")
     n = days.index(day)
     tracks = kept_tracks(lb, rd, trip, tiers)
     with lb.index() as idx:
@@ -117,6 +127,7 @@ def read(
         "until": trip.until,
         "name": None if name is None else name.to_json(),
         "days": days,
+        "with": person,
         "map": frame(lb, tracks, rd, trip),
         "day": {
             "day": day,

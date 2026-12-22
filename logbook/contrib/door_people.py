@@ -834,6 +834,9 @@ def beside_guard(names: Iterable[str]) -> re.Pattern[str]:
 
 
 STYLE = """
+.door-people svg.track,.door-people img.map{display:block;width:100%;max-width:30rem;height:auto}
+.door-people ul.photos{list-style:none;display:flex;flex-wrap:wrap;gap:.5rem;padding:0;margin:.35rem 0 0}
+.door-people ul.photos img{display:block;width:6rem;max-width:100%;height:auto;border-radius:10px}
 .door-people section.this-week{margin:0 0 32px}
 .door-people section.this-week ol.picks{list-style:none;padding:0;margin:12px 0 0}
 .door-people section.this-week li.pick{padding:8px 0;border-top:1px solid var(--line, #E3DED3)}
@@ -1426,7 +1429,10 @@ def _owed(site: Site, t: Thread) -> str:
 
 def _anniversaries(site: Site, found: Circle, t: Thread) -> str:
     """The days together a whole number of years before a day of the coming month, as the person's
-    page has always listed them, each with its day's lines folded."""
+    page has always listed them, each with its day's lines folded, and said as an occasion
+    (`together.said`): "A year ago today you were in Bergen together."."""
+    from . import together  # it reads this module: imported here, never at this one's import
+
     out = [
         '<section class="part"><h2>Anniversaries'
         f" <small>{escape(found.today)} and the month after</small></h2>\n"
@@ -1441,6 +1447,7 @@ def _anniversaries(site: Site, found: Circle, t: Thread) -> str:
         out.append(
             f"<li><p>{escape(str(a['on']))}{DOT}{_plural(int(a['years']), 'year')} since "
             f"{site.link(escape(day), f'/day/{day}')} at {escape(str(a['where']))}</p>\n"
+            f'<p class="said">{escape(together.said(a, found.today))}</p>\n'
             f"{site._evidence([('together', list(a['lines']), day)])}</li>\n"
         )
     out.append("</ol>\n</section>\n")
@@ -1571,6 +1578,9 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     near = near_of(site, found, entity)
     p = near.person
     t = thread(site, found, near, RECENT, words=True)
+    from . import together  # it reads this module: imported here, never at this one's import
+
+    shared = together.places_of(site, p.entity)  # no line read: the people are read already
     at = params.get("at") or None
     out = [
         '<div class="door-people one">\n',
@@ -1582,6 +1592,7 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
         _book_link(site, p.entity),
         _facts(site, found, t),
         _strip(site, p, _years(site, t)),
+        together.sections(site, shared),
         '<div class="sides">\n<div>\n<section class="part"><h2>The thread</h2>\n',
     ]
     moments = [*t.coming, *t.today, *t.past]
