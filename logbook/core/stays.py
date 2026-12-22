@@ -71,7 +71,7 @@ import json
 import math
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
@@ -578,21 +578,43 @@ def _merge(clusters: list[_Cluster], track: Sequence[Point], settings: Settings)
 
 class _EvidenceLookup:
     """The evidence sorted by instant, so what is attached to a span is found by binary search and
-    not by a pass over every line of the window for every cluster. A line with an `end` can start
-    before the span and still overlap it, by at most the longest span any evidence line has, so
-    the search starts that far before the cluster's start; the test on each candidate is exact."""
+    not by a pass over every line of the window for every cluster. A line with no `end` is inside
+    the span when its instant is, so those are found by their instants alone. A line with an `end`
+    can start before the span and still overlap it, by at most its own length: those are kept in
+    groups of like length (the bit length of their seconds: under a second, a few seconds, minutes,
+    hours, days, months), and each group is searched from its own longest length before the span's
+    start. So one recording of months does not make every stay of the record look back by months
+    through everything else; the test on each candidate is exact, and the counts are what the test
+    on every line gives."""
 
     def __init__(self, evidence: Sequence[Evidence]):
-        self.items = sorted(evidence, key=lambda e: e.at)
-        self.instants = [e.at for e in self.items]
-        self.reach = timedelta(
-            seconds=max(((e.end - e.at).total_seconds() for e in self.items if e.end is not None), default=0)
-        )
+        points = sorted((e for e in evidence if e.end is None), key=lambda e: e.at)
+        self._points = points
+        self._point_instants = [e.at for e in points]
+        grouped: dict[int, list[Evidence]] = {}
+        for e in evidence:
+            if e.end is not None:
+                grouped.setdefault(max(0, int((e.end - e.at).total_seconds())).bit_length(), []).append(e)
+        self._spans: list[tuple[list[datetime], list[Evidence], timedelta]] = []
+        for group in grouped.values():
+            group.sort(key=lambda e: e.at)
+            longest = max((e.end - e.at for e in group if e.end is not None), default=timedelta(0))
+            self._spans.append(([e.at for e in group], group, max(longest, timedelta(0))))
+
+    def _candidates(self, start: datetime, end: datetime) -> Iterator[Evidence]:
+        lo, hi = bisect_left(self._point_instants, start), bisect_right(self._point_instants, end)
+        yield from self._points[lo:hi]
+        for instants, group, reach in self._spans:
+            lo, hi = bisect_left(instants, start - reach), bisect_right(instants, end)
+            yield from group[lo:hi]
+
+    def examined(self, start: datetime, end: datetime) -> int:
+        """How many lines `attached` tests for the span: what a test holds the search to."""
+        return sum(1 for _e in self._candidates(start, end))
 
     def attached(self, start: datetime, end: datetime) -> dict[str, int]:
         counts: Counter[str] = Counter()
-        lo, hi = bisect_left(self.instants, start - self.reach), bisect_right(self.instants, end)
-        for e in self.items[lo:hi]:
+        for e in self._candidates(start, end):
             inside = start <= e.at <= end if e.end is None else e.at <= end and e.end >= start
             if inside:
                 counts[e.kind] += 1
