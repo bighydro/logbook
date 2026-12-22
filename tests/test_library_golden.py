@@ -49,6 +49,7 @@ EACH = {
     "day": 64,  # 60, and the days an answer of Ask (`/ask?q=kari`) links before the crawl reaches them
     "line": 12,
     "week": 8,  # a week's pager links only the record's weeks, but four years of them would crowd the rest
+    "journeys": 45,  # 30, and the signing page each journey's page links (`journey_sign`)
     "days": 31,  # 30, and the window the days of Ask's answer link to before the crawl reaches it
 }  # pages of one section a crawl renders at most (the first, in its order)
 EACH_OTHER = 30  # the same for every other section: `/days?from=…`, `/people/…`, `/places?page=…`

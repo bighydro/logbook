@@ -709,6 +709,7 @@ def live(path: str, today: str) -> bool:
 FORM_PAGES = {
     "/places/review": ("/places",),
     "/journeys/name": ("/journeys",),
+    "/journeys/sign": ("/journeys",),
     "/people/review": ("/people",),
     "/manifest/review": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),
     "/manifest/status": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),
@@ -739,7 +740,8 @@ def touched(pages: Iterable[str], act: str, status: int, back: str, form: Mappin
         return [t for t in pages if any(_under(t.partition("?")[0], p) for p in prefixes)]
     if status >= 400:
         return []
-    return [t for t in pages if t == "/" or (back and t.partition("?")[0] == back)]
+    also = f"{back}/sign" if act == "/journeys/sign" else back  # the journey's signing page, signed now
+    return [t for t in pages if t == "/" or (back and t.partition("?")[0] in (back, also))]
 
 
 def _kind(target: str) -> str:

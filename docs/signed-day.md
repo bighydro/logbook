@@ -378,8 +378,11 @@ logbook day sign --home-before trip:2022-11-03:2023-07-31        # the home days
 - **What it refuses.** `--confirm` in every form, `--note`, the four dispositions, `--accept` and the keep
   flags each speak for one page, so beside a run each is refused in one sentence; sign that day alone with
   them, before or after. Two runs at once, or a run beside a day, are refused too, and `day reflect` takes no run.
-- **By hand.** A run is your own act: it signs only at a terminal. A schedule, a pipe or an agent's shell
-  is refused with nothing written, and no MCP tool runs it; the dry run runs anywhere.
+- **By hand.** A run is your own act: the command signs only at a terminal. A schedule, a pipe or an
+  agent's shell is refused with nothing written, and no MCP tool runs it; the dry run runs anywhere.
+- **From the Library, and your phone.** A journey's page in `logbook serve` leads to *Sign this
+  journey*: the dry run, and one button that signs exactly the pages shown
+  ([serve](serve.md#sign-a-journey)). Home stretches stay at the command line.
 
 Everything is checked before the first line is written (the moment `--at` against every day, the digest),
 then every day is signed under one hold of the writer lock, in day order.
@@ -449,8 +452,9 @@ progress on 2025-12-31: the record runs 2022-01-03 to 2025-12-31
   number moved: the count now against the count open at the end of the day 7 and 30 days ago, the
   record read as it stands now.
 
-`--json` is the same as one object (`progress/v1`, a reader's shape, never a line). It is a command
-only: no page of `logbook serve` shows it, since the doors show no counts. They are
+`--json` is the same as one object (`progress/v1`, a reader's shape, never a line). The
+Library shows the first of them, the days signed out of the record's days, on Life, on a journey's page
+and on its signing page; the rest is the command's only. They are
 counts, not a score: no percentage, no streak (RULES 7). Deriving the journeys reads every point of the
 track, so their bounds are kept beside the index and read again only when a location line or a
 retraction comes in; the first count after an import takes as long as `show trips`.

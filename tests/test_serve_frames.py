@@ -41,7 +41,7 @@ def _star_and_sign(
     found = [
         a for a in acts if (a.path == serve.STAR_PATH and a.form["act"] == "star") or a.path.endswith("/sign")
     ]
-    assert {a.path for a in found} == {serve.STAR_PATH, f"/day/{walk.DAY}/sign"}
+    assert {a.path for a in found} == {serve.STAR_PATH, f"/day/{walk.DAY}/sign", serve.JOURNEY_SIGN_PATH}
     return found
 
 

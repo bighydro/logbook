@@ -28,15 +28,17 @@ what it rests on, the day, the ids of the lines. Every page is built from the in
 readers, so a Day renders in the time `logbook day` takes whatever the record's length, and nothing
 is written by a GET: every page is answered from the record at its head.
 
-Eight pages write, on a POST. `/places` carries the review queue of `setup places review`
+Nine pages write, on a POST. `/places` carries the review queue of `setup places review`
 (`places_review.read`, the same order, `PAGE_SIZE` clusters a page), and its forms post to
 `/places/review` (`Site.write`), which names a cluster or rejects it through the engine's own
 `accept` and `reject`, so `places.json`, the naming note and `state/places-review.json` are what the
-CLI writes. A journey's page posts its name to `/journeys/name` (`journeys.name`, what `logbook add
---trip` runs); the People page's queue posts to `/people/review`, Merge through
-`people_review.accept` and Not the same person through `people_review.reject` (`people review
---accept`, `--reject`); the Manifest's queue posts to `/manifest/review` (`entity_review.accept` and
-`reject`, `review org --accept`, `--name`, `--reject`) and an org's page its status and its
+CLI writes. A journey's page posts its name to `/journeys/name` (`journeys.name`, what `logbook add --trip`
+runs), and its signing page, `/journeys/FIRST/LAST/sign`, to `/journeys/sign`, which signs the days it
+showed in one act (`journey_sign`, `day sign --journey ID --expect DIGEST`); the People page's queue posts
+to `/people/review`, Merge through `people_review.accept` and Not the same person through
+`people_review.reject` (`people review --accept`, `--reject`); the Manifest's queue posts to
+`/manifest/review` (`entity_review.accept` and `reject`, `review org --accept`, `--name`, `--reject`) and an
+org's page its status and its
 portfolio to `/manifest/status` (`entity_status.write`, `status org … --portfolio`); the Ideas
 shelf's queue posts to `/ideas/review` and an idea's page its status to `/ideas/status`, through the
 same functions as `review idea` and `status idea`. The Day
@@ -211,6 +213,7 @@ from . import (
     gaps,
     held_mail,
     ideas,
+    journey_sign,
     journeys,
     keep,
     label_game,
@@ -226,6 +229,7 @@ from . import (
     shelf_agents,
     shelf_goals,
     shelf_promises,
+    sign_run,
     spend,
     timeline_page,
     trip_page,
@@ -289,6 +293,7 @@ RECORD_PAGES = frozenset(
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
 JOURNEY_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")  # its first and last day
+SIGN_PAGE_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})/sign$")  # `journey_sign`
 _RELIVE = (
     r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[0-9]{2})/relive"  # a journey played back
 )
@@ -311,6 +316,7 @@ GOAL_PATH = re.compile(r"^/goals/([^/]+)$")  # one goal, by the id of any line o
 TIMELINE_PATH = re.compile(r"^/timeline/(?:(?:day|week|month|year)/[0-9W-]+|life)$")  # a zoom (timeline_page)
 REVIEW_PATH = "/places/review"  # the Places page's writes: POST only, from this machine only
 NAME_PATH = "/journeys/name"  # the Journeys page's form: `add --trip`; likewise
+JOURNEY_SIGN_PATH = journey_sign.POST  # a journey's signing page: `day sign --journey ID --expect DIGEST`
 PEOPLE_REVIEW_PATH = "/people/review"  # the People page's queue: `people review --accept`, `--reject`
 MANIFEST_REVIEW = "/manifest/review"  # the Manifest's queue: `review org --accept`, `--name`, `--reject`
 MANIFEST_STATUS = "/manifest/status"  # an org's page: `status org ORG DISPOSITION`
@@ -322,7 +328,15 @@ IDEAS_PATHS = (IDEAS_REVIEW, IDEAS_STATUS)  # likewise: a 409 when another comma
 LABEL_PATH = "/videos/label"  # the labelling game for a television, scene mode (`label_game`)
 LABEL_ANSWER = "/videos/label/answer"  # its form: POST only, as every act's
 LABEL_TWIN = "/videos/label.json"  # the same scene, or the answered one, as JSON
-WRITE_PATHS = (REVIEW_PATH, NAME_PATH, PEOPLE_REVIEW_PATH, *MANIFEST_PATHS, *IDEAS_PATHS, LABEL_ANSWER)
+WRITE_PATHS = (
+    REVIEW_PATH,
+    NAME_PATH,
+    JOURNEY_SIGN_PATH,
+    PEOPLE_REVIEW_PATH,
+    *MANIFEST_PATHS,
+    *IDEAS_PATHS,
+    LABEL_ANSWER,
+)
 DAY_ACT = re.compile(r"^/day/(\d{4}-\d{2}-\d{2})/(reflect|sign)$")  # the Day's two acts: POST only, likewise
 REFLECT, HEAR, SIGN = "reflect", "hear", "sign"  # the acts a Day's forms name
 DREAM = "dream"  # the evening's *Dream the day so far*, posted to the Day's reflect route (`Site._dream`)
@@ -1148,7 +1162,8 @@ class Site:
     ) -> Response:
         """A POST: one of the forms of the server's own pages, each through the function the CLI
         runs for the same act. The Library's (`WRITE_PATHS`), under the record's writer lock: the
-        Places page's (`_write_place`), the Journeys page's name (`_write_name`), the People page's
+        Places page's (`_write_place`), the Journeys page's name (`_write_name`), a journey's signing
+        page (`_write_journey_sign`), the People page's
         review (`_write_review`), the Manifest's queue and an org's status (`_write_manifest`), the
         Ideas shelf's queue and an idea's status (`_write_ideas`). A Day's: Reflect and Sign
         (`_reflect`, `_sign`), through `day reflect`'s own functions, and the star and the "with…"
@@ -1196,6 +1211,8 @@ class Site:
                 " `logbook setup places review`",
                 NAME_PATH: "a journey is named from this machine only, through the server's own pages or"
                 " `logbook add --trip`",
+                JOURNEY_SIGN_PATH: "a journey is signed from this machine only, through the server's own"
+                " pages or `logbook day sign --journey`",
                 PEOPLE_REVIEW_PATH: "a person is merged or told apart from this machine only, through the"
                 " server's own pages or `logbook people review`",
                 STAR_PATH: "a line is starred from this machine only, through the server's own pages or"
@@ -1240,6 +1257,7 @@ class Site:
             acts = {
                 REVIEW_PATH: self._write_place,
                 NAME_PATH: self._write_name,
+                JOURNEY_SIGN_PATH: self._write_journey_sign,
                 PEOPLE_REVIEW_PATH: self._write_review,
             }
             with self._write_lock, self._review_lock, self.lb.writer(command="logbook serve", wait=False):
@@ -1744,6 +1762,22 @@ class Site:
             return self._error(409, f"{trip_id} is not a journey of the record as it stands ({e}); {back}")
         return Response(303, b"", location=f"/journeys/{bounds[1]}/{bounds[2]}")
 
+    def _write_journey_sign(self, form: Mapping[str, str]) -> Response:
+        """A journey's signing page (`journey_sign`): every day it showed to be signed, signed in one
+        act through `sign_run.sign`, what `logbook day sign --journey ID --expect DIGEST` runs. Pages
+        changed since they were shown, or a journey the record no longer derives, are a 409 and nothing
+        is signed; anything else refused a 400. Done, a 303 to the journey's page at its count."""
+        self.current()
+        try:
+            return Response(303, b"", location=journey_sign.sign(self, form))
+        except (sign_run.Changed, sign_run.NoJourney, HeadMoved) as e:
+            again = "the journey was signed already, or a page changed since you read it"
+            return self._error(409, f"{again}; nothing was signed; go back and read the page again ({e})")
+        except stays.SettingsError as e:
+            return self._error(500, str(e))
+        except ValueError as e:  # RunError, SignError, a bad policy/owner.json
+            return self._error(400, str(e))
+
     def _write_review(self, form: Mapping[str, str]) -> Response:
         """The People page's review queue: `act` `merge` accepts the proposal `id` through
         `people_review.accept` (what `people review --accept N` writes: an alias line per
@@ -1982,6 +2016,7 @@ class Site:
             path not in RECORD_PAGES
             and DAY_PATH.match(path) is None
             and JOURNEY_PATH.match(path) is None
+            and SIGN_PAGE_PATH.match(path) is None
             and RELIVE_PATH.match(path) is None
             and RELIVE_TWIN.match(path) is None
             and RELIVE_MAP.match(path) is None
@@ -2001,6 +2036,8 @@ class Site:
             path == "/"
             or DAY_PATH.match(path) is not None
             or WEEK_PATH.match(path) is not None
+            or JOURNEY_PATH.match(path) is not None  # a journey's days that are over, to sign
+            or SIGN_PAGE_PATH.match(path) is not None
             or path.startswith(CLOCK_PAGES)
         ):
             # a Day's forms are there from the day the owner is in; this year, the coming
@@ -2333,6 +2370,8 @@ class Site:
             return self.page_journeys(params.get("year") or None)
         if (m := JOURNEY_PATH.match(path)) is not None:
             return self.page_journey(m.group(1), m.group(2))
+        if (m := SIGN_PAGE_PATH.match(path)) is not None and journey_sign.offered(self):
+            return self.page_journey_sign(m.group(1), m.group(2), params.get("unready") == "1")
         if (m := RELIVE_PATH.match(path)) is not None:
             return self.page_relive(m.group(1), m.group(2), params.get("day") or None)
         if path == "/relive/cut":  # CUT_PATH: a cut of relive mode, or its presets
@@ -4201,6 +4240,7 @@ class Site:
             )
         if named:
             parts.append(self._evidence([("named", [named["line"]], None)], "the name"))
+        parts.append(journey_sign.line(self, data["id"], str(data["until"])))
         if row["draft"] is not None:
             parts.append(_draft_folded(row["draft"]))
         if row["draft_withheld"] is not None:  # the policy no longer allows it: the row, never the text
@@ -4254,6 +4294,14 @@ class Site:
             parts.append(f"<h2>Photos</h2>\n<p>{_plural(row['photos']['count'], 'photo')} on its days</p>\n")
             parts.append(self._evidence([("photos", row["photos"]["lines"], None)]))
         return self.document(named["text"] if named else f"journey {dates}", "".join(parts))
+
+    def page_journey_sign(self, start: str, end: str, unready: bool) -> str:
+        """`/journeys/FIRST/LAST/sign`: the journey's days as signing would leave them, and the one button
+        that signs them (`journey_sign`)."""
+        try:
+            return journey_sign.page(self, start, end, unready)
+        except sign_run.RunError as e:
+            raise NotFound(f"no journey to sign at /journeys/{start}/{end}: {e}") from e
 
     # -- /journeys/FIRST/LAST/relive ------------------------------------------------------------------------
 

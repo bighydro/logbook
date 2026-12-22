@@ -22,7 +22,8 @@ from the files but the lines the index hands out by kind:
 
 Through a gate (`tiers`, the Library's page gate) every part reads only the lines at its tiers: a
 promise read in a tier-2 note is not counted at tier 1, and neither is a name or a draft. The count is
-never written, and it names nobody. No page of the Library shows it: the doors show no counts."""
+never written, and it names nobody. The Library shows one part of it, the days signed out of the
+record's days (`days_signed`), on Life, a journey's page and its signing page (`journey_sign`)."""
 
 from __future__ import annotations
 
@@ -49,6 +50,22 @@ class Year:
     year: str
     days: int  # the record's days in it, today at most
     signed: int
+
+
+@dataclass(frozen=True)
+class DaysSigned:
+    first: str | None  # the record's first day, None for a record with no day
+    last: str | None  # its last, today at most
+    years: list[Year]
+    on: frozenset[str]  # every day with a standing signature
+
+    @property
+    def days(self) -> int:
+        return sum(y.days for y in self.years)
+
+    @property
+    def signed(self) -> int:
+        return sum(y.signed for y in self.years)
 
 
 @dataclass(frozen=True)
@@ -121,6 +138,25 @@ class Progress:
         }
 
 
+def days_signed(lb: Logbook, today: str, tiers: Sequence[int] | None = None) -> DaysSigned:
+    """The days with a standing signature out of the record's days up to `today`, per year, through the
+    gate `tiers` when given: from the index alone."""
+    span = reading.record_span(lb, tiers)
+    first, last = (None, None) if span is None or span[0] > today else (span[0], min(span[1], today))
+    owner = str(lb.meta.get("owner_id") or "") or None
+    with lb.index() as idx:
+        retracted = retractions(idx.retractions())
+        signed = signing.signatures(reading.crossing(idx.by_kind(signing.KIND), tiers), retracted, owner)
+    return DaysSigned(first, last, _years(first, last, signed), frozenset(signed))
+
+
+def journeys_kept(
+    lb: Logbook, tiers: Sequence[int] | None = None, airports: Airports | None = None
+) -> list[trips.Trip]:
+    """The journeys the record derives, their bounds only, as the count reads them (`_trips`)."""
+    return _trips(lb, tiers, airports)[0]
+
+
 def read(
     lb: Logbook,
     today: str | None = None,
@@ -131,26 +167,30 @@ def read(
     Nothing is written; `stays.SettingsError` as the trips reader raises it."""
     days = day_start.of(lb.meta)
     today = today or days.today(datetime.now(UTC)).isoformat()
-    span = reading.record_span(lb, tiers)
-    first, last = (None, None) if span is None or span[0] > today else (span[0], min(span[1], today))
-    owner = str(lb.meta.get("owner_id") or "") or None
+    signed = days_signed(lb, today, tiers)
     with lb.index() as idx:
         retracted = retractions(idx.retractions())
-        signed = signing.signatures(reading.crossing(idx.by_kind(signing.KIND), tiers), retracted, owner)
         named_lines = journeys.names_in(
             reading.crossing(idx.by_kind(notes.KIND), tiers), frozenset(retracted)
         )
         drafted_by = drafts.by_unit(
             reading.crossing(idx.by_kind(drafts.KIND), tiers), retracted, drafts.UNIT_JOURNEY
         )
-    years = _years(first, last, signed)
     found, warning = _trips(lb, tiers, airports)
     found = [t for t in found if t.start <= today]  # a journey not yet begun is not one to name
     allowed = drafts.allowed(lb.root)
     named = sum(1 for t in found if journeys.name_of(t, named_lines, days) is not None)
     drafted = sum(1 for t in found if drafts.through(drafted_by.get(t.id, []), tiers, allowed)[0])
     return Progress(
-        today, first, last, years, len(found), named, drafted, _promises(lb, today, tiers, days), warning
+        today,
+        signed.first,
+        signed.last,
+        signed.years,
+        len(found),
+        named,
+        drafted,
+        _promises(lb, today, tiers, days),
+        warning,
     )
 
 

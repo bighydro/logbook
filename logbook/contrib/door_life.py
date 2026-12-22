@@ -35,7 +35,7 @@ trips of the years in view (`journeys.shelf`, the reading the Journeys door shar
 and the days the record holds a line on (`gaps.activity_of`, kept beside the index; through a gate, the
 index's own days at those tiers). Nothing is read over the whole record but kinds the index hands out
 whole and what is kept beside it. No number is ever set beside a person's name: a trip's dates follow
-its name after a word ("from"), and no count is shown at all."""
+its name after a word ("from"), and the one count shown is the days signed out of the record's days."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ from ..core import day_start, drafts, goals, notes, reading, signing, stars, tri
 from ..core.export import parse_day
 from ..core.index import Index
 from ..core.store import retractions
-from . import doors, entities, gaps, ideas, journeys, shelf_goals, what_i_did
+from . import doors, entities, gaps, ideas, journey_sign, journeys, shelf_goals, what_i_did
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from .serve import Site
@@ -833,6 +833,7 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     v = view(params, today, b)
     parts = [
         '<div class="door-life">\n<h1>Life</h1>\n',
+        _signed_html(site),
         f'<p class="voyage">{_a(site, "The voyage", "/life/voyage", cls="pill")}'
         " your whole path as one line</p>\n",
         '<div class="top">\n',
@@ -846,6 +847,12 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         "</div>\n",
     ]
     return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE + what_i_did.STYLE)
+
+
+def _signed_html(site: Site) -> str:
+    """The one count of days signed (`journey_sign.total`), where the page reads signatures."""
+    said = journey_sign.total(site)
+    return f'<p class="prov">{escape(said)}</p>\n' if said else ""
 
 
 def _a(site: Site, inner: str, path: str, cls: str = "", title: str = "", style: str = "") -> str:

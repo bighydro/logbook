@@ -21,8 +21,9 @@ everything first (the moment against every day, the digest the owner reviewed wh
 then appends one line per day in day order. The run's digest is the SHA-256 of the canonical JSON of each
 day to be signed with its page digest, so `--expect` signs only the pages the dry run showed.
 
-A run is the owner's own act, by hand: the command signs only at a terminal, and no door or schedule
-calls `sign` (amendment 5)."""
+A run is the owner's own act, by hand: the command signs only at a terminal, and the Library signs a
+journey only from its own page, on this machine or the owner's named phone, with the digest of the
+pages that page showed (amendment 6, `journey_sign`). No schedule, agent or MCP tool calls `sign`."""
 
 from __future__ import annotations
 
@@ -47,6 +48,14 @@ WRITES = (SIGN, RESIGN)
 
 class RunError(ValueError):
     """A run the record refuses; the message says why and nothing is written."""
+
+
+class Changed(RunError):
+    """The pages are not those the owner reviewed (`expect`)."""
+
+
+class NoJourney(RunError):
+    """The record derives no such journey (any more)."""
 
 
 @dataclass
@@ -125,11 +134,17 @@ class Run:
 
 
 def days_of(
-    lb: Logbook, how: str, ref: str, today: str, airports: Airports | None = None
+    lb: Logbook,
+    how: str,
+    ref: str,
+    today: str,
+    airports: Airports | None = None,
+    found: Sequence[trips.Trip] | None = None,
 ) -> tuple[str, str, list[str]]:
     """The run named `how` (`journey`, `home-after`, `home-before`) and `ref` (a journey's id as `show
     trips` prints it): its kind, the journey's id, and its days before `today`. `RunError` for a `how`
-    that is none of the three, an id that is not one, and a journey the record no longer derives."""
+    that is none of the three, an id that is not one, and a journey the record no longer derives.
+    `found` is the record's journeys when the caller has read them already."""
     if how not in HOWS:
         raise RunError(f"a run is --journey, --home-after or --home-before, not {how!r}")
     try:
@@ -140,14 +155,15 @@ def days_of(
         raise RunError(
             f"a run names a journey by its id, trip:FIRST:LAST, as `show trips` prints it, not {ref!r}"
         )
-    found = _journeys(lb, airports)
+    if found is None:
+        found = _journeys(lb, airports)
     ids = [t.id for t in found]
     if ref not in ids:
         near = sorted(
             found, key=lambda t: abs((date.fromisoformat(t.start) - date.fromisoformat(wanted.day)).days)
         )
         named = ", ".join(t.id for t in near[:2]) or "none"
-        raise RunError(
+        raise NoJourney(
             f"the record derives no journey {ref} (its track may have changed); the nearest: {named}"
         )
     i = ids.index(ref)
@@ -158,16 +174,21 @@ def days_of(
         first = _next(trip.until)
         last = _prev(found[i + 1].start) if i + 1 < len(found) else _prev(today)
     else:
-        span = reading.record_span(lb)
-        first = _next(found[i - 1].until) if i > 0 else (span[0] if span else trip.start)
+        whole = reading.record_span(lb)
+        first = _next(found[i - 1].until) if i > 0 else (whole[0] if whole else trip.start)
         last = _prev(trip.start)
+    return ("journey" if how == JOURNEY else "home"), ref, span(first, last, today)
+
+
+def span(first: str, last: str, today: str) -> list[str]:
+    """The days from `first` to `last`, both included, that are over on `today`."""
     last = min(last, _prev(today))
     days: list[str] = []
     d = first
     while d <= last:
         days.append(d)
         d = _next(d)
-    return ("journey" if how == JOURNEY else "home"), ref, days
+    return days
 
 
 def _journeys(lb: Logbook, airports: Airports | None) -> list[trips.Trip]:
@@ -199,10 +220,11 @@ def plan(
     today: str | None = None,
     include_unready: bool = False,
     airports: Airports | None = None,
+    found: Sequence[trips.Trip] | None = None,
 ) -> Run:
     """The run and what signing it would write, day by day. Nothing is written."""
     today = today or day_start.of(lb.meta).today(datetime.now(UTC)).isoformat()
-    kind, trip, days = days_of(lb, how, ref, today, airports)
+    kind, trip, days = days_of(lb, how, ref, today, airports, found)
     run = _read(lb, kind, trip, days, include_unready)
     run.how, run.include_unready = how, include_unready
     return run
@@ -283,19 +305,20 @@ def sign(
     include_unready: bool = False,
     today: str | None = None,
     airports: Airports | None = None,
+    found: Sequence[trips.Trip] | None = None,
 ) -> Run:
     """Sign the run: under one hold of the writer lock, the run read again, every check made (the
     moment against each day to be signed, `expect` against the run's digest), then one signature per
     day to sign, in day order. `RunError` or `signing.SignError` before anything is written."""
     today = today or day_start.of(lb.meta).today(datetime.now(UTC)).isoformat()
-    kind, trip, days = days_of(lb, how, ref, today, airports)
+    kind, trip, days = days_of(lb, how, ref, today, airports, found)
     tz = str(lb.meta["timezone"])
     bounds = day_start.of(lb.meta)
     with lb.writer():
         run = _read(lb, kind, trip, days, include_unready)
         run.how, run.include_unready = how, include_unready
         if expect is not None and expect.strip().lower() != run.digest:
-            raise RunError(
+            raise Changed(
                 f"the pages of this run changed since the dry run that gave {expect.strip()[:12]}…;"
                 " nothing was signed; run --dry-run again and read it"
             )
@@ -343,6 +366,11 @@ def rows(run: Run, written: bool) -> list[str]:
     if c[NOT_READY]:
         out.append("  a day not ready is signed alone, or with --include-unready")
     return out
+
+
+def day_text(d: Day) -> str:
+    """What signing would write on a day, or why it is left out, as the dry run says it."""
+    return " ".join(_row(d, written=False).split()).removeprefix("skip ")
 
 
 def _row(d: Day, written: bool) -> str:

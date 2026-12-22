@@ -1,6 +1,6 @@
 # RFC 0034 — The signed day: `signed-day/v1`, and the gate on the crossing
 
-Status: draft · 2026-10-07 · comment period: two weeks · amendment 1 (dispositions) 2026-10-08 · amendment 2 (an empty confirmation and the owner's clock) 2026-10-09 · amendment 3 (signing through the door) 2026-10-12 · amendment 4 (a re-sign keeps your confirmations) 2026-10-18 · amendment 5 (a journey signed in one act) 2026-12-16
+Status: draft · 2026-10-07 · comment period: two weeks · amendment 1 (dispositions) 2026-10-08 · amendment 2 (an empty confirmation and the owner's clock) 2026-10-09 · amendment 3 (signing through the door) 2026-10-12 · amendment 4 (a re-sign keeps your confirmations) 2026-10-18 · amendment 5 (a journey signed in one act) 2026-12-16 · amendment 6 (a journey signed from the Library) 2026-12-22
 
 Agents draft; the owner signs; only signed days cross. This RFC adds one payload profile, `signed-day/v1`, the line the owner appends when they have read a day's page and confirm it as the day's facts; one default for the crossing package (RFC 0005, ADR 0016), which now crosses the lines of signed days unless the owner asks for the rest; one header for `show`; and one block in the Day reader, `readiness`, which says per class of source whether the day's lines are in and which usual sources have not delivered. Nothing in the envelope (SPEC §2–3) changes, nothing is rewritten, and no agent can sign.
 
@@ -315,6 +315,26 @@ What does not change: the payload but the optional `run`, the page digest, rule 
 (rule 5 gates on the standing signature of each day, however it was written), the door and the Library's
 Sign. Every line written before this amendment stays as it was written. `signed-day/v1` is, with this
 amendment, still a new profile and not a frozen one.
+
+## Amendment 6 — a journey signed from the Library
+
+Dated 2026-12-22, on the owner's word that a journey may be signed from his phone and the count of days
+signed shown on the page. It changes one rule of amendment 5: a run is no longer signed at a terminal
+only. The Library signs a **journey** too, from that journey's own signing page. No field, profile,
+digest or signature changes, and every line written before stays as it was written.
+
+- **The page is the dry run.** `/journeys/FIRST/LAST/sign` shows each day of the journey as `--dry-run`
+  says it, each a link to its Day, and one button. Reading it writes nothing.
+- **The digest is required.** At the command line `--expect` is optional; the page's form always carries
+  it, and the server signs exactly the pages shown or, when one changed since, nothing.
+- **Whose hand.** The form is answered as every form of the Library is: from this machine's own pages, or
+  from the phone the owner named (ADR 0024). It is still the owner's own act: no schedule and no agent
+  runs it, no MCP tool signs a run, and `sign_day` takes none.
+- **Every line or none.** A signature speaks for the whole page, so a Library that reads through a tier
+  gate, and an exported site, offer no signing of a journey.
+- **What stays at the terminal.** Home stretches (`--home-after`, `--home-before`) and `--at`.
+- **The count.** The days signed out of the record's days, as `show progress` counts them, stand on Life,
+  on a journey's page and on its signing page: two numbers, never a percentage, a bar or a streak.
 
 ## Conformance
 
