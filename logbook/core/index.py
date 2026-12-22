@@ -588,17 +588,26 @@ class Index:
         recipients and day, and opened or not as now, at a seq before `meta`'s. What a reader finds
         between a writer's `logbook.json` and its index (SPEC §3's order): a prefix of the record,
         every line of it whole. Anything else that does not match is not behind, only stale."""
+        return self._apart(meta) < 0
+
+    def past(self, meta: dict[str, Any]) -> bool:
+        """The same index `meta` asks for, but at a seq past `meta`'s: `logbook.json` was set back."""
+        return self._apart(meta) > 0
+
+    def _apart(self, meta: dict[str, Any]) -> int:
+        """How many lines past `meta`'s seq this index of the shape `meta` asks for ends (negative: how
+        many short of it); 0 when it is of another shape, or level with it."""
         try:
             stored = dict(self.db.execute("SELECT key, value FROM meta"))
             stored.pop(INDEX_KEY, None)
             stored.pop(UNFINISHED, None)
             wanted = self._meta_of(meta, opened=bool(self.lb.identities))
             rest = {k: v for k, v in stored.items() if k not in ("head", "seq")}
-            return rest == {k: v for k, v in wanted.items() if k not in ("head", "seq")} and int(
-                stored["seq"]
-            ) < int(meta["seq"])
+            if rest != {k: v for k, v in wanted.items() if k not in ("head", "seq")}:
+                return 0
+            return int(stored["seq"]) - int(meta["seq"])
         except (sqlite3.DatabaseError, KeyError, ValueError):
-            return False
+            return 0
 
     @staticmethod
     def _meta_of(meta: dict[str, Any], opened: bool | None = None) -> dict[str, str]:
@@ -965,12 +974,14 @@ class Index:
         before these (`_ends_before`). Another process may have made it again since this one last looked (a
         sync holds its connection from its first batch to its last): taken then, these lines would stand
         after a gap under a `meta` that says there is none, for good. It is left as it is, behind or already
-        holding them, and the next reader brings it forward."""
+        holding them, and the next reader brings it forward. But an index with other lines at these seqs is
+        two chains from one head (#234), and is `sqlite3.IntegrityError`, as SQLite says it."""
         rows = list(rows)
         if not self.db.in_transaction:
             self.begin_write()  # never a deferred BEGIN: see `store_observed`
         try:
             if not self._ends_before(len(rows), meta):
+                self._refuse_others(rows)
                 self.db.execute("ROLLBACK")
                 return False
             self.db.executemany(INSERT, rows)
@@ -988,6 +999,13 @@ class Index:
                 self.db.execute("ROLLBACK")
             raise
         return True
+
+    def _refuse_others(self, rows: Sequence[Row]) -> None:
+        """IntegrityError when the index holds another line at the seq of one of `rows`."""
+        there = self.ids(row[0] for row in rows)
+        for row in rows:
+            if there.get(row[0], row[1]) != row[1]:
+                raise sqlite3.IntegrityError(f"the index holds another line at seq {row[0]}")
 
     def _ends_before(self, lines: int, meta: dict[str, Any]) -> bool:
         """Whether this is the index `meta` asks for, short of exactly its last `lines` lines, and blinded
@@ -1628,12 +1646,13 @@ class Index:
     def existing_at(
         self, keys: Iterable[tuple[str, str]], meta: dict[str, Any]
     ) -> set[tuple[str, str]] | None:
-        """`existing`, asked of the index as it is at `meta`'s head, in one read transaction; None when it
-        is not there (behind, unfinished, or made again for another shape). The blinding key is read again:
-        an index made again since has another."""
+        """`existing`, asked of an index that holds the record up to `meta`'s head (or past it: a
+        `logbook.json` set back, which only holds more), in one read transaction; None when it does not
+        (behind, unfinished, or made again for another shape). The blinding key is read again: an index made
+        again since has another."""
         self.db.execute("BEGIN")
         try:
-            if not self.matches(meta):
+            if not self.matches(meta) and not self.past(meta):
                 return None
             self._key = None
             return self.existing(keys)
