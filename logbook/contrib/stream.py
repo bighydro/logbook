@@ -4,7 +4,8 @@ Five adapters read their export through it (`dawarich`, `spotify`, `google-takeo
 `google-takeout-activity`, `google-takeout-youtube`). It is not a dependency of the package: a
 record that never meets such an export needs no parser for it. The adapters import `ijson` from
 here, a module object that loads the real one on first use and, when it is not installed, raises
-`MissingExtra` naming the extra, which `logbook add` prints as one line and exits 2 on. An adapter's
+`MissingExtra` naming the extra, which `logbook add` prints with doctor's line for adding it to this
+install (`doctor.how_to_add`) and exits 2 on. An adapter's
 `sniff` falls back to a look at the file's first bytes, so a file is still recognised and the
 message says what to install rather than "no adapter"."""
 
@@ -17,8 +18,8 @@ from typing import Any
 
 EXTRA = "openlogbook[stream]"
 MESSAGE = (
-    "reading this export streams its JSON with ijson, which is not installed; install the stream"
-    f" extra: pip install '{EXTRA}'"
+    "reading this export streams its JSON with ijson, which is not installed;"
+    f" it comes with the stream extra, {EXTRA}"
 )
 
 

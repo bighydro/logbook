@@ -81,3 +81,28 @@ def test_without_ijson_add_says_what_to_install(
     err = capsys.readouterr().err
     assert "add: dawarich:" in err and "openlogbook[stream]" in err
     assert Logbook(root).meta["seq"] == 0, "nothing was written"
+
+
+@pytest.mark.parametrize(
+    ("how", "line"),
+    [
+        ("pipx", 'pipx inject --force openlogbook "openlogbook[stream]==1.2.3"'),
+        ("uv-tool", 'uv tool install --force "openlogbook[stream]==1.2.3"'),
+    ],
+)
+def test_without_ijson_add_prints_the_line_for_this_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], how: str, line: str
+) -> None:
+    from logbook.contrib import doctor
+
+    _without_ijson(monkeypatch)
+    install = doctor.Install(how, venv="openlogbook", requirement="==1.2.3")
+    monkeypatch.setattr(doctor, "detect_install", lambda: install)
+    monkeypatch.setattr(doctor, "_present", lambda _installed, _how: set())
+    Logbook.init(tmp_path / "Logbook", "Europe/Oslo")
+    monkeypatch.setenv("LOGBOOK_HOME", str(tmp_path / "Logbook"))
+    with pytest.raises(SystemExit):
+        cli.main(["add", str(DAWARICH)])
+    err = capsys.readouterr().err
+    said = err.strip().splitlines()[-1]
+    assert said.startswith("to add it: ") and said.endswith(line) and "pip install" not in err

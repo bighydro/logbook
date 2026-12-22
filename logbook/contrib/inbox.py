@@ -46,12 +46,13 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
+from ..core import attachments
 from ..core.store import Logbook, now_utc
 
 INBOX = "inbox"
@@ -77,6 +78,9 @@ class Import:
     last_hash: str | None  # the hash of the line at seq_last
     owner_id: str  # of the record written to
     bytes: int  # the input's size then: a file's, or the sum of a folder's files
+    left: int | None = (
+        None  # files the lines name but the record does not hold (`left_behind`); None: not known
+    )
 
     @property
     def day(self) -> str:
@@ -107,6 +111,7 @@ class Import:
             last_hash=None if data.get("last_hash") is None else str(data["last_hash"]),
             owner_id=str(data["owner_id"]),
             bytes=int(data["bytes"]),
+            left=_int_or_none(data.get("left")),
         )
 
 
@@ -138,9 +143,56 @@ def _files_under(folder: Path) -> Iterator[Path]:
             yield f
 
 
-def finished(lb: Logbook, path: Path, adapter: str, produced: int, appended: int, seq_before: int) -> Import:
+def left_behind(root: Path, payload: object) -> int:
+    """How many files of the input this payload names whose bytes the record does not hold: a photo, a
+    voice note, a mail's attachment. An adapter that references media and does not copy it leaves the
+    owner's only copy where it was, so its input is never called deletable. A file the export itself
+    did not hold (`media_missing`, an attachment with a name alone) is not counted, nor one whose
+    digest is in `attachments/` already."""
+    if not isinstance(payload, Mapping):
+        return 0
+    items = _named_files(payload)
+    extra = payload.get("extra")
+    if isinstance(extra, Mapping):
+        items += _named_files(extra)
+        for more in _mappings(extra.get("more_media")):  # iMessage's second file and on
+            items += _named_files(more)
+        if payload.get("content_hash") and isinstance(extra.get("path"), str):  # Instagram's own posts
+            items.append({"sha256": payload["content_hash"], "path": extra["path"]})
+    if isinstance(payload.get("attachments"), list):  # mail and Keep; a name alone was not in the export
+        items += [a for a in _mappings(payload["attachments"]) if "bytes" in a]
+    return sum(not _held(root, item) for item in items)
+
+
+def _named_files(holder: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    if holder.get("media_missing"):
+        return []
+    media = holder.get("media")
+    return _mappings(media if isinstance(media, list) else [media])
+
+
+def _mappings(items: object) -> list[Mapping[str, Any]]:
+    return [i for i in items if isinstance(i, Mapping)] if isinstance(items, list) else []
+
+
+def _held(root: Path, item: Mapping[str, Any]) -> bool:
+    sha256 = item.get("sha256")
+    if not isinstance(sha256, str) or not attachments.is_digest(sha256):
+        return False
+    return (Path(root) / attachments.DIR / sha256).is_file()
+
+
+def finished(
+    lb: Logbook,
+    path: Path,
+    adapter: str,
+    produced: int,
+    appended: int,
+    seq_before: int,
+    left: int | None = None,
+) -> Import:
     """The entry for a run that just appended `appended` lines of `produced` through `adapter`,
-    the record's `seq` having been `seq_before` first."""
+    the record's `seq` having been `seq_before` first, `left` files named and not held."""
     meta = lb.meta
     appended_any = appended > 0
     return Import(
@@ -154,6 +206,7 @@ def finished(lb: Logbook, path: Path, adapter: str, produced: int, appended: int
         last_hash=str(meta["head"]) if appended_any else None,
         owner_id=str(meta["owner_id"]),
         bytes=input_bytes(path),
+        left=left,
     )
 
 
@@ -353,7 +406,8 @@ class Cleaned:
 def clean(lb: Logbook, to: Path | None, delete: bool, dry_run: bool) -> Cleaned:
     """Move every ready file to `to/<path under inbox>`, or with `delete` remove it; keep every
     other file where it is. A file already at its destination is kept, never overwritten. Folders
-    emptied on the way go too (never inbox/ itself, never inbox/done). `dry_run` touches nothing."""
+    emptied on the way go too (never inbox/ itself, never inbox/done). `delete` keeps an input whose
+    photos or files the record names and does not hold (`_only_copy`). `dry_run` touches nothing."""
     folder = lb.root / INBOX
     gone: list[File] = []
     kept: list[File] = []
@@ -361,6 +415,9 @@ def clean(lb: Logbook, to: Path | None, delete: bool, dry_run: bool) -> Cleaned:
     for f in files(lb):
         if not f.ready:
             kept.append(f)
+            continue
+        if delete and (why := _only_copy(f)) is not None:
+            kept.append(File(f.path, f.relative, f.bytes, f.consumer, False, why))
             continue
         if not delete:
             assert to is not None
@@ -378,6 +435,17 @@ def clean(lb: Logbook, to: Path | None, delete: bool, dry_run: bool) -> Cleaned:
         if not dry_run:
             _prune(f.path.parent, folder)
     return Cleaned(gone, kept, freed)
+
+
+def _only_copy(f: File) -> str | None:
+    """Why `--delete` keeps a file that is ready to move: its run named files the record does not hold,
+    or did not count them (a run from before they were). An iOS backup's stores are copies
+    `import-backup` made, and the backup still has the originals."""
+    if f.consumer is None or f.relative.parts[0].startswith(BACKUP_PREFIX) or f.consumer.left == 0:
+        return None
+    if f.consumer.left is None:
+        return "imported before the files it names were counted; import it again, or use --to DIR"
+    return f"{_why_keep([f.consumer.left])}; --to DIR moves it"
 
 
 def _prune(start: Path, inbox: Path) -> None:
@@ -409,10 +477,24 @@ def size_text(n: int) -> str:
 
 
 def hint(root: Path, inputs: list[Path]) -> str | None:
-    """The one line `add` and `import-backup` end with: the inputs are imported in full and may go.
-    Inputs under inbox/ name `inbox clean`; any other may simply be deleted."""
-    if not inputs:
-        return None
+    """What `add` and `import-backup` end with: the inputs imported in full may go, unless their latest
+    run names files the record does not hold (`left_behind`), which are said to be kept. Inputs under
+    inbox/ name `inbox clean`; any other may simply be deleted."""
+    latest = {run.input: run for run in imports(root)}
+    keep: list[Path] = []
+    may_go: list[Path] = []
+    for p in inputs:
+        run = latest.get(describe(root, p))
+        (may_go if run is not None and run.left == 0 else keep).append(p)
+    said = [_may_go(root, may_go)] if may_go else []
+    if keep:
+        runs = [latest.get(describe(root, p)) for p in keep]
+        what = keep[0].name if len(keep) == 1 else f"{len(keep)} inputs"
+        said.append(f"keep {what}: {_why_keep([run.left if run else None for run in runs])}")
+    return "\n".join(said) or None
+
+
+def _may_go(root: Path, inputs: list[Path]) -> str:
     inside = [p for p in inputs if _under_inbox(root, p)]
     what = inputs[0].name if len(inputs) == 1 else f"{len(inputs)} files"
     if inside and len(inside) == len(inputs):
@@ -424,6 +506,12 @@ def hint(root: Path, inputs: list[Path]) -> str | None:
         f"done: {what} imported in full and can be deleted"
         " (dropped in inbox/ instead, logbook inbox clean does it)"
     )
+
+
+def _why_keep(left: Sequence[int | None]) -> str:
+    if not any(left):
+        return "this run cannot tell whether the record holds every photo and file in it"
+    return "the record names photos or files in it but holds no copy of them"
 
 
 def backup_hint(root: Path, backup_folder: Path, sources: int) -> str | None:
