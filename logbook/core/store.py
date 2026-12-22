@@ -96,6 +96,7 @@ def uuid7() -> str:
 CHECKOUT_MARKERS = ("pyproject.toml", ".git", "logbook/__init__.py")
 
 META_EVERY = 10_000  # append_many: lines between checkpoints (files flushed, then logbook.json)
+SHARED_EVERY = 500  # append_shared: drafts pulled before the writer lock is taken for them
 PROGRESS_EVERY = 50_000  # append_many: lines between progress reports
 
 RETRACTION = "retraction"  # kind of the line that supersedes another (SPEC §3)
@@ -118,6 +119,7 @@ COMMAND = "logbook"  # the words this process was run with, for the lock file; `
 WAIT = True  # a second writer waits; `--no-wait` makes it refuse
 WRITING = "another logbook command is writing to this record ({command}, since {since})"
 NOT_WAITING = "; --no-wait, so not waiting"  # what a writer that was told not to wait adds
+READING = "another logbook command is reading {name} ({{command}}, since {{since}})"  # one reader per source
 WAITING_FOR = "; waiting for {command}, running since {since}"  # what a writer that waits adds, once
 BUILDING_INDEX = (
     "another logbook command is building the index ({command}, since {since})"  # `Index.building`
@@ -836,9 +838,9 @@ class Logbook:
     ) -> Iterator[None]:
         """Hold the record's writer lock, `state/writer.lock`, for the block (#234): `append` and
         `append_many` take it themselves, and a command that will append takes it around its whole
-        run, so a `sync`'s walk is inside it. One process, one holder: a block inside a block of
-        the same process re-enters. Another process's lock is waited for, polled every
-        LOCK_POLL_S, after one line on stderr (`notice`) naming its command and start; with `wait`
+        run, so the walk of a `sync` by hand is inside it (a scheduled one shares: `append_shared`).
+        One process, one holder: a block inside a block of the same process re-enters.
+        Another process's lock is waited for, polled every LOCK_POLL_S, after one line on stderr (`notice`) naming its command and start; with `wait`
         False (`--no-wait`) `Locked` is raised instead. A lock whose pid is gone is taken over,
         said in one line. A reader never calls this. The lock is a courtesy between writers; what
         keeps the chain whole is the head re-check before every batch (`append_many`)."""
@@ -862,6 +864,26 @@ class Logbook:
                 del _held[path]
                 _holder.pop(path, None)
                 _release_lock(path)
+
+    @contextlib.contextmanager
+    def reading(self, name: str, wait: bool | None = None) -> Iterator[None]:
+        """Hold the live source `name` for the block, `state/sync-<name>.lock`: one `sync` at a time
+        reads a source, so two runs never move its watermark or its walk's checkpoint against each
+        other. The writer lock is another matter: a scheduled run takes it for each batch alone
+        (`append_shared`), and every other command may write while the source is being read. Taken
+        before the writer lock, never inside it. Waits, refuses and takes over as `writer` does."""
+        path = self._lock_path().with_name(f"sync-{name}.lock")
+        _take_lock(
+            path,
+            COMMAND,
+            WAIT if wait is None else wait,
+            lambda text: print(text, file=sys.stderr),
+            writing=READING.format(name=name),
+        )
+        try:
+            yield
+        finally:
+            _release_lock(path)
 
     def _lock_path(self) -> Path:
         root = self.root
@@ -1202,12 +1224,44 @@ class Logbook:
         with self.writer():
             return self._append_many(drafts, progress, skipped, committed)
 
+    def append_shared(
+        self,
+        drafts: Iterable[dict[str, Any]],
+        skipped: Callable[[dict[str, Any]], None] | None = None,
+        committed: Callable[[int], None] | None = None,
+        wrote: Callable[[int], None] | None = None,
+    ) -> int:
+        """`append_many` for a walk that must not keep the record from other writers: the drafts are
+        pulled SHARED_EVERY at a time with no lock held, and the writer lock is taken for each batch
+        alone, so a walk that waits hours on a server blocks nobody. Each batch is deduped and chained
+        from the head as it is then. `skipped` and `committed` are `append_many`'s, `committed` counting
+        from the walk's first draft; `wrote(n)` is called after each batch with the lines it wrote,
+        this walk's own, whatever another command appended meanwhile. An interruption or a stop
+        asked for (`stopping`) is met between two drafts: those already pulled are written first."""
+        it = iter(drafts)
+        n = taken = 0
+        while True:
+            batch, error = _take(it, SHARED_EVERY)
+            if batch:
+                with self.writer():
+                    new = self._append_many(batch, None, skipped, None, stoppable=False)
+                n, taken = n + new, taken + len(batch)
+                if wrote is not None:
+                    wrote(new)
+                if committed is not None:
+                    committed(taken)
+            if error is not None:
+                raise error
+            if len(batch) < SHARED_EVERY:
+                return n
+
     def _append_many(
         self,
         drafts: Iterable[dict[str, Any]],
         progress: Callable[[int, float], None] | None,
         skipped: Callable[[dict[str, Any]], None] | None,
         committed: Callable[[int], None] | None,
+        stoppable: bool = True,
     ) -> int:
         meta = self.meta
         self._check_format(meta)
@@ -1248,7 +1302,7 @@ class Logbook:
 
         try:
             while True:
-                batch, error = _take(it, META_EVERY)
+                batch, error = _take(it, META_EVERY, stoppable)
                 taken += len(batch)
                 self._require_identity(int(d.get("tier", 0)) for d in batch if isinstance(d.get("tier"), int))
                 keys = {key for d in batch if (key := dedupe_key(d)) is not None}
@@ -1918,13 +1972,17 @@ def read_line_at(fh: BinaryIO, offset: int) -> Line:
     return parse_line(fh.readline())
 
 
-def _take(it: Iterator[dict[str, Any]], size: int) -> tuple[list[dict[str, Any]], BaseException | None]:
+def _take(
+    it: Iterator[dict[str, Any]], size: int, stoppable: bool = True
+) -> tuple[list[dict[str, Any]], BaseException | None]:
     """Up to `size` drafts, and the exception that stopped the iterator early, if one did: the
-    drafts taken before it are still returned so an interrupted import keeps them."""
+    drafts taken before it are still returned so an interrupted import keeps them. Not `stoppable`:
+    a stop asked for is the caller's to meet (`append_shared`, whose batch is pulled already)."""
     batch: list[dict[str, Any]] = []
     try:
         for _ in range(size):
-            stopping.check("a sync checkpoint, every line taken so far written")
+            if stoppable:
+                stopping.check("a sync checkpoint, every line taken so far written")
             batch.append(next(it))
     except StopIteration:
         pass

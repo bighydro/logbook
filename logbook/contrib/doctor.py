@@ -167,7 +167,7 @@ from ..core import (
 )
 from ..core.chain import Line, is_sealed
 from ..core.store import RETRACTION, FormatError, Logbook, read_line_at, retractions
-from . import adapters, first_run, home, last_run, phone, schedule, serve, spend, synthesis, videos
+from . import adapters, first_run, home, last_run, phone, quick_run, schedule, serve, spend, synthesis, videos
 from . import service as serve_service
 from .adapters import service_account
 
@@ -1682,22 +1682,30 @@ RESTORE_TEST = (
 )
 
 
-def schedules_installed(env: Mapping[str, str]) -> list[str]:
-    """Which installs of the schedule this machine has, in this order: `user`, the agents or timers
-    `sync --install-schedule` writes, and `system`, the system's copies of `--system`'s (whichever
-    account they run as)."""
+def _plans(env: Mapping[str, str], quick: bool = False) -> list[schedule.Plan]:
+    """The schedule's files on this machine: the user's agents or timers, then the system's copies
+    (whichever account they run as); none on a platform without a scheduler."""
     xdg = env.get("XDG_CONFIG_HOME", "").strip()
     config, root = (Path(xdg).expanduser() if xdg else None), serve_service.SYSTEM_ROOT
+    here, me = schedule.system(), Path.home()
     try:
-        plans = [  # the user's agents or timers, then the system's copies (whichever account they run as)
-            schedule.plan(
-                schedule.system(), Path.home(), sys.executable, None, config, user=user, system_root=root
-            )
+        return [
+            schedule.plan(here, me, sys.executable, None, config, user=user, system_root=root, quick=quick)
             for user in (None, "-")
         ]
     except schedule.ScheduleError:
         return []
-    return [which for which, plan in zip(("user", "system"), plans, strict=True) if schedule.installed(plan)]
+
+
+def schedules_installed(env: Mapping[str, str]) -> list[str]:
+    """Which installs of the schedule this machine has, in this order: `user`, the agents or timers
+    `sync --install-schedule` writes, and `system`, the system's copies of `--system`'s (whichever
+    account they run as)."""
+    return [
+        which
+        for which, plan in zip(("user", "system"), _plans(env), strict=False)
+        if schedule.installed(plan)
+    ]
 
 
 def schedule_installed(env: Mapping[str, str]) -> bool:
@@ -1766,6 +1774,24 @@ def last_run_check(lb: Logbook, env: Mapping[str, str]) -> Check:
     if run.failed:
         return Check("last-run", "warn", f"{detail}; first failing line: {run.first_failing}{twice}")
     return Check("last-run", "warn" if twice else "pass", detail + twice)
+
+
+def quick_run_check(lb: Logbook, env: Mapping[str, str]) -> Check | None:
+    """`state/quick-run.json`: the ten-minute run, on a machine that has its job (nothing at all on one
+    that does not): a warn when none has ended for an hour, or a source it reads has not been read to its
+    end for that long; a run that failed once and was made good says nothing."""
+    if not any(schedule.has_quick(plan) for plan in _plans(env, quick=True)):
+        return None
+    quick = quick_run.read(lb.root)
+    if quick is None:
+        return Check("quick-run", "warn", "the ten-minute run is installed but has not run yet")
+    now = last_run.now()
+    wrong = quick_run.late(quick, now)
+    if wrong is not None:
+        return Check("quick-run", "warn", f"the ten-minute run: {wrong}; the schedule's log says why")
+    return Check(
+        "quick-run", "pass", f"{last_run.age_text(now - quick.ended)}: {quick_run.text(quick.sources)}"
+    )
 
 
 def restore_test_check(lb: Logbook) -> Check:
@@ -1977,6 +2003,9 @@ def run(
         checks.append(family)
     checks.append(home_check(lb.root))
     checks.append(last_run_check(lb, env))
+    quick = quick_run_check(lb, env)
+    if quick is not None:
+        checks.append(quick)
     closing = close_check(lb, now)
     if closing is not None:
         checks.append(closing)
