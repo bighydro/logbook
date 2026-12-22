@@ -293,7 +293,7 @@ RECORD_PAGES = frozenset(
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
 )
 JOURNEY_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")  # its first and last day
-SIGN_PAGE = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})/sign$")  # `journey_sign`
+SIGN_PAGE_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})/sign$")  # `journey_sign`
 _RELIVE = (
     r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[0-9]{2})/relive"  # a journey played back
 )
@@ -2016,7 +2016,7 @@ class Site:
             path not in RECORD_PAGES
             and DAY_PATH.match(path) is None
             and JOURNEY_PATH.match(path) is None
-            and SIGN_PAGE.match(path) is None
+            and SIGN_PAGE_PATH.match(path) is None
             and RELIVE_PATH.match(path) is None
             and RELIVE_TWIN.match(path) is None
             and RELIVE_MAP.match(path) is None
@@ -2037,7 +2037,7 @@ class Site:
             or DAY_PATH.match(path) is not None
             or WEEK_PATH.match(path) is not None
             or JOURNEY_PATH.match(path) is not None  # a journey's days that are over, to sign
-            or SIGN_PAGE.match(path) is not None
+            or SIGN_PAGE_PATH.match(path) is not None
             or path.startswith(CLOCK_PAGES)
         ):
             # a Day's forms are there from the day the owner is in; this year, the coming
@@ -2370,7 +2370,7 @@ class Site:
             return self.page_journeys(params.get("year") or None)
         if (m := JOURNEY_PATH.match(path)) is not None:
             return self.page_journey(m.group(1), m.group(2))
-        if (m := SIGN_PAGE.match(path)) is not None and journey_sign.offered(self):
+        if (m := SIGN_PAGE_PATH.match(path)) is not None and journey_sign.offered(self):
             return self.page_journey_sign(m.group(1), m.group(2), params.get("unready") == "1")
         if (m := RELIVE_PATH.match(path)) is not None:
             return self.page_relive(m.group(1), m.group(2), params.get("day") or None)
