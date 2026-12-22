@@ -280,6 +280,9 @@ def _page_of(act: walk.Act) -> str:
     if act.path == serve.NAME_PATH:
         _, first, last = BERGEN_WINTER.split(":")
         return f"/journeys/{first}/{last}"
+    if act.path == serve.JOURNEY_SIGN_PATH:
+        _, first, last = act.form["id"].split(":")
+        return f"/journeys/{first}/{last}/sign"
     if act.path == serve.PEOPLE_REVIEW_PATH:
         return f"/people?year={act.form['year']}"
     return act.form["back"]

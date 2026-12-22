@@ -282,8 +282,8 @@ class Act(NamedTuple):
 
 def _acts(years: Logbook, manifest: Logbook, shelf_of_ideas: Logbook) -> list[Act]:
     """Every act the Library serves, each with a form as its page sends it: the shelves' (Places, a
-    journey's name, the People queue), the Manifest's (its queue, an org's status), the Ideas' (its
-    queue, an idea's status) and the Day's (Reflect in words and by a recording, Sign, a star and an
+    journey's name and its signing, the People queue), the Manifest's (its queue, an org's status), the
+    Ideas' (its queue, an idea's status) and the Day's (Reflect in words and by a recording, Sign, a star and an
     unstar, the "with…" field). Before the lock: a reflection on the day, so the Day carries its Sign
     form, and a star, to unstar."""
     site = _years_site(years)
@@ -317,7 +317,10 @@ def _acts(years: Logbook, manifest: Logbook, shelf_of_ideas: Logbook) -> list[Ac
     )
     kiosk = {e.label: e.id for e in ideas.named(shelf_of_ideas).values()}[ideas_record.KIOSK]
     idea_site = _ideas_site(shelf_of_ideas)
+    _, first, last = BERGEN_WINTER.split(":")
+    (whole,) = _forms(site.respond(f"/journeys/{first}/{last}/sign", "").body.decode("utf-8"), "sign-journey")
     return [
+        Act(site, serve.JOURNEY_SIGN_PATH, whole.fields),  # first: the other acts may add to its days
         Act(
             site,
             serve.REVIEW_PATH,
@@ -442,6 +445,7 @@ def test_every_act_answers_a_busy_record_one_way_and_writes_nothing(
     assert {_kind(a) for a in acts} >= {
         f"{serve.REVIEW_PATH} name",
         f"{serve.REVIEW_PATH} reject",
+        f"{serve.JOURNEY_SIGN_PATH} sign",
         f"{serve.PEOPLE_REVIEW_PATH} merge",
         f"{serve.PEOPLE_REVIEW_PATH} reject",
         f"{serve.MANIFEST_REVIEW} accept",
