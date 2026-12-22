@@ -1,5 +1,94 @@
 # Changelog
 
+## 1.4.0 — 2026-12-22
+
+### Added
+- **Sign a journey from the Library, and from your phone.** A journey's page leads to *Sign this journey*:
+  every day as `day sign --journey ID --dry-run` shows it and one button, which signs exactly the pages
+  shown, or nothing when one changed since (RFC 0034 amendment 6).
+- Life, a journey's page and its signing page say how many of the record's days are signed, the count
+  `show progress` gives.
+- `sync --install-schedule --quick` adds a run every ten minutes that reads the messages, the mail and the
+  calendar alone (`imessage`, `beeper`, `telegram`, `mail`, `gmail`, `gcal`), so what happens is in the
+  record soon after it does and not up to six hours later. `doctor` warns when it, or one of its sources,
+  is an hour behind.
+- The voyage: `/life/voyage` draws your whole path as one line, from the record's first location line to
+  today, on your map file or on the bundled chart. A slider and *Play* move through it, chapters colour it,
+  flights are arcs, a sea passage follows its route on the water, a stretch with days unplaced is dotted, and
+  a silence of a week or more is a marked gap, never a line across it. A click opens the nearest point's day;
+  `?at=` and `?year=` carry a moment. It is built ahead with the doors, from a track simplified once and kept
+  beside the built pages, so opening it reads no line. `voyage.json` is the same for an agent (RFC 0047,
+  amendment of 18 December 2026).
+- The Life door has a **What I did** section: your life as a CV, by chapter. Per chapter, the
+  organisations with your own word on each, the projects, the places lived, the journeys, and how many
+  people first appeared (a count, never a name), every row linked to the lines behind it; a model's
+  draft in pencil; what the record lacks asked as a question ("Where did you work from 2019 to 2026?").
+- **Chapters the record suggests** (`/life/chapters`, linked from the Life door): where you moved home,
+  took a long trip or the track went quiet, each a suggestion in pencil with the one command that names
+  it; a chapter you named already is listed in ink. The reader of `lab chapters` moved to
+  `logbook/contrib/chapter_cuts.py`; the command is unchanged.
+- **The friendship book**: `/people/ID/book` in the Library, one person's years with you, a chapter a
+  year, the latest first: your days together and where, what passed between you, the photos of your
+  days together, promises still open both ways, and gifts. A model's draft is pencil. Private: an
+  exported site has no book.
+- **This week** on the People door: at most five people to reach, each with one reason: a promise you
+  still owe them, their birthday within two weeks, or a friendship gone quiet (as `people drift` reads
+  it). Someone you were in touch with this month moves off the list.
+- The close is timed stage by stage: a line at each stage's start and end (time, seq, lines appended),
+  and `state/close.json`. `doctor` warns, naming the stage, when a close has run longer than 60 minutes.
+- SIGTERM stops the close cleanly, inside a source's sync and between two days of the dream too: the batch
+  in hand is committed, where it stopped is recorded, it exits 143, and the next close goes on from there.
+- One builder of the index at a time, visibly: `index.lock` names the command and its start, and a second
+  one says `waiting for <command>, running since <time>`, or exits with that sentence under `--no-wait`.
+  A second writer of the record says the same.
+- `add instagram --explain-skips` says, after the count, which files held entries in a shape this
+  version cannot read: per file name, how many, and the keys of one of them, nested, never a value
+  and never the folders above the file, so the list can be pasted to have the new shapes read
+  ([Instagram](adapters/instagram.md#a-newer-shape)). Another adapter given the flag exits 2.
+
+### Adapters
+- `logbook add linkedin <zip|folder>` reads LinkedIn's data export: each message as `message/v1`, each
+  connection as `social/v1` with the new action `connect` (RFC 0048, amended). A second run adds nothing,
+  and a message Beeper already brought is left out and counted. Exports from before and after LinkedIn
+  dropped connections' emails, companies and positions (20 December 2026) give the same lines. See
+  docs/adapters/linkedin.md.
+
+### Fixed
+- The 06:00 close no longer holds the index for hours. The index is built in batches of 5,000 lines or
+  5 seconds, each its own transaction; a command that finds it a few lines behind adds those lines
+  instead of building it again from the first; an append that finds it behind leaves it for the next
+  reader instead of deleting it. Every connection waits up to 60 s for another's lock, and an append whose
+  index stays held keeps its line and succeeds instead of failing with `database is locked`; so do a
+  sync's checkpoint and `repair tail`.
+- An index built while other commands append never says it is current when it misses a line, a sync whose
+  index another command built again lets no line in twice, and a reader finishes an index barely begun
+  instead of reading it as if it were the record.
+- `backup` verifies while the close, or any other command, appends: the snapshot is the record at the
+  seq `logbook.json` named when the copy began, the lines appended meanwhile cut from the copy.
+- `add` no longer says an input can be deleted when the record names photos or files in it and holds no
+  copy of them (a Google Photos export, a mailbox read without `--attachments`): it says to keep it.
+  `import inbox clean --delete` keeps such an input too, and one imported by an earlier version until it
+  is imported again; `--to DIR` still moves it.
+- `add` on an export that needs the `stream` extra prints the line that adds it to this install (pipx, uv,
+  a clone), not a `pip install` that a pipx install does not see.
+- A scheduled run no longer holds the record while it waits on a source's server: it takes the writer lock
+  for each batch alone, so a long photo walk keeps neither another sync nor a signature waiting. One run at a
+  time reads a source.
+- `rollup countries`, `nights`, `flights`, `places` and `people` no longer parse every line of the
+  window: the stays come from the index and each reads only the kinds of line it quotes. `people drift`
+  reads the kept reading of the people, so a second run reads the last weeks only. On a million
+  synthetic lines: `rollup countries` 35 s to 7 s, `people drift` 21 s to 2 s. What they print is
+  unchanged.
+- The nearest airport within a radius over 100 km (the country of a night, a trip's city) is searched in
+  the cells the radius reaches, not the whole table; the answer is the same.
+- A stay's evidence is found without looking back by the record's longest span: one recording of
+  months no longer makes every stay of a long record test months of evidence. The counts are the same.
+- A day of thousands of calendar-shaped events (a bulk upload seen by the Drive adapter) folds without
+  normalising a title again for every pair; what is folded is the same.
+- Readings kept beside the index (`show progress`, people, places, promises) ask what was appended since
+  by seeking the new lines, not by walking a whole index of the record: `show progress` on four dense
+  years answers in about half the time.
+
 ## 1.3.2 — 2026-12-18
 
 ### Fixed
