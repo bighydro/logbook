@@ -122,16 +122,17 @@ def test_repair_index_does_not_mend_it_and_the_record_never_holds_1_2_2(
 ) -> None:
     """The procedure recovery.md gave before: rebuild the index, then append. The rebuilt index held seq 2
     under a logbook.json that said seq 1, the next append wrote a second seq 2 and the index refused it.
-    Now the append refuses; and `repair tail` after that rebuild sees an index that already holds the
-    tail and builds it again rather than inserting seq 2 twice."""
+    Now the rebuild reads in chain order up to the seq `logbook.json` names and no further (#522: in
+    batches, each a prefix of the record), so it holds seq 1 only; the append refuses; and `repair tail`
+    extends that index by the tail rather than inserting seq 2 twice."""
     lb = lagging
-    assert lb.index_rebuild() == 2
+    assert lb.index_rebuild() == 1, "never past logbook.json"
     with pytest.raises(TailAhead):
         lb.append(**_note(2))
     assert _seqs(lb) == [1, 2]
     code, out, err = _cli(capsys, "repair", "tail")
     assert code == 0, err
-    assert "index rebuilt, 2 lines" in out and "valid — 2 lines" in out
+    assert "index extended by 1 line" in out and "valid — 2 lines" in out
     assert lb.append(**_note(2))["seq"] == 3 and _seqs(lb) == [1, 2, 3]
     assert lb.verify()[2] == []
 

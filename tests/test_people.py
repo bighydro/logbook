@@ -202,6 +202,7 @@ def test_people_reads_through_the_index_and_never_sweeps_the_files(
     monkeypatch.setattr(Logbook, "lines", scan)
     monkeypatch.setattr(Logbook, "lines_unsorted", scan)
     monkeypatch.setattr(Logbook, "located_lines", scan)
+    monkeypatch.setattr(Logbook, "located_after", scan)  # a build of the index, from any line
     monkeypatch.setattr(Index, "between", scan)
     monkeypatch.setattr(Index, "day", scan)
     assert len(_json(capsys, "people")["people"]) == 11

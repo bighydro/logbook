@@ -206,7 +206,7 @@ def test_show_with_a_current_index_does_not_scan_the_files(
     with lb.index():
         pass
     calls: list[str] = []
-    for name in ("files", "lines", "lines_unsorted", "located_lines"):
+    for name in ("files", "lines", "lines_unsorted", "located_lines", "located_after"):
         original = getattr(Logbook, name)
 
         def counting(self: Logbook, *a: Any, _name: str = name, _original: Any = original, **kw: Any) -> Any:
