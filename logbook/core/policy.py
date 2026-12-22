@@ -73,6 +73,7 @@ HEARD_DESTINATION = "heard"  # `sync heard`'s fetches: each tells a transcript's
 FETCH = "fetch"  # the `heard` entry's switch: true lets `sync heard` fetch a feed's transcript
 PROMISE_JUDGE_DESTINATION = "promise_judge"  # `promises --judge --engine endpoint`: the owner's model
 NOTION_DESTINATION = "notion"  # `logbook export notion`: the record's facts for the owner's Notion
+HONCHO_DESTINATION = "honcho"  # `logbook export honcho`: what a self-hosted Honcho may read about people
 INCLUDE_UNSIGNED = "include_unsigned"  # an entry's optional key: `--include-unsigned` may lift the gate
 MODEL = "model"  # an entry's optional key: the one model the destination is
 DEFAULT_POLICY: dict[str, Any] = {MCP_DESTINATION: {"max_tier": MCP_DEFAULT_TIER}}
@@ -93,6 +94,7 @@ RESERVED = (
     "chat",
     "phone",
     NOTION_DESTINATION,
+    HONCHO_DESTINATION,
     PROMISE_JUDGE_DESTINATION,
     "letter",
     "relationship",
@@ -538,6 +540,48 @@ def notion_entry(root: Path) -> Ceiling:
         raise PolicyError(
             f"{path}: the {NOTION_DESTINATION!r} entry expired on {found.until.isoformat()} and counts as"
             " max_tier 0, so nothing leaves for Notion; write a new until there or remove the entry"
+        )
+    return found
+
+
+def honcho_entry(root: Path) -> Ceiling:
+    """The `honcho` entry of the policy, held against today (`logbook export honcho`, #511): what a
+    self-hosted Honcho reads goes on to the model it reasons with, so the entry may never widen what
+    leaves. It must name `max_tier` 1 or 2: tier 3 is refused, as are `write` tools and
+    `include_unsigned`, and an entry past its `until` lets nothing leave. Each refusal is one sentence
+    that names the file and says what to write."""
+    path = policy_path(root)
+    entry = read(root).get(HONCHO_DESTINATION)
+    shape = (
+        f'{{"{HONCHO_DESTINATION}": {{"max_tier": 2, "until": "YYYY-MM-DD",'
+        ' "model": "<the model Honcho uses>"}}'
+    )
+    if entry is None:
+        raise PolicyError(
+            f"{path} names no {HONCHO_DESTINATION!r} entry, so nothing leaves for Honcho; add {shape}"
+        )
+    if not isinstance(entry, dict) or entry.get("max_tier") not in TIERS:
+        raise PolicyError(f"{path}: {HONCHO_DESTINATION!r} must be {shape}")
+    if entry.get("max_tier") == 3:
+        raise PolicyError(
+            f"{path}: the {HONCHO_DESTINATION!r} entry says max_tier 3, and tier 3 never leaves for Honcho,"
+            " which sends what it reads to a model; write max_tier 1 or 2"
+        )
+    if entry.get(WRITE):
+        raise PolicyError(
+            f"{path}: the {HONCHO_DESTINATION!r} entry names write tools; Honcho writes nothing to the"
+            f" record, remove {WRITE!r}"
+        )
+    if entry.get(INCLUDE_UNSIGNED) is True:
+        raise PolicyError(
+            f"{path}: the {HONCHO_DESTINATION!r} entry says {INCLUDE_UNSIGNED}; only signed days leave for"
+            f" Honcho, remove {INCLUDE_UNSIGNED!r}"
+        )
+    found = _entry(path, HONCHO_DESTINATION, entry, today())
+    if found.expired and found.until is not None:
+        raise PolicyError(
+            f"{path}: the {HONCHO_DESTINATION!r} entry expired on {found.until.isoformat()} and counts as"
+            " max_tier 0, so nothing leaves for Honcho; write a new until there or remove the entry"
         )
     return found
 
