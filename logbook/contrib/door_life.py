@@ -832,7 +832,8 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     b = bounds(site.lb.meta, rec.first_day, today)
     v = view(params, today, b)
     parts = [
-        f'<div class="door-life">\n<h1>Life</h1>\n{_signed_html(site)}',
+        '<div class="door-life">\n<h1>Life</h1>\n',
+        _signed_html(site),
         f'<p class="voyage">{_a(site, "The voyage", "/life/voyage", cls="pill")}'
         " your whole path as one line</p>\n",
         '<div class="top">\n',
