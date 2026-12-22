@@ -71,10 +71,12 @@ class Reads:
             mp.setattr(Logbook, name, swept)
         after = Logbook.located_after
 
-        def caught_up(lb: Logbook, seq: int) -> Any:  # the months past the index's last line: never all
+        def caught_up(
+            lb: Logbook, seq: int, until: int | None = None
+        ) -> Any:  # the months past the index's last line: never all
             if seq == 0:
                 swept()
-            return after(lb, seq)
+            return after(lb, seq, until)
 
         mp.setattr(Logbook, "located_after", caught_up)
 

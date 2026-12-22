@@ -291,9 +291,10 @@ def _run_all(
 ) -> tuple[list[last_run.Source], bool]:
     """`sync --all`'s run: every source in order, each printing as a single run prints, and one
     `Source` per source with its result and the lines it appended (the record's `seq` before and
-    after it). The second value is whether a Ctrl-C ended the run. `bound` is the window a source's
-    first scheduled run reads (`logbook.contrib.first_run`), given by `sync --scheduled` alone: `sync
-    --all` by hand passes none, and every source starts where it always did."""
+    after it). The second value is whether a Ctrl-C ended the run. A stop asked for (SIGTERM during the
+    close, `stopping`) ends the source at its next checkpoint, `stopped`, and starts no other. `bound` is the
+    window a source's first scheduled run reads (`logbook.contrib.first_run`), given by `sync
+    --scheduled` alone: `sync --all` by hand passes none, and every source starts where it always did."""
     from ..contrib import adapters
 
     if a.name is not None:
@@ -321,7 +322,7 @@ def _run_all(
     interrupted = False
     for adapter in live:
         name = adapter.NAME
-        if interrupted:
+        if interrupted or stopping.requested():
             results.append(last_run.Source(name, "not run", 0))
             continue
         if name in disabled:
@@ -338,6 +339,9 @@ def _run_all(
         try:
             one = {**vars(a), "name": name, "all": False, "scheduled": False, "first_run": bound}
             _sync_source(argparse.Namespace(**one))
+        except stopping.Stopped:
+            results.append(last_run.Source(name, "stopped", max(0, int(lb.meta["seq"]) - before)))
+            continue
         except SystemExit as e:
             status = e.code if isinstance(e.code, int) else 1
         except Exception as e:

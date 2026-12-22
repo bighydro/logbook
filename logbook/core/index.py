@@ -184,6 +184,7 @@ INSERT_OBSERVED = (
     f" VALUES ({', '.join('?' * len(OBSERVED_COLUMNS))})"
 )
 INDEX_KEY = "index_key"  # meta: the blinding key, sealed to the recipients (RFC 0029 §8)
+UNFINISHED = "unfinished"  # meta: a build from the first line that has not reached the head yet
 INSERT = "INSERT INTO lines VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 INSERT_TEXT = f"INSERT INTO {SEARCH} (rowid, body, kind, tier, day) VALUES (?, ?, ?, ?, ?)"
 
@@ -565,6 +566,15 @@ class Index:
         stored.pop(INDEX_KEY, None)
         return stored == self._meta_of(meta, opened=bool(self.lb.identities))
 
+    def unfinished(self) -> bool:
+        """Whether a build from the first line has not reached the head it was started for: a prefix of the
+        record that may be nearly nothing of it. Not to be read as it stands, writer or not (a writer's own
+        gap is a batch at most); whoever opens it goes on with the build."""
+        try:
+            return self.db.execute("SELECT 1 FROM meta WHERE key = ?", (UNFINISHED,)).fetchone() is not None
+        except sqlite3.DatabaseError:
+            return False
+
     def indexed(self) -> tuple[int, str]:
         """The seq and head of the last line the index holds: what a reader of it reads up to."""
         try:
@@ -581,6 +591,7 @@ class Index:
         try:
             stored = dict(self.db.execute("SELECT key, value FROM meta"))
             stored.pop(INDEX_KEY, None)
+            stored.pop(UNFINISHED, None)
             wanted = self._meta_of(meta, opened=bool(self.lb.identities))
             rest = {k: v for k, v in stored.items() if k not in ("head", "seq")}
             return rest == {k: v for k, v in wanted.items() if k not in ("head", "seq")} and int(
@@ -607,7 +618,7 @@ class Index:
             found["opened"] = "true" if opened else "false"
         return found
 
-    def _set_meta(self, meta: dict[str, Any]) -> None:
+    def _set_meta(self, meta: dict[str, Any], unfinished: bool = False) -> None:
         key = self._key_sealed(meta)
         self.db.execute("DELETE FROM meta")
         self.db.executemany(
@@ -615,6 +626,8 @@ class Index:
         )
         if key is not None:
             self.db.execute("INSERT INTO meta VALUES (?, ?)", (INDEX_KEY, key))
+        if unfinished:
+            self.db.execute("INSERT INTO meta VALUES (?, 'true')", (UNFINISHED,))
 
     # -- sealed lines (RFC 0029 §8) ----------------------------------------------------------------
     def _key_sealed(self, meta: dict[str, Any]) -> str | None:
@@ -699,7 +712,9 @@ class Index:
             self._begin_rebuild(wait_for_writer=not unless_current)
             try:
                 meta = self.lb.meta  # read under the lock
-                if unless_current and (self.matches(meta) or (self.behind(meta) and self.lb.writing())):
+                if unless_current and (
+                    self.matches(meta) or (self.behind(meta) and not self.unfinished() and self.lb.writing())
+                ):
                     self.db.execute("ROLLBACK")
                     return 0
                 if unless_current and self.behind(meta):  # a prefix of the record: from its last line on
@@ -718,7 +733,8 @@ class Index:
                 ):
                     self.db.execute(statement)
                 self._observed_schema()
-                self._set_meta({**meta, "seq": 0, "head": GENESIS})  # the right shape, holding nothing yet
+                # the right shape, holding nothing yet, and said to be unfinished until it holds the head
+                self._set_meta({**meta, "seq": 0, "head": GENESIS}, unfinished=int(meta["seq"]) > 0)
                 self.db.execute("COMMIT")
             except BaseException:
                 if self._db is not None and self.db.in_transaction:
@@ -732,8 +748,11 @@ class Index:
         `logbook.json` names, in batches: each its own transaction (`begin_write`, the rows, `meta` naming
         the batch's last line, COMMIT), `BATCH_LINES` lines or `BATCH_S` seconds at most. The lines come
         from `Logbook.located_after`, the month files whose last line is past the index's, in chain
-        order: what a few new lines cost is the months they went to, not the record. After each commit a
-        stop asked for (SIGTERM, `stopping`) ends it there; the next reader goes on from that line.
+        order: what a few new lines cost is the months they went to, not the record. One pass gives the
+        lines up to the head it was opened under and no further (`until`); lines appended meanwhile, by
+        another process between two batches, are a pass of their own, opened after them, so none that went
+        to a month the first pass had read is left out of an index that says it is current. After each
+        commit a stop asked for (SIGTERM, `stopping`) ends it there; the next reader goes on from that line.
         Returns the lines added; None when the index stopped being one this can bring forward (another
         zone, schema or set of recipients was written meanwhile): the caller builds it from the first.
         Under `building`, which the caller holds."""
@@ -741,9 +760,7 @@ class Index:
 
         n, started = 0, time.monotonic()
         source: Iterator[Located] | None = None
-        fresh = False
-        pending: Located | None = None
-        at = -1  # the seq the source was opened after
+        at = upto = -1  # the seq the source has given, and the head it was opened under
         while True:
             self.begin_write()
             try:
@@ -755,23 +772,20 @@ class Index:
                     self.db.execute("ROLLBACK")
                     return None
                 seq, _head = self.indexed()
-                fresh = source is None or seq != at
-                if source is None or fresh:
-                    source, pending, at = iter(self.lb.located_after(seq)), None, seq
                 target = int(meta["seq"])
+                building = self.unfinished()
+                fresh = source is None or seq != at or at >= upto
+                if source is None or fresh:
+                    source, at, upto = iter(self.lb.located_after(seq, target)), seq, target
                 rows: list[Row] = []
                 texts: list[TextRow] = []
                 last: Line | None = None
                 began = time.monotonic()
                 while True:  # at least one line, then up to `BATCH_LINES` lines or `BATCH_S` seconds
-                    found = pending if pending is not None else next(source, None)
-                    pending = None
+                    found = next(source, None)
                     if found is None:
                         break
                     file, offset, line = found
-                    if int(line["seq"]) > target:  # appended after `logbook.json` was read: the next batch's
-                        pending = found
-                        break
                     line_row, words = self.rows_of(line, meta, file, offset)
                     rows.append(line_row)
                     if words is not None:
@@ -784,19 +798,19 @@ class Index:
                         break
                 if last is None:
                     self.db.execute("ROLLBACK")
-                    if pending is not None:  # its seq is past the head read: `logbook.json` comes next
-                        time.sleep(REBUILD_POLL_S)
-                    if pending is None:  # read to the end: a line appended since went to a month not read
-                        if fresh:
-                            raise RuntimeError(
-                                f"{self.lb.meta_path} names seq {target}, the files end at seq {seq}: the"
-                                " files are behind logbook.json; run `logbook verify`"
-                            )
-                        source = None
+                    if fresh:
+                        raise RuntimeError(
+                            f"{self.lb.meta_path} names seq {target}, the files end at seq {seq}: the"
+                            " files are behind logbook.json; run `logbook verify`"
+                        )
+                    source = None  # short of the head it was opened under: looked at once more, afresh
                     continue
                 self.db.executemany(INSERT, rows)
                 self.db.executemany(INSERT_TEXT, texts)
-                self._set_meta({**meta, "seq": int(last["seq"]), "head": str(last["hash"])})
+                self._set_meta(
+                    {**meta, "seq": int(last["seq"]), "head": str(last["hash"])},
+                    unfinished=building and int(last["seq"]) < target,
+                )
                 self.db.execute("COMMIT")
                 at = int(last["seq"])
             except BaseException:
@@ -928,7 +942,8 @@ class Index:
             )
             self.db.execute("COMMIT")
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self._db is not None and self.db.in_transaction:  # SQLite may have ended it itself
+                self.db.execute("ROLLBACK")
             raise
 
     def observed(self, kind: str) -> list[dict[str, Any]]:
@@ -938,16 +953,26 @@ class Index:
         )
         return [dict(zip(OBSERVED_COLUMNS, row, strict=True)) for row in cursor.fetchall()]
 
-    def add(self, rows: Iterable[Row], meta: dict[str, Any], texts: Iterable[TextRow] = ()) -> None:
+    def add(self, rows: Iterable[Row], meta: dict[str, Any], texts: Iterable[TextRow] = ()) -> bool:
         """Lines just appended, the search rows of those that carry words (`text_row`), and the
         head they brought logbook.json to. Inside the write transaction the caller holds when it
         holds one (`begin_write`: an append keeps the index from its look to here), else in its own.
         Its COMMIT waits for readers still inside a statement (SQLite's busy timeout, `BUSY_TIMEOUT_S`)
         and is tried again `COMMIT_TRIES` times before it gives up: a long reading elsewhere makes an
-        append wait, never fail at once (18 Dec 2026: `people merge` against the close's workers)."""
+        append wait, never fail at once (18 Dec 2026: `people merge` against the close's workers).
+
+        Whether it took them. Under the write lock it looks first: the index must end at the line just
+        before these (`_ends_before`). Another process may have made it again since this one last looked (a
+        sync holds its connection from its first batch to its last): taken then, these lines would stand
+        after a gap under a `meta` that says there is none, for good. It is left as it is, behind or already
+        holding them, and the next reader brings it forward."""
+        rows = list(rows)
         if not self.db.in_transaction:
             self.begin_write()  # never a deferred BEGIN: see `store_observed`
         try:
+            if not self._ends_before(len(rows), meta):
+                self.db.execute("ROLLBACK")
+                return False
             self.db.executemany(INSERT, rows)
             self.db.executemany(INSERT_TEXT, texts)
             self._set_meta(meta)
@@ -962,6 +987,23 @@ class Index:
             if self.db.in_transaction:
                 self.db.execute("ROLLBACK")
             raise
+        return True
+
+    def _ends_before(self, lines: int, meta: dict[str, Any]) -> bool:
+        """Whether this is the index `meta` asks for, short of exactly its last `lines` lines, and blinded
+        under the key this connection blinds with: one made again elsewhere has a key of its own, and rows
+        blinded under another would never be found again."""
+        if not self.behind(meta) or self.indexed()[0] != int(meta["seq"]) - lines:
+            return False
+        if self._key is None:
+            return True
+        found = self.db.execute("SELECT value FROM meta WHERE key = ?", (INDEX_KEY,)).fetchone()
+        if found is None:
+            return False
+        try:
+            return sealing.open_index_key(str(found[0]), self.lb.identities) == self._key
+        except (sealing.SealError, ValueError):
+            return False
 
     # -- reading: the index says where, the files say what ------------------------------------
     def day(self, day_local: str) -> list[Line]:
@@ -1582,6 +1624,22 @@ class Index:
         ).fetchall()
         self.db.execute("DELETE FROM batch")
         return {(str(source), str(raw_id)) for source, raw_id in found}
+
+    def existing_at(
+        self, keys: Iterable[tuple[str, str]], meta: dict[str, Any]
+    ) -> set[tuple[str, str]] | None:
+        """`existing`, asked of the index as it is at `meta`'s head, in one read transaction; None when it
+        is not there (behind, unfinished, or made again for another shape). The blinding key is read again:
+        an index made again since has another."""
+        self.db.execute("BEGIN")
+        try:
+            if not self.matches(meta):
+                return None
+            self._key = None
+            return self.existing(keys)
+        finally:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
 
     def lines_of(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], Line]:
         """The line with each of these (source, raw_id) keys, read from the files, for the keys the

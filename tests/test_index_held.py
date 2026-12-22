@@ -348,9 +348,9 @@ def test_a_rebuild_waits_for_another_writer_and_looks_again_before_it_builds(
     passes: list[int] = []
     located = Logbook.located_after
 
-    def counted(self: Logbook, after: int) -> Any:
+    def counted(self: Logbook, after: int, until: int | None = None) -> Any:
         passes.append(1)
-        return located(self, after)
+        return located(self, after, until)
 
     holder = _made_current_by_another(lb)
     monkeypatch.setattr(Logbook, "located_after", counted)
@@ -462,9 +462,9 @@ def _passes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     began: list[float] = []
     located = Logbook.located_after
 
-    def counted(self: Logbook, after: int) -> Any:
+    def counted(self: Logbook, after: int, until: int | None = None) -> Any:
         began.append(time.monotonic())
-        return located(self, after)
+        return located(self, after, until)
 
     monkeypatch.setattr(Logbook, "located_after", counted)
     return began

@@ -21,6 +21,7 @@ from ..core import attachments, day_start, health, policy, repair, sealing, voic
 from ..core.store import (
     IDENTITY_NEEDED,
     INDEX_EXTENDED,
+    INDEX_LEFT,
     INDEX_NONE,
     INDEX_REBUILT,
     TAIL_LISTED,
@@ -250,6 +251,11 @@ def _describe_tail(report: TailReport) -> Iterator[str]:
         INDEX_EXTENDED: ("extend the index by", "index extended by", _plural(report.indexed, "line")),
         INDEX_REBUILT: ("rebuild the index,", "index rebuilt,", _plural(report.indexed, "line")),
         INDEX_NONE: ("build no index", "no index", "(there is none; the next reader builds it)"),
+        INDEX_LEFT: (
+            "leave the index",
+            "index left as it was",
+            "(another command holds it; the next reader brings it forward)",
+        ),
     }[report.index]
     if report.dry_run:
         yield f"would set logbook.json to seq={seq} head={head[:12]}…, and {index[0]} {index[2]}"

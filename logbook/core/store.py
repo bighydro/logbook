@@ -25,7 +25,7 @@ from pathlib import Path, PurePath
 from typing import IO, Any, BinaryIO, NamedTuple, TextIO
 
 from .. import FORMAT, PREVIOUS_FORMAT
-from . import attachments, cancel, policy, sealing
+from . import attachments, cancel, policy, sealing, stopping
 from .chain import (
     CONTENT_FIELDS,
     ENVELOPE_FIELDS,
@@ -151,6 +151,7 @@ NOT_A_LAG = (
 INDEX_EXTENDED = "extended"  # `repair tail`: the index was current and took the tail lines
 INDEX_REBUILT = "rebuilt"  # it was there and stale, and was built again from the files
 INDEX_NONE = "none"  # there was none; the next reader builds it
+INDEX_LEFT = "left"  # another process held it past every wait: the next reader brings it forward
 TAIL_CHUNK = 1 << 16  # bytes read from the end of a month file at a time, for its last line
 TAIL_LISTED = 20  # `repair tail` lists this many tail lines; the rest are counted
 
@@ -216,7 +217,7 @@ class TailReport:
     was: tuple[int, str]  # logbook.json's (seq, head) before
     tail: tuple[TailLine, ...]  # every line past it, in seq order, each verified; empty: nothing to repair
     dry_run: bool
-    index: str  # INDEX_EXTENDED, INDEX_REBUILT or INDEX_NONE: what was done to the index, or would be
+    index: str  # INDEX_EXTENDED, _REBUILT, _NONE or _LEFT: what was done to the index, or would be
     indexed: int  # lines the index was extended by, or holds after a rebuild
 
     @property
@@ -559,14 +560,21 @@ class Logbook:
                     if raw.strip():
                         yield self._parse(f, n, raw)
 
-    def located_after(self, after: int) -> Iterator[Located]:
+    def located_after(self, after: int, until: int | None = None) -> Iterator[Located]:
         """Every line past seq `after`, with its file (relative to the root) and byte offset, in chain
         order (by seq): a merge of the month files whose last line is past `after`, as `lines` merges
         them all. What an index that holds the record up to `after` reads to catch up (`Index.catch_up`):
         the months the new lines went to, never the whole record, unless `after` is 0. A month file whose
         last line is at or before `after` is not read. A file whose lines are not in seq order raises
-        UnsortedFile, a line that is not one ValueError naming it, as `lines` does."""
+        UnsortedFile, a line that is not one ValueError naming it, as `lines` does.
+
+        With `until` (the seq `logbook.json` named before this was asked), no line past it is given: each
+        file ends at the first one. A month file is chosen, and read to its end, once, so of the lines a
+        writer appends meanwhile some would be given and some not (one to a month already read, or not
+        chosen); up to `until` every line was on disk before, so none is missed. A last line still being
+        written past `until` is no error either: it is raised only when a line up to `until` is missing."""
         files = self.files()
+        torn: list[ValueError] = []  # last lines without their newline that do not parse (`until` only)
         if after > 0:
             kept: list[Path] = []
             for path in files:
@@ -576,6 +584,9 @@ class Logbook:
                 try:
                     last = parse_line(found[1])
                 except ValueError:
+                    if until is not None and not found[1].endswith(b"\n"):
+                        kept.append(path)  # being written now, or cut by a crash: read, and judged below
+                        continue
                     last = self._parse(path, _line_number(path, found[0]), found[1])  # raises, naming it
                 if _seq_of(last) > after:
                     kept.append(path)
@@ -600,12 +611,20 @@ class Logbook:
                     offsets[file_no] += len(raw)
                     if not raw.strip():
                         continue
-                    line = self._parse(f, counts[file_no], raw)
+                    try:
+                        line = self._parse(f, counts[file_no], raw)
+                    except ValueError as e:
+                        if until is None or raw.endswith(b"\n"):
+                            raise
+                        torn.append(e)
+                        return
                     seq = _seq_of(line)
                     if seq < previous:
                         raise UnsortedFile(
                             f"{self._relative(f)} line {counts[file_no]}: seq {seq} after {previous}"
                         )
+                    if until is not None and seq > until:
+                        return
                     if seq <= after:
                         previous = seq
                         continue
@@ -614,10 +633,16 @@ class Logbook:
 
             for file_no in range(len(files)):
                 advance(file_no, 0)
+            given = after
             while heap:
                 seq, file_no, offset, line = heapq.heappop(heap)
+                if torn and seq > given + 1:  # the line missing here is the one cut short
+                    raise torn[0]
+                given = seq
                 yield self._relative(files[file_no]), offset, line
                 advance(file_no, seq)
+            if torn and until is not None and given < until:
+                raise torn[0]
 
     def located_lines(self) -> Iterator[Located]:
         """Every line with its file (relative to the root) and byte offset, streamed in file order."""
@@ -637,13 +662,15 @@ class Logbook:
         nothing; `logbook index` is the command that shows progress. A reader never rebuilds it
         from under a writer: while one holds the lock (`writing`) and the index is only behind
         (`Index.behind`: a writer between logbook.json and the index), it is read as it stands, the
-        record up to the last line it holds (`Index.indexed`), and the writer brings it forward. Nor
+        record up to the last line it holds (`Index.indexed`), and the writer brings it forward; but one
+        whose build from the first line has not reached the head yet (`Index.unfinished`) is finished
+        first, writer or not: read as it stands it would say the record is nearly empty. Nor
         under another writer of the file (a rebuild in another process): the rebuild waits for it and
         looks again (`Index.rebuild`, `unless_current`), so an index that writer made current is read."""
         idx = Index.open(self)
         meta = self.meta
         if not idx.matches(meta):
-            if idx.behind(meta) and self.writing():
+            if idx.behind(meta) and not idx.unfinished() and self.writing():
                 return idx
             try:
                 idx.rebuild(unless_current=True)
@@ -890,17 +917,24 @@ class Logbook:
             self._save_meta(meta)  # then logbook.json, then the index: a crash leaves at most the files ahead
             if idx is not None:
                 line_row, words = idx.rows_of(line, meta, self._relative(path), offset)
-                try:
-                    idx.add([line_row], meta, [] if words is None else [words])
-                except sqlite3.OperationalError as e:
-                    if not index_held(e):
-                        raise
-                    # the line is in the record and logbook.json names it; the index, held by readers
-                    # past every wait, stays one line behind and the next reader brings it forward
+                self._extend(idx, [line_row], meta, [] if words is None else [words])
         finally:
             if idx is not None:
                 idx.close()
         return line
+
+    @staticmethod
+    def _extend(idx: Index, rows: list[Row], meta: dict[str, Any], texts: list[TextRow]) -> bool:
+        """`Index.add`, for lines already in the record and named by `logbook.json`: an index held by
+        others past every wait is no failure of the append. It stays behind, a prefix of the record, and
+        the next reader (or the next batch's look, `_there_already`) brings it forward. Whether it
+        took them."""
+        try:
+            return idx.add(rows, meta, texts)
+        except sqlite3.OperationalError as e:
+            if not index_held(e):
+                raise
+            return False
 
     def _files_tail(self) -> FileTail | None:
         """The last line of the files: the highest seq among the last line of every month file, with its
@@ -979,14 +1013,20 @@ class Logbook:
                 meta["seq"], meta["head"] = tail[-1].seq, tail[-1].hash
                 self._save_meta(meta)  # the files were first; then logbook.json; the index last (SPEC §3)
                 if idx is not None:
-                    idx.add(rows, meta, texts)
-                    return TailReport(was, tail, False, INDEX_EXTENDED, len(rows))
+                    if self._extend(idx, rows, meta, texts):
+                        return TailReport(was, tail, False, INDEX_EXTENDED, len(rows))
+                    return TailReport(was, tail, False, INDEX_LEFT, 0)
             finally:
                 if idx is not None:
                     idx.close()
             if state == INDEX_REBUILT:
                 with Index.open(self) as fresh:
-                    return TailReport(was, tail, False, INDEX_REBUILT, fresh.rebuild())
+                    try:
+                        return TailReport(was, tail, False, INDEX_REBUILT, fresh.rebuild())
+                    except sqlite3.OperationalError as e:
+                        if not index_held(e):
+                            raise
+                        return TailReport(was, tail, False, INDEX_LEFT, 0)
             return TailReport(was, tail, False, INDEX_NONE, 0)
 
     def _tail_places(
@@ -1153,7 +1193,12 @@ class Logbook:
         last checkpoint, so the walk that produces the drafts is inside it. Before every batch is
         written, `logbook.json` is read again and must still name the head the batch was computed
         from; when it does not (a writer that did not hold the lock moved it), HeadMoved is raised
-        and nothing of the batch reaches the files (#234)."""
+        and nothing of the batch reaches the files (#234).
+
+        The index is asked what is there already only while it holds the record up to the batch
+        (`_there_already`): another process may have made it again since the last checkpoint, and an
+        index short of the record would let a line in twice. A stop asked for (SIGTERM, `stopping`) is
+        met before the next draft is taken: what was taken is written, then `Stopped` is raised."""
         with self.writer():
             return self._append_many(drafts, progress, skipped, committed)
 
@@ -1199,7 +1244,7 @@ class Logbook:
             if (meta["seq"], meta["head"]) != (seq, head):
                 meta["seq"], meta["head"] = seq, head
                 self._save_meta(meta)  # then logbook.json, then the index: a crash leaves the files ahead
-                idx.add(rows, meta, texts)
+                self._extend(idx, rows, meta, texts)
 
         try:
             while True:
@@ -1207,7 +1252,7 @@ class Logbook:
                 taken += len(batch)
                 self._require_identity(int(d.get("tier", 0)) for d in batch if isinstance(d.get("tier"), int))
                 keys = {key for d in batch if (key := dedupe_key(d)) is not None}
-                found = idx.existing(keys) if keys else set()
+                found = self._there_already(idx, keys, meta) if keys else set()
                 lines: list[tuple[Path, Line]] = []
                 for d in batch:
                     key = dedupe_key(d)
@@ -1233,6 +1278,19 @@ class Logbook:
         finally:
             idx.close()
         return n
+
+    def _there_already(
+        self, idx: Index, keys: set[tuple[str, str]], meta: dict[str, Any]
+    ) -> set[tuple[str, str]]:
+        """Which of `keys` the record has, up to the head `meta` names, for a writer about to append: from
+        the index when it is at that head, brought there first when it is not (another process built it
+        again, or it could not be extended at the last checkpoint). Never from an index short of it."""
+        while (found := idx.existing_at(keys, meta)) is None:
+            current = self.meta  # a writer that did not hold the lock moved the head: no index will match
+            if (current.get("seq"), current.get("head")) != (meta["seq"], meta["head"]):
+                raise HeadMoved(HEAD_MOVED.format(was=meta["seq"], now=current.get("seq")))
+            idx.rebuild(unless_current=True)
+        return found
 
     # -- migration -----------------------------------------------------------
     def migrate(self, progress: Callable[[int, float], None] | None = None) -> dict[str, Any]:
@@ -1866,6 +1924,7 @@ def _take(it: Iterator[dict[str, Any]], size: int) -> tuple[list[dict[str, Any]]
     batch: list[dict[str, Any]] = []
     try:
         for _ in range(size):
+            stopping.check("a sync checkpoint, every line taken so far written")
             batch.append(next(it))
     except StopIteration:
         pass

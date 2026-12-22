@@ -67,7 +67,8 @@ its `close` check warns when a close has run, or is running, longer than 60 minu
 
 SIGTERM (`kill <pid>`, or launchd and systemd stopping the job) no longer ends the close where it is. The
 first one asks for a stop; the stage in hand goes on to its next checkpoint (an index batch commits, a
-Library page is kept, a sync batch is written), then the close records where it stopped in
+Library page is kept, a sync's lines taken so far are written and no other source starts, a day's dream is
+done), then the close records where it stopped in
 `state/close.json`, says so in one line, and exits 143. The next close says `the last close was stopped
 at … in library (the index, at seq 2,140,000 of 2,301,447); going on from there` and does: the index
 from the last batch it committed, the Library from the pages its build kept, each source from its
@@ -82,7 +83,9 @@ process builds it at a time: `index.lock` beside it names the command and when i
 says `waiting for logbook sync --scheduled --close, running since …` and waits (with `--no-wait` it exits
 with that sentence instead), as a second writer of the record always has. Every connection to the index
 waits up to 60 seconds for another's lock, and an append that still meets a reader tries again; if the
-index stays held, the line is kept, the command succeeds, and the next reader brings the index forward.
+index stays held, the line is kept, the command succeeds, and the next reader brings the index forward. An
+index whose first build has not reached the end of the record says so in itself, and no command reads it
+before it does.
 
 The runs at 00:00, 12:00 and 18:00 never dream. If your day begins later than 06:00, the close still
 runs at 06:00: the catch-up drafts the days that have ended, and the one that has not waits for the

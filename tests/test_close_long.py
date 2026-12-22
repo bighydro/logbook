@@ -120,9 +120,9 @@ def _passes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     after: list[int] = []
     real = Logbook.located_after
 
-    def counted(self: Logbook, seq: int) -> Any:
+    def counted(self: Logbook, seq: int, until: int | None = None) -> Any:
         after.append(seq)
-        return real(self, seq)
+        return real(self, seq, until)
 
     monkeypatch.setattr(Logbook, "located_after", counted)
     return after

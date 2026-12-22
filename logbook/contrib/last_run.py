@@ -47,7 +47,7 @@ class LastRunError(ValueError):
 @dataclass(frozen=True)
 class Source:
     name: str
-    result: str  # `ok`, `failed (status N)`, `skipped (why)`, `not run`, `interrupted`
+    result: str  # `ok`, `failed (status N)`, `skipped (why)`, `not run`, `interrupted`, `stopped`
     lines: int
 
     @property

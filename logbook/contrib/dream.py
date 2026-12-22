@@ -105,6 +105,7 @@ from ..core import (
     resolve,
     signing,
     stays,
+    stopping,
 )
 from ..core import stars as starred
 from ..core.chain import Line
@@ -1605,6 +1606,7 @@ def catch_up(
     out: list[Outcome] = []
     with lb.writer():  # one holder for the whole run, as `sync` holds it: each day's head is its own
         for day in days_to_catch_up(today or date.today(), days):
+            stopping.check(f"the dream, before {day}")
             out.append(_catch_up_day(lb, day, found, env, transport))
     return out
 
