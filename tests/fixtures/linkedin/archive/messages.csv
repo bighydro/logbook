@@ -1,0 +1,13 @@
+CONVERSATION ID,CONVERSATION TITLE,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,SUBJECT,CONTENT,FOLDER,ATTACHMENTS,IS MESSAGE DRAFT,IS CONVERSATION DRAFT
+2-synthOla==,,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,Ola Nordmann,https://www.linkedin.com/in/ola-nordmann-example,2026-05-16 10:20:00 UTC,,"Takk! Jeg tar med fendere ⛵
+og kaffe.",INBOX,,No,No
+2-synthOla==,,Ola Nordmann,https://www.linkedin.com/in/ola-nordmann-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-16 10:15:03 UTC,Båten,"Hei Kari, båten er klar.",INBOX,,No,No
+2-synthOla==,,Ola Nordmann,https://www.linkedin.com/in/ola-nordmann-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-16 10:21:00 UTC,,ok,INBOX,,No,No
+2-synthOla==,,Ola Nordmann,https://www.linkedin.com/in/ola-nordmann-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-16 10:21:00 UTC,,ok,INBOX,,No,No
+2-synthOla==,,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,Ola Nordmann,https://www.linkedin.com/in/ola-nordmann-example,2026-05-16 11:00:00 UTC,,Not sent yet,INBOX,,Yes,No
+2-synthGroup==,Seilgjengen,Ingrid Berg,https://www.linkedin.com/in/ingrid-berg-example,"Kari Nordmann,Ola Nordmann","https://www.linkedin.com/in/kari-nordmann-example,https://www.linkedin.com/in/ola-nordmann-example",2026-05-17 08:00:00 UTC,,Regatta on Sunday?,INBOX,,No,No
+2-synthGroup==,Seilgjengen,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,"Ingrid Berg,Ola Nordmann","https://www.linkedin.com/in/ingrid-berg-example,https://www.linkedin.com/in/ola-nordmann-example",2026-05-17 08:05:00 UTC,,Yes!,INBOX,,No,No
+2-synthPer==,,Per Hansen,https://www.linkedin.com/in/per-hansen-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-18 09:00:00 UTC,,,ARCHIVE,https://files.example.org/chart.pdf?token=synthetic,No,No
+2-synthPer==,,Per Hansen,https://www.linkedin.com/in/per-hansen-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-18 09:01:00 UTC,,,ARCHIVE,,No,No
+2-synthPer==,,Per Hansen,https://www.linkedin.com/in/per-hansen-example,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,yesterday,,When was this?,ARCHIVE,,No,No
+2-synthGone==,,LinkedIn Member,,Kari Nordmann,https://www.linkedin.com/in/kari-nordmann-example,2026-05-19 07:30:00 UTC,,Hello from a closed account,INBOX,,No,No

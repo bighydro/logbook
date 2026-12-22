@@ -20,10 +20,11 @@ record's named places (`places.json`), for a source that positions a place by it
 `report: list[str]`, lines `logbook add` prints after the counts, for what a count cannot say (the
 names of the places `passages` could not position); or `owner_aliases`, the owner's `handles`,
 `emails` and `names` (`policy/owner.json`, its emails joined by `owner_emails` from `logbook.json`),
-for a source that marks the owner's own acts (`github`). A `run` that meets an input it does not
-read raises `Unreadable`, one sentence `add` says before exiting 2; an adapter whose input is a
-working copy rather than an export (`KEEPS_INPUT = True`: `github`'s clone) is never said to be
-deletable once imported.
+for a source that marks the owner's own acts (`github`); or `bridged(network, first_day, last_day)`, the
+record's message lines Beeper brought from that network, for an export of the same chats (`linkedin`).
+A `run` that meets an input it does not read raises `Unreadable`, one sentence `add` says before
+exiting 2; an adapter whose input is a working copy rather than an
+export (`KEEPS_INPUT = True`: `github`'s clone) is never said to be deletable once imported.
 
 A *live* adapter pulls from a service you run, and only when `logbook sync <NAME>` asks it to:
 
@@ -184,6 +185,7 @@ BUILT_IN = (  # generated from pyproject.toml by scripts/adapter_registry.py; ne
     "line",
     "twitter",
     "instagram",
+    "linkedin",
     "apple_books",
     "voice_memos",
     "apple_photos",
@@ -331,6 +333,7 @@ ALIASES = {  # `add flights <csv>` (RFC 0013); `add health`, `add calls`, … as
     "claude-export": "claude",  # `add claude-export <zip|folder>`: the Claude apps' data export
     "github-export": "github",  # `add github-export DIR`: a clone or an account export (the export's word)
     "instagram-export": "instagram",  # `add instagram-export <zip|folder>`: Meta's "Export your information"
+    "linkedin-export": "linkedin",  # `add linkedin-export <zip|folder>`: LinkedIn's "Get a copy of your data"
 }
 
 

@@ -1,0 +1,9 @@
+Notes:
+"When exporting your connection data, you may notice that some of the email addresses are missing. You will only see email addresses for connections who have allowed their connections to see or download their email address."
+
+First Name,Last Name,URL,Email Address,Company,Position,Connected On
+Ola,Nordmann,https://www.linkedin.com/in/ola-nordmann-example,ola.nordmann@example.org,Example Boats,Sailmaker,06 May 2026
+Ingrid,Berg,https://www.linkedin.com/in/ingrid-berg-example,,"Berg, Example & Co",Partner,6 May 2026
+Per,Hansen,https://www.linkedin.com/in/per-hansen-example,,,,14 Mar 2024
+Liv,Berg,https://www.linkedin.com/in/liv-berg-example,,,,someday
+,,,,,,01 Jan 2020
