@@ -71,7 +71,8 @@ read under), `night_before` and `night_after` (where, home or away, the referenc
 `all_day`, `timeline` (one entry per stay, move, stop or flight as the Day shows it, with its events,
 transcripts, mail threads, calls, photos as a count, keepers and who was there, confirmed and proposed,
 each with references and, for a canonical person, the `person` id; a stay or stop also its `place`, a
-named place's name or `place:<lat>,<lon>`), `unplaced`, `messages` (by counterpart: the count, the
+named place's name or `place:<lat>,<lon>`; past twelve Google Drive events an entry gives the first
+twelve and `drive`, the `count` of all), `unplaced` (the same, its count under `unplaced_drive`), `messages` (by counterpart: the count, the
 references, the texts and the counterpart's `person` id when the record resolves one; `agent` on a
 counterpart that is one of the owner's agents, `machine` on a text it wrote), `notes` (in full),
 `commitments`, `photos` (own camera first, then starred, each `ref`, `at`, `provenance`, `starred`),

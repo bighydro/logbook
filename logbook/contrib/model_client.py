@@ -14,7 +14,8 @@ variables and no code change.
 
 `complete` sends the messages once and, when the connection fails, times out or the server answers
 5xx or 429, once more after a short pause; a 4xx is the request's fault and is said at once, a 400
-about the temperature with what to set (it is never retried without one: the owner sets it). The
+about the temperature with what to set (it is never retried without one: the owner sets it), any other
+400 and a 413 with the size of the request, since a prompt too long is refused so. The
 answer is the first choice's content. `send` is the one place a connection is opened; the tests
 replace it with an in-process fake and never open one (`tests/test_dream.py`).
 
@@ -48,6 +49,7 @@ MAX_TEMPERATURE = 2
 NO_TEMPERATURE = "none"
 TEMPERATURE_HINT = f"set {TEMPERATURE_ENV}={NO_TEMPERATURE} for a model that takes no temperature"
 ERROR_BODY_LIMIT = 64 * 1024  # what of a refusal's body is read to see whether it is about the temperature
+SIZE_STATUSES = frozenset({400, 413})  # how a server says a prompt is too long for the model
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
@@ -146,6 +148,14 @@ def about_temperature(status: int, text: str) -> bool:
     return status == 400 and "temperature" in text.lower()
 
 
+def size_said(messages: Sequence[Mapping[str, str]]) -> str:
+    """What a refusal adds when the prompt may be too long: its size, estimated as the spend meter
+    estimates it (`spend.tokens_of`), and nothing of what it says."""
+    from .spend import tokens_of  # `spend` imports this module
+
+    return f"; the request was about {tokens_of(messages):,} tokens, which may be more than the model takes"
+
+
 def refusal_text(error: urllib.error.HTTPError) -> str:
     """The reason and the start of the body of a refusal, to look into; never said as it is."""
     try:
@@ -217,7 +227,10 @@ def complete(
             answer = post(endpoint.url, body, headers, timeout)
         except urllib.error.HTTPError as e:
             if e.code not in RETRY_STATUSES:
-                hint = f"; {TEMPERATURE_HINT}" if about_temperature(e.code, refusal_text(e)) else ""
+                if about_temperature(e.code, refusal_text(e)):
+                    hint = f"; {TEMPERATURE_HINT}"
+                else:
+                    hint = size_said(messages) if e.code in SIZE_STATUSES else ""
                 raise ModelError(f"the endpoint refused the request: HTTP {e.code} {e.reason}{hint}") from e
             last = f"HTTP {e.code} {e.reason}"
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
