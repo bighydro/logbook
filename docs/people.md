@@ -397,12 +397,14 @@ that is not this shape stops the run before anything is decided.
   `substack`, `e-junkie`, `greenvelope` or `mailchimp` as one of its parts: a notifier, relay or
   invitation service, which shows whoever acted as its name. With this class on, such a sender is not
   proposed at all ([not people](#not-people)); off, it is proposed and yours to decide.
-- `name-for-many`: an observed person proposed for `many` people or more: one address shown under many
-  names, as a network writes "Ola via Network" for each.
+- `name-for-many`: an observed person shown with the names of `many` people or more: one address shown
+  under many names, as a network writes "Ola via Network" for each. Names are counted, not entries: one
+  person in the record three times is `ambiguous`, never refused.
 - `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
   shared by whoever holds it.
-- `address-for-several`: an observed person proposed for two people or more whose names are not one
-  name.
+- `address-for-several`: an observed person shown with the names of two people or more whose names are
+  not one name. Somebody the address could spell but no name shown names does not count: `slunde@` shown
+  as Sara Lunde is Sara's, whether or not the record knows a Siri Lunde.
 
 **Yes**, comparing the shown names with the person's label, case, accents and umlaut spelling aside
 (`ö` is `oe` and `o`, `ü` is `ue` and `u`, `ø` is `oe` and `o`, `å` is `aa` and `a`, `ß` is `ss`):
@@ -421,14 +423,36 @@ The queue proposes these pairs in the first place: a shown name with a middle na
 an address that spells a name (`+20`, `astrid.bakke@… spells Astrid Bakke`, with no name shown at all) and
 a work address (`+30`, `work address liv@… beside liv.berg@…`) are evidence of their own.
 
-**For you**: an observed person two yeses would place with two people (two people of one name:
+**For you**: a yes that a name shown contradicts (`other-name`: `Stian Lunde` writing from `slunde@`, which
+spells Sara Lunde; Liv Hansen at `liv@` beside `liv.berg@`; an address both Sara and Stian write from); an
+observed person two yeses would place with two people (two people of one name:
 `ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first, and the rules
-decide it once they are one), a Google contact's new person (`contact`), a pair whose accepted line you
-retracted with [`people detach`](#detach) (`detached`: no rule accepts it again), and everything no rule
-speaks for (`none`).
+decide it once they are one), a Google contact's new person (`contact`), a pair whose line you
+took back, a yes or a no, with [`people detach`](#detach) or [`--undo-auto`](#undo-what-the-rules-wrote)
+(`detached`: no rule decides it again), and everything no rule speaks for (`none`).
 
 The 06:00 close reads the queue once a day ([built ahead](#built-ahead)); once `policy/review.json`
 exists, it also places by it, as `--auto` would.
+
+### Undo what the rules wrote
+
+Every line a rule writes names the rule in `extra.rule` (`same-name`, `address-for-several`, …); a line
+you decided yourself has none. So the two can be told apart, and one command takes the rules' back:
+
+```bash
+logbook people review --undo-auto --since 2026-06-18 --dry-run   # how many; nothing written
+logbook people review --undo-auto --since 2026-06-18             # take them back
+```
+
+```
+took back 18 placements and 6 refusals the rules wrote since 2026-06-18: 24 lines; they are yours to decide now in `people review`, and no rule decides them again
+```
+
+It writes one retraction (RFC 0003) per standing line a rule wrote on that day of the record or later, by
+`--auto` or by the 06:00 close, and deletes nothing. What you accepted, rejected or merged stands, and so
+does an address you have placed since. People made by `--create-above` stay too: that is a command you gave,
+and `people detach` undoes one. The close goes on placing new people by the rules; delete
+`policy/review.json`, or switch a class off in it, to stop that.
 
 ### Not people
 
@@ -459,7 +483,10 @@ a random sample of 1, to check:
 `--auto`, `--create-above` or `people merge` wrote: one retraction (RFC 0003) of the line standing for
 the identifier (an address, a `+` number or `kind:value`). The line it superseded stands again, if any:
 a merged person's address is theirs again. With `--from NAME` (a label or an entity id) the identifier
-must be that person's now, or nothing is written. No rule accepts a detached pair again.
+must be that person's now, or nothing is written. No rule decides a detached pair again.
+
+An identifier no line places, but a no refused for somebody, has that refusal taken back instead, so it is
+proposed to you again; refused for several people, `--from NAME` says whose.
 
 ```
 detached liv@example.org from Liv Berg: 1 line (seq 4120); nobody's now, and no rule places it again

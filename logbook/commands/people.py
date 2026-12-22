@@ -37,7 +37,7 @@ DETACH = "detach"  # `people detach IDENTIFIER [--from NAME]`: one line that und
 TIDY = "tidy"  # `people tidy [--dry-run | --move ID... | --name]`: what is no person, or has no name
 MERGE_FLAGS = ("propose", "apply", "pair", "export_review", "apply_review")
 DOCUMENT_FLAGS = ("export_review", "apply_review")  # merge's file, and review's: the queue as a document
-REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google", "auto", "create_above")
+REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google", "auto", "create_above", "undo_auto")
 DRIFT_FLAGS = ("min_days", "quiet_days", "show")
 NEARBY_FLAGS = ("journey", "days", "radius")
 MAIL_FLAGS = ("since", "until")
@@ -194,6 +194,12 @@ def people_arguments(sub: Subparsers) -> None:
         " --reject write; what no rule decides stays for you",
     )
     s.add_argument(
+        "--undo-auto",
+        action="store_true",
+        help="review: take back every placement and refusal the rules wrote since --since DAY, one"
+        " retraction each; what you decided yourself stands; --dry-run counts them",
+    )
+    s.add_argument(
         "--create-above",
         type=int,
         metavar="DAYS",
@@ -264,7 +270,7 @@ def cmd_people(a: argparse.Namespace) -> None:
     if (a.ceiling is not None and a.name != ASK) or (a.dry_run and a.name not in (ASK, REVIEW, MERGE, TIDY)):
         print(
             "people: --ceiling and --dry-run go with `people ask NAME QUESTION`; --dry-run also with"
-            " `people review --auto`, `review --create-above`, `merge --pair` and `tidy`",
+            " `people review --auto`, `--create-above` and `--undo-auto`, `merge --pair` and `tidy`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -293,11 +299,12 @@ def cmd_people(a: argparse.Namespace) -> None:
     if a.question is not None or a.window is not None:
         print("people: QUESTION goes with `people ask`, --window with `people ingest`", file=sys.stderr)
         sys.exit(2)
-    if a.name == REVIEW and a.since is not None and a.until is None and a.create_above is not None:
+    by_since = a.create_above is not None or a.undo_auto
+    if a.name == REVIEW and a.since is not None and a.until is None and by_since:
         if a.place is not None:
             print(f"people: {a.place!r}: a second word goes with `people nearby PLACE` only", file=sys.stderr)
             sys.exit(2)
-        _people_review(Logbook.find(), a)  # its --since is the year of --create-above
+        _people_review(Logbook.find(), a)  # its --since is --create-above's year, --undo-auto's day
         return
     if any(getattr(a, flag) is not None for flag in MAIL_FLAGS):
         print(
@@ -344,8 +351,8 @@ def cmd_people(a: argparse.Namespace) -> None:
         sys.exit(2)
     if any(getattr(a, flag) for flag in REVIEW_FLAGS):
         print(
-            "people: --accept, --reject, --all-above, --from-google, --auto and --create-above go with"
-            " `people review`",
+            "people: --accept, --reject, --all-above, --from-google, --auto, --create-above and"
+            " --undo-auto go with `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -458,6 +465,9 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
     if any(getattr(a, flag) for flag in MERGE_FLAGS if flag not in DOCUMENT_FLAGS):
         print("people review: --propose, --apply and --pair go with `people merge`", file=sys.stderr)
         sys.exit(2)
+    if a.undo_auto:
+        _people_review_undo(lb, a)
+        return
     if a.create_above is not None:
         _people_review_create(lb, a)
         return
@@ -465,7 +475,7 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
         _people_review_auto(lb, a)
         return
     if a.dry_run:
-        print("people review: --dry-run goes with --auto or --create-above", file=sys.stderr)
+        print("people review: --dry-run goes with --auto, --create-above or --undo-auto", file=sys.stderr)
         sys.exit(2)
     from ..contrib import people_ahead
 
@@ -536,6 +546,47 @@ def _people_review_auto(lb: Logbook, a: argparse.Namespace) -> None:
         print(f"the rules are in {review_rules.REVIEW_FILE.as_posix()}, the defaults; change them there")
     if book is not None:
         _write_birthdays(lb, book, a.json, a.dry_run)
+
+
+def _people_review_undo(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people review --undo-auto --since DAY [--dry-run] [--json]`: what the rules wrote since the day,
+    placements and refusals, taken back by one retraction each (`people_tidy.undo_auto`)."""
+    from ..contrib import people_tidy
+
+    others = (a.accept, a.reject, a.all_above, a.export_review, a.apply_review, a.create_above)
+    if any(x is not None for x in others) or a.auto or a.from_google or a.since is None:
+        print(
+            "people review: --undo-auto goes with --since YYYY-MM-DD, and --dry-run and --json alone",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    try:
+        done = people_tidy.undo_auto(lb, a.since, a.dry_run)
+    except people_tidy.TidyError as e:
+        print(f"people review: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        data = {
+            "since": a.since,
+            "dry_run": bool(a.dry_run),
+            "placements": done.placements,
+            "refusals": done.refusals,
+            "lines": [str(line["id"]) for line in done.lines],
+            "retractions": [str(line["id"]) for line in done.retractions],
+        }
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    if not done.lines:
+        print(f"nothing to take back: no line a rule wrote since {a.since} stands")
+        return
+    what = f"{_plural(done.placements, 'placement')} and {_plural(done.refusals, 'refusal')}"
+    if a.dry_run:
+        print(f"would take back {what} the rules wrote since {a.since}; nothing written")
+        return
+    print(
+        f"took back {what} the rules wrote since {a.since}: {_plural(len(done.retractions), 'line')};"
+        " they are yours to decide now in `people review`, and no rule decides them again"
+    )
 
 
 def _people_review_create(lb: Logbook, a: argparse.Namespace) -> None:
@@ -621,12 +672,19 @@ def _people_detach(lb: Logbook, a: argparse.Namespace) -> None:
                 {
                     "ref": {"kind": done.ref[0], "value": done.ref[1]},
                     "from": done.label,
+                    "was": done.was,
                     "retraction": str(done.retraction["id"]),
                     "now": done.back,
                 },
                 indent=2,
                 ensure_ascii=False,
             )
+        )
+        return
+    if done.was == "refused":
+        print(
+            f"took back the refusal of {done.ref[1]} for {done.label}: 1 line"
+            f" (seq {done.retraction['seq']}); yours to decide in `people review`"
         )
         return
     now = f"; it is {done.back}'s again" if done.back else "; nobody's now, and no rule places it again"

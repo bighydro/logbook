@@ -173,10 +173,11 @@ def test_dry_run_prints_counts_per_rule_and_decision_and_writes_nothing(
 
 def _comparable(line: dict[str, Any]) -> tuple[str, str]:
     """A written line without what differs between two records of the same drafts: ids, times, heads,
-    and the evidence's line ids."""
+    and the evidence's line ids, and the rule a line of `--auto` names (test_people_rules_doubt.py)."""
     payload = {
         k: v for k, v in line["payload"].items() if k not in ("logbook_head", "evidence", "supersedes")
     }
+    payload["extra"] = {k: v for k, v in payload["extra"].items() if k != "rule"}
     return line["kind"], json.dumps(payload, sort_keys=True, ensure_ascii=False)
 
 

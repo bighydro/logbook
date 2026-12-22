@@ -29,7 +29,9 @@ record without the file reads `DEFAULT`; `write_default` writes it, the first ti
 **The order.** The no's are tried first, in `NO`'s order, then the yes's, in `YES`'s: one no is enough
 to reject, whatever a yes says. An observed person a yes would place with two people or more (two
 canonical people of one name, which `people merge --pair` makes one) is left for the owner: rule
-`ambiguous`. A proposal from a Google contact (a new person) is always left: rule `contact`. Anything
+`ambiguous`. So is a yes that a name shown contradicts (`contradicts`: `Stian Lunde` writing from
+`slunde@`, which spells Sara Lunde): rule `other-name`. A proposal from a Google contact (a new person)
+is always left: rule `contact`. A pair the owner took back is always left: rule `detached`. Anything
 else no rule speaks for is left: rule `none`.
 
 **The classes.** No:
@@ -41,12 +43,14 @@ else no rule speaks for is left: rule `none`.
 - `service-sender`: an address whose local part is a service's (`noreply`, `notify`, `invite`, `jira`,
   `reply+…`, …), whose domain is in `service_domains`, or has a relay's name as one of its parts
   (`SERVICE_DOMAIN_WORDS`: `hubspot`, `substack`, `e-junkie`, …).
-- `name-for-many`: an observed person proposed for `many` canonical people or more: one address many
-  names were shown under (a network's sender writing "X via Network" for each).
+- `name-for-many`: an observed person shown with the names of `many` canonical people or more: one
+  address many names were shown under (a network's sender writing "X via Network" for each). Names are
+  counted, not entries: one person in the record three times is `ambiguous`.
 - `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
   shared by whoever holds it.
-- `address-for-several`: an observed person proposed for two canonical people or more whose names are
-  not one name.
+- `address-for-several`: an observed person shown with the names of two canonical people or more whose
+  names are not one name. Someone the address could spell and no name shown names does not count: a
+  relative with the same initial and surname makes no address a shared one.
 
 Yes, comparing the shown names of the observed person with the canonical label, case, accents and
 umlaut spelling aside (`ö` is `oe` and `o`, `ü` is `ue` and `u`, `ä` is `ae` and `a`, `ß` is `ss`, `ø`
@@ -64,7 +68,8 @@ is `oe` and `o`, `æ` is `ae`, `å` is `aa` and `a`):
 **Not people** (`not_a_person`): while `service-sender` is on, a service sender is an organisation and is
 never proposed; a group chat (`…@g.us`) is a group and a bot (a handle ending in `bot`, a name whose last
 word is `Bot`, a sender of `policy/agents.json`) an agent, always. A reading: nothing is written. A pair
-whose accepted line the owner retracted (`people detach`) is never a yes again (`detached`).
+whose line the owner retracted, a yes or a no (`people detach`, `people review --undo-auto`), is never
+decided by a rule again (`detached`).
 
 `decide` is pure: the queue, the rules and the owner in, one `Verdict` per proposal out."""
 
@@ -93,7 +98,8 @@ DECISIONS = (YES_DECISION, NO_DECISION, OWNER_DECISION)
 NO = ("owner", "service-sender", "name-for-many", "role-mailbox", "address-for-several")
 YES = ("same-name", "surname-first", "middle-name", "email-spells-name", "work-address")
 AMBIGUOUS, CONTACT, NONE, DETACHED = "ambiguous", "contact", "none", "detached"  # why a proposal stays
-LEFT = (AMBIGUOUS, CONTACT, NONE, DETACHED)
+OTHER_NAME = "other-name"  # a rule says yes and a name shown says somebody else
+LEFT = (AMBIGUOUS, OTHER_NAME, CONTACT, NONE, DETACHED)
 ORGANISATION, GROUP, AGENT = "organisation", "group", "agent"  # what an observed entry is when no person
 NOT_PEOPLE = (ORGANISATION, GROUP, AGENT)
 SERVICE = (
@@ -321,6 +327,34 @@ def email_spells(address: str, label: str) -> bool:
         for given in (first, first[0]):
             if tokens == (given, last) or joined == given + last:
                 return True
+    return False
+
+
+def one_name(a: str, b: str) -> bool:
+    """Whether two names are one, by any reading the rules or the queue's evidence have."""
+    return same_name(a, b) or surname_first(a, b) or middle_name(a, b) or people_merge.similar_names(a, b)
+
+
+def shown_as(o: Observed, label: str) -> bool:
+    """Whether a name the observed person was shown with is `label`."""
+    return any(one_name(shown, label) for shown in o.labels)
+
+
+def contradicts(o: Observed, label: str) -> bool:
+    """Whether a name the observed person was shown with is somebody else's than `label`: two people of
+    one initial and surname, or one address two people write from. An address or a number shown as a
+    name says nothing, nor does a single word that is one of the label's or the address's own local part."""
+    locals_ = {"".join(found[2]) for a in addresses(o) if (found := _local_tokens(a)) is not None}
+    for shown in o.labels:
+        if "@" in shown or not any(c.isalpha() for c in shown) or one_name(shown, label):
+            continue
+        words = [_plain(w) for w in spellings(shown)]
+        theirs = {word for w in spellings(label) for word in w}
+        if any(len(w) == 1 and w[0] in theirs for w in words):
+            continue
+        if any("".join(SEPARATORS.split("".join(w))) in locals_ for w in words if len(w) == 1):
+            continue
+        return True
     return False
 
 
@@ -570,8 +604,9 @@ def decide(
     detached: frozenset[str] = frozenset(),
 ) -> Decided:
     """Each proposal's verdict by `rules`: a no first (any no rejects), then a yes, else the owner's.
-    An observed person two yeses would place with two people is the owner's (`ambiguous`); a pair whose
-    accepted line the owner retracted (`people detach`, `detached`) is never a yes again."""
+    An observed person two yeses would place with two people is the owner's (`ambiguous`), and so is a
+    yes a shown name contradicts (`other-name`); a pair whose line the owner retracted (`detached`) is
+    never decided again, neither way."""
     by_observed: dict[Ref, list[Proposal]] = {}
     for p in proposals:
         if p.canonical is not None:
@@ -581,13 +616,16 @@ def decide(
         if p.canonical is None:
             first.append((p, OWNER_DECISION, CONTACT))
             continue
+        if p.id in detached:
+            first.append((p, OWNER_DECISION, DETACHED))
+            continue
         no = _no(p, by_observed[p.observed.key], rules, owner, prefix)
         if no is not None:
             first.append((p, NO_DECISION, no))
             continue
         yes = _yes(p, rules)
-        if yes is not None and p.id in detached:
-            first.append((p, OWNER_DECISION, DETACHED))
+        if yes is not None and contradicts(p.observed, p.canonical.label):
+            first.append((p, OWNER_DECISION, OTHER_NAME))
             continue
         first.append((p, YES_DECISION, yes) if yes is not None else (p, OWNER_DECISION, NONE))
     yeses = Counter(p.observed.key for p, decision, _rule in first if decision == YES_DECISION)
@@ -602,33 +640,31 @@ def decide(
 
 def _no(p: Proposal, siblings: Sequence[Proposal], rules: Rules, owner: OwnerKeys, prefix: str) -> str | None:
     o = p.observed
+    names = _names_shown(o, siblings)
     for rule in rules.no:
         if rule == "owner" and owner.holds(o, prefix):
             return rule
         if rule == "service-sender" and any(is_service(a, rules) for a in addresses(o)):
             return rule
-        if (
-            rule == "name-for-many"
-            and len({s.canonical.entity for s in siblings if s.canonical}) >= rules.many
-        ):
+        if rule == "name-for-many" and len(names) >= rules.many:
             return rule
         if rule == "role-mailbox" and any(is_role(a, rules) for a in addresses(o)):
             return rule
-        if rule == "address-for-several" and _several(siblings):
+        if rule == "address-for-several" and len(names) >= 2:
             return rule
     return None
 
 
-def _several(siblings: Sequence[Proposal]) -> bool:
-    """Two canonical people or more, two of whose names are not one name."""
-    labels = list(dict.fromkeys(s.canonical.label for s in siblings if s.canonical is not None))
-    if len({s.canonical.entity for s in siblings if s.canonical is not None}) < 2:
-        return False
-    return any(
-        not (same_name(a, b) or surname_first(a, b) or middle_name(a, b) or people_merge.similar_names(a, b))
-        for i, a in enumerate(labels)
-        for b in labels[i + 1 :]
-    )
+def _names_shown(o: Observed, siblings: Sequence[Proposal]) -> list[str]:
+    """The names of the canonical people proposed for `o` that it was shown with, one per name: people
+    of one name count once, and a person only an address could spell does not count."""
+    found: list[str] = []
+    for s in siblings:
+        if s.canonical is None or not shown_as(o, s.canonical.label):
+            continue
+        if not any(one_name(s.canonical.label, label) for label in found):
+            found.append(s.canonical.label)
+    return found
 
 
 def _yes(p: Proposal, rules: Rules) -> str | None:

@@ -13,8 +13,11 @@ is deleted, and every line can be retracted.
   person's own ref, the line standing for it restated with `extra.birthday`, superseding it (docs/
   people.md, *Birthday*).
 - **Detach** (`detach`): one retraction of the line standing for an identifier (RFC 0003), so a placement
-  or an alias `people review` or `people merge` wrote is undone; the line it superseded stands again. A
-  rule never accepts that pair again (`review_rules`, `detached`).
+  or an alias `people review` or `people merge` wrote is undone; the line it superseded stands again. An
+  identifier no line places and a no refuses for somebody has that refusal retracted instead. A rule
+  never decides that pair again (`review_rules`, `detached`).
+- **Undo what the rules wrote** (`undo_auto`): every standing line since a day that names the rule that
+  wrote it (`extra.rule`), a placement or a refusal, retracted; the owner's own lines name none and stand.
 - **Tidy** (`tidy`): the canonical people that look like organisations, boats or places, the ones named
   only by their id with a name their identifiers give, and the ones holding an identifier of the owner's.
   `--move` makes an organisation one (a `company` resolution per ref, RFC 0006); `--name` names the
@@ -27,14 +30,16 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
-from ..core import resolve
+from ..core import day_start, resolve
 from ..core.chain import Line
 from ..core.resolve import Identity, Ref
 from ..core.store import Logbook, now_utc, retractions, uuid7
 from . import google_contacts, people_merge, review_rules
-from .people_review import NAMED_TIER, Canonical, Observed, Report, _keys
+from .people_review import DIFFERENT, NAMED_TIER, Canonical, Observed, Report, _keys
+from .people_review import KIND as REVIEW_KIND
 
 SAMPLE = 20
 SOURCE, METHOD, SCHEMA = people_merge.SOURCE, people_merge.METHOD, people_merge.SCHEMA
@@ -226,6 +231,7 @@ class Detached:
     label: str
     retraction: Line
     back: str | None  # who the identifier resolves to now, when an older line stands again
+    was: str = "placed"  # or `refused`: a no taken back
 
 
 def parse_ref(text: str) -> Ref:
@@ -260,7 +266,7 @@ def detach(lb: Logbook, text: str, from_name: str | None = None) -> Detached:
         if len(found) == 1:
             ref, line = found[0], standing[found[0]]
     if line is None:
-        raise TidyError(f"no line places {text}; `logbook people {text}` says who it is, if anyone")
+        return _take_back_refusal(lb, text, ref, from_name)
     who = identities.get(ref)
     label = (who.label if who is not None else None) or str((line.get("payload") or {}).get("label") or "")
     if from_name is not None:
@@ -271,6 +277,86 @@ def detach(lb: Logbook, text: str, from_name: str | None = None) -> Detached:
     _after, _standing, now = _lines(lb)
     back = now.get(ref)
     return Detached(ref, label, retraction, back.label if back is not None and back.entity else None)
+
+
+def _take_back_refusal(lb: Logbook, text: str, ref: Ref, from_name: str | None) -> Detached:
+    """Retract the standing no that says the identifier is not somebody's. With several, `from_name` (a
+    label or an entity id) says whose; `TidyError` when it does not, or when there is none."""
+    with lb.index() as idx:
+        gone = retracted_ids(idx.retractions())
+        reviews = [line for line in idx.by_kind(REVIEW_KIND) if str(line["id"]) not in gone]
+    found: list[tuple[str, str, Line]] = []
+    for line in reviews:
+        payload = line.get("payload") or {}
+        entity = payload.get("entity")
+        if payload.get("verdict") != DIFFERENT or not isinstance(entity, dict):
+            continue
+        if entity.get("type") == "person" and ref in _refused(payload):
+            found.append((str(entity.get("id")), str(payload.get("label") or entity.get("id")), line))
+    if not found:
+        raise TidyError(f"no line places {text}; `logbook people {text}` says who it is, if anyone")
+    if from_name is not None:
+        wanted = from_name.strip().casefold()
+        found = [f for f in found if wanted in (f[0].casefold(), f[1].casefold())]
+        if not found:
+            raise TidyError(f"{text} was not refused for {from_name}; nothing written")
+    if len(found) > 1:
+        whose = ", ".join(f"{label} ({entity})" for entity, label, _line in found)
+        raise TidyError(f"{text} was refused for {whose}; say whose with --from, by name or id")
+    _entity, label, line = found[0]
+    reason = f"people detach {ref[0]}:{ref[1]}: not refused for {label}"
+    return Detached(ref, label, lb.retract(int(line["seq"]), reason), None, "refused")
+
+
+def _refused(payload: Mapping[str, Any]) -> set[Ref]:
+    """The identifiers an `entity-review/v1` line speaks of, an address case aside as well."""
+    listed = payload.get("refs")
+    refs = [payload.get("ref"), *(listed if isinstance(listed, list) else [])]
+    found = {(str(r.get("kind")), str(r.get("value"))) for r in refs if isinstance(r, dict)}
+    return found | {(k, v.casefold()) for k, v in found if k == "email"}
+
+
+# -- undo what the rules wrote -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Undone:
+    """What `--undo-auto` takes back: the standing lines the rules wrote since the day, how many pairs
+    they placed and how many they refused, and the retractions written (none with --dry-run)."""
+
+    lines: list[Line]
+    placements: int
+    refusals: int
+    retractions: list[Line]
+
+
+def undo_auto(lb: Logbook, since: str, dry_run: bool = False) -> Undone:
+    """Retract every standing line a rule wrote (`extra.rule`) on or after `since`, a day of the record's
+    clock. The owner's own lines, `--create-above`'s and `people merge`'s name no rule and are not read.
+    `TidyError` for no day, before anything is written."""
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+            raise ValueError(since)
+        date.fromisoformat(since)
+    except ValueError:
+        raise TidyError(f"not a day (YYYY-MM-DD): {since!r}") from None
+    days = day_start.of(lb.meta)
+    with lb.index() as idx:
+        gone = retracted_ids(idx.retractions())
+        written = [*idx.resolutions(), *idx.by_kind(REVIEW_KIND)]
+    found: list[Line] = []
+    pairs: dict[str, set[str]] = {"resolution": set(), REVIEW_KIND: set()}
+    for line in sorted(written, key=lambda x: int(x["seq"])):
+        extra = (line.get("payload") or {}).get("extra")
+        if str(line["id"]) in gone or not isinstance(extra, dict) or not extra.get("rule"):
+            continue
+        if days.day_of(str(line["at"])) < since:
+            continue
+        found.append(line)
+        pairs[str(line["kind"])].add(str(extra.get("review")))
+    reason = f"people review --undo-auto --since {since}"
+    retracted = [] if dry_run else [lb.retract(int(line["seq"]), reason) for line in found]
+    return Undone(found, len(pairs["resolution"]), len(pairs[REVIEW_KIND]), retracted)
 
 
 # -- tidy ----------------------------------------------------------------------------------------------------

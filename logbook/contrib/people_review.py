@@ -696,7 +696,7 @@ class Report:
     duplicates: list[google_contacts.Duplicate] = field(default_factory=list)
     owner: present.Owner | None = None  # who the owner is, as the people reader read them
     not_people: list[tuple[str, Observed]] = field(default_factory=list)  # `review_rules.not_a_person`
-    detached: frozenset[str] = frozenset()  # pair ids whose accepted line the owner retracted
+    detached: frozenset[str] = frozenset()  # pair ids whose line, a yes or a no, the owner retracted
 
     @property
     def tier(self) -> int | None:
@@ -772,7 +772,7 @@ def read(lb: Logbook, book: google_contacts.Book | None = None) -> Report:
     gone = frozenset(retractions(marks))
     detached = frozenset(
         str(review)
-        for line in resolutions
+        for line in (*resolutions, *reviews)
         if str(line.get("id")) in gone
         and isinstance(extra := (line.get("payload") or {}).get("extra"), dict)
         and isinstance(review := extra.get("review"), str)
@@ -1152,13 +1152,16 @@ def above(report: Report, score: str) -> list[Proposal]:
     return [p for p in report.proposals if p.score >= int(text)]
 
 
-def accept(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[Written]:
+def accept(
+    lb: Logbook, report: Report, proposals: Sequence[Proposal], rules: Mapping[str, str] | None = None
+) -> list[Written]:
     """The proposals accepted: per identifier of the observed person a resolution line can carry,
     as the line wrote it, one alias line to the canonical person's own ref — what `people merge`
     writes — appended through `Logbook.append`. A proposal from a name source (a Google contact) mints
     a person instead: one entity line per identifier, the contact's name as the label, one entity for
     every proposal of one contact in the run; nothing else of the contact is written. Every proposal is
-    checked before the first line."""
+    checked before the first line. `rules` names, by proposal id, the rule that decided (`auto`), which
+    the line then says in `extra.rule`; the owner's own say has none."""
     plans: list[tuple[Proposal, people_merge.Candidate | None, Ref | None]] = []
     keys: dict[Ref, Proposal] = {}
     for p in proposals:
@@ -1204,6 +1207,7 @@ def accept(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[W
                     "into": p.canonical.entity,
                     "score": p.score,
                     "matched": list(p.evidence),
+                    **_by_rule(p, rules),
                 },
             }
             if own is not None:
@@ -1246,12 +1250,21 @@ def _named(lb: Logbook, report: Report, p: Proposal, minted: dict[str, str], at:
     return lines
 
 
-def reject(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[Written]:
+def _by_rule(p: Proposal, rules: Mapping[str, str] | None) -> dict[str, str]:
+    """`extra.rule` of a line a rule wrote, so it can be told from the owner's and taken back
+    (`people_tidy.undo_auto`); nothing for the owner's own."""
+    rule = (rules or {}).get(p.id)
+    return {"rule": rule} if rule else {}
+
+
+def reject(
+    lb: Logbook, report: Report, proposals: Sequence[Proposal], rules: Mapping[str, str] | None = None
+) -> list[Written]:
     """The proposals rejected: one `entity-review/v1` line of type person each, saying the observed
     person and the canonical person are not the same, appended through `Logbook.append`; its tier
     the evidence's, never under 2 (a decision). A contact proposal's no writes no line, the contact
     not being in the record: its id is kept in `state/google-contacts-review.json`
-    (`google_contacts.reject`) and it is not proposed again."""
+    (`google_contacts.reject`) and it is not proposed again. `rules` as in `accept`."""
     at = now_utc()
     passed = [p.id for p in proposals if p.canonical is None]
     if passed:
@@ -1274,7 +1287,12 @@ def reject(lb: Logbook, report: Report, proposals: Sequence[Proposal]) -> list[W
             "evidence": list(o.samples),
             "logbook_head": report.head,
             "raw_id": f"review:{DIFFERENT}:{p.id}",
-            "extra": {"review": p.id, "score": p.score, "matched": list(p.evidence)},
+            "extra": {
+                "review": p.id,
+                "score": p.score,
+                "matched": list(p.evidence),
+                **_by_rule(p, rules),
+            },
         }
         line = lb.append(
             at=at, source=SOURCE, kind=KIND, tier=entities.review_tier([p.tier]), payload=payload
@@ -1302,11 +1320,12 @@ def owner_keys(lb: Logbook, report: Report) -> review_rules.OwnerKeys:
 
 
 def auto(lb: Logbook, report: Report, decided: review_rules.Decided) -> list[Written]:
-    """The verdicts written: every yes what `--accept` writes, every no what `--reject` writes, each
-    checked before the first line; what the rules left is left."""
+    """The verdicts written: every yes what `--accept` writes, every no what `--reject` writes, with the
+    rule that decided in `extra.rule`, each checked before the first line; what the rules left is left."""
     yes = [v.proposal for v in decided.of(review_rules.YES_DECISION)]
     no = [v.proposal for v in decided.of(review_rules.NO_DECISION)]
-    return [*accept(lb, report, yes), *reject(lb, report, no)]
+    rules = {v.proposal.id: v.rule for v in decided.verdicts}
+    return [*accept(lb, report, yes, rules), *reject(lb, report, no, rules)]
 
 
 # -- the queue as a document ---------------------------------------------------------------------------------
@@ -1514,6 +1533,11 @@ def recency(since: int | None) -> int:
 def _now() -> datetime:
     """The clock `priority` reads today from; a test pins it."""
     return datetime.now(UTC)
+
+
+def today(lb: Logbook) -> str:
+    """The record's day now, on its own clock (`day_start`)."""
+    return day_start.of(lb.meta).today(_now()).isoformat()
 
 
 def priority(lb: Logbook, year: str | None = None, now: datetime | None = None) -> Priority | None:

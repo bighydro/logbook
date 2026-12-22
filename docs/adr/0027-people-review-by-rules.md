@@ -19,8 +19,8 @@ pairs any reader would accept, pairs any reader would reject, and a few dozen th
    what decided.
 2. `people review --auto` decides the queue by the file and writes exactly what `--accept` and
    `--reject` write: the alias lines of RFC 0006 for a yes, one `entity-review/v1` line for a no. No new
-   kind of line, no field that says a rule wrote it: a line the rules wrote is the owner's line, and the
-   owner retracts it as any other.
+   kind of line: a line the rules wrote is the owner's line, and the owner retracts it as any other. Its
+   `extra.rule` names the rule (amended below), which the owner's own say has not.
 3. A no outranks a yes. An observed person a yes would place with two people is the owner's. A proposal
    that would mint a new person (a Google contact) is always the owner's. Everything else is the
    owner's.
@@ -50,3 +50,11 @@ detach`, and a pair whose accepted line was retracted is never accepted by a rul
 took back stays theirs to decide. Birthdays from the owner's contacts and names for the nameless are
 restatements of a person's own resolution line (RFC 0006 rule 4), and an organisation made by `people tidy
 --move` is a `company` resolution: no profile changes.
+
+**Amended 22 December 2026** (a review before the merge, on invented people). The rules decided three things
+they could not know, and nothing told their lines from the owner's. So: a yes that a name shown contradicts
+is the owner's (`other-name`). `name-for-many` and `address-for-several` count the names an address was
+shown with, not everybody it could spell or every entry of one person, since a wrong no hides the right
+person for good. A line a rule wrote names the rule in `extra.rule`, a free field of both profiles, so
+`people review --undo-auto --since DAY` retracts what the rules wrote and nothing of the owner's. `people
+detach` takes back a no as well, and a pair taken back either way is never decided by a rule again.

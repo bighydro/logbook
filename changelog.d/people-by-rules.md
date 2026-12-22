@@ -35,3 +35,9 @@
 - `people tidy [--dry-run] [--move ID...] [--name]` lists what looks like an organisation, a boat or a
   place, the people named only by their id and those holding one of your identifiers; `--move` makes an
   organisation of one, `--name` names the nameless.
+- The rules leave a doubt to you: an address that fits a person while a name shown with it is somebody
+  else's (`other-name`) is not placed, and an address is refused as shared only when it was shown with
+  several people's names, never because a relative's name would spell the same.
+- Every line a rule writes names the rule (`extra.rule`), and `people review --undo-auto --since DAY
+  [--dry-run]` takes back what the rules wrote since that day, one retraction each; what you decided
+  yourself stands. `people detach` takes back a refusal too.
