@@ -163,6 +163,16 @@ def test_zip_folder_and_an_older_header_give_the_same_lines(tmp_path):
     assert _lines(folder) == lines
 
 
+def test_line_endings_do_not_change_a_message_or_its_id(tmp_path):
+    folder = _folder(tmp_path)
+    csv = folder / "messages.csv"
+    unix = csv.read_bytes().replace(b"\r\n", b"\n")
+    csv.write_bytes(unix)
+    lines = _lines(folder)
+    csv.write_bytes(unix.replace(b"\n", b"\r\n"))
+    assert _lines(folder) == lines
+
+
 def test_since_leaves_out_what_is_before(tmp_path):
     lines = _lines(_folder(tmp_path), since="2026-05-17T00:00:00Z")
     assert lines and all(line["at"] >= "2026-05-17T00:00:00Z" for line in lines)

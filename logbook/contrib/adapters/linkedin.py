@@ -148,7 +148,7 @@ class _Export:
                     if header is not None:
                         found.append(
                             [
-                                {k: v.strip() for k, v in zip(header, row, strict=False)}
+                                {k: _value(v) for k, v in zip(header, row, strict=False)}
                                 for row in reader
                                 if any(row)
                             ]
@@ -158,6 +158,11 @@ class _Export:
         finally:
             csv.field_size_limit(limit)
         return found
+
+
+def _value(text: str) -> str:
+    """A cell stripped, its line endings `\\n` whatever wrote the file: they are no part of a message's id."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def _header(reader: Iterator[list[str]], low: str) -> list[str] | None:
