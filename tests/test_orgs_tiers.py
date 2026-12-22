@@ -92,6 +92,12 @@ def _files(root: Path) -> dict[str, bytes]:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def _unhashed(text: str) -> str:
+    """`text` without its hashes, line ids and review ids: random hex holds any six digits by chance
+    now and then (a hash that began `1b31000007`), and an amount found there is no amount."""
+    return re.sub(r"\b(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16})\b", "", text)
+
+
 def _record_files(root: Path) -> dict[str, bytes]:
     """The record's own files, the index (rebuilt by any reader) aside."""
     return {k: v for k, v in _files(root).items() if not k.startswith("index")}
@@ -192,7 +198,7 @@ def test_a_crossing_under_a_ceiling_of_two_carries_no_org_status_no_reason_and_n
     )
     assert all(_no_org_status_note(line) for line in crossed)
     for name, data in sorted(_files(out).items()):
-        text = data.decode("utf-8", "replace")
+        text = _unhashed(data.decode("utf-8", "replace"))
         for word in (*REASONS, *AMOUNTS, *LEDGER, "status/v1"):
             assert word not in text, (name, word)
     # the merchant's name reaches the bundle as the tier-2 entity line's folded `merchant` ref and the
@@ -216,6 +222,14 @@ def test_a_crossing_under_a_ceiling_of_two_carries_no_org_status_no_reason_and_n
 
 def _named(lb: Logbook) -> dict[str, Any]:
     return {o.label: o for o in orgs.named(lb).values()}
+
+
+def test_an_amount_is_looked_for_outside_the_hashes_and_still_found_in_a_payload() -> None:
+    chance = "1b31000007bee3438cbb862233be554e2c382b0db1e65610874c70ab0b5f7215"  # seen on Windows, 2026-12-22
+    ref = "019cadd3-6bc0-7dcd-9133-000001000000"
+    assert "100000" not in _unhashed(json.dumps({"hash": chance, "id": ref, "review": "23e4100000958abc"}))
+    assert "100000" in _unhashed(json.dumps({"hash": chance, "amount": 100000}))
+    assert "5000.0" in _unhashed(json.dumps({"amount": 5000.0}))
 
 
 # -- the co-investor graph ---------------------------------------------------------------------------------
@@ -251,7 +265,7 @@ def test_a_co_investor_edge_resting_on_a_tier_three_line_alone_is_tier_three_and
     assert [g["name"] for g in data["graph"]] == ["Per Hansen", "Liv Berg", "Ola Nordmann"], (
         "Kari is one of Fjordkiosk's people at 2 and on no edge: her other org rests on a tier-3 line"
     )
-    text = json.dumps(data, ensure_ascii=False)
+    text = _unhashed(json.dumps(data, ensure_ascii=False))
     for word in (*REASONS, *AMOUNTS, *LEDGER, HAVBRIS_MERCHANT, "NOK", '"status": "hold"', '"status": "add"',
                  '"status": "passed"'):  # fmt: skip
         assert word not in text, word
