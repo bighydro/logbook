@@ -176,6 +176,7 @@ def owner_of(
     entities = {owner_id}
     refs: set[Ref] = {("email", _normal(e)) for e in owner_emails if e.strip()}
     refs |= {("email", _normal(e)) for e in aliases.get("emails", ()) if e.strip()}
+    refs |= {("email", e.strip()) for e in aliases.get("emails", ()) if e.strip()}  # and as written
     refs |= {("phone", p.strip()) for p in aliases.get("phones", ()) if p.strip()}
     refs |= {("handle", h) for h in map(policy.handle, aliases.get("handles", ())) if h is not None}
     names = {_normal(n) for n in aliases.get("names", ()) if n.strip()}

@@ -20,6 +20,8 @@ logbook people +447700900001            # a phone number
 logbook people provider_id:immich:f_01  # any ref as kind:value; the entity id works too
 logbook people --priority               # everyone heard in the last year, ranked, with the score
 logbook people review                   # who the sources saw that the record has not placed
+logbook people detach liv@example.org   # one line that undoes a placement or an alias
+logbook people tidy --dry-run           # what looks like an organisation, a boat or a place
 logbook people drift                    # many days together once, no real contact for a year
 logbook people nearby Bergen            # who has been seen within 50 km of Bergen
 logbook people nearby --days 2026-12-19 2026-12-23   # who is where you have planned to be
@@ -36,7 +38,13 @@ not listed by `people`; `person` still prints their page and says there is no co
 
 The owner is `owner_id` and `owner_emails` in `logbook.json`, every resolution that names those,
 and the names, addresses and numbers of `policy/owner.json`, as the with module reads them
-(`present.owner_of`). A ref of the owner's counts for nobody.
+(`present.owner_of`). A ref of the owner's counts for nobody. An address in `policy/owner.json` counts
+both as written and case aside; refs are otherwise compared as the lines write them (SPEC 3.2.2), so an
+old card of yours that spells your address or number another way is a person until you list that
+spelling. `logbook doctor` names every such person (`owner-people`: a ref that is yours with the case,
+the spaces of a number or a handle's service aside, or a label that is your name) by label and id, never
+the identifier, so you can add it as their line writes it; the review leaves such identifiers out of the
+observed people already, and its `owner` rule says no to any that comes through.
 
 An agent is never a person, whatever it is called ([your own agents](adapters/agents.md)): a line
 of a conversation with one of the owner's bots (`extra.counterpart` of kind `agent`), whoever wrote
@@ -94,8 +102,8 @@ lines that name them included, so it is 2 in practice and 3 when a transcript wa
   `aboard <asset>`, or the coordinates with `near <place>, x km` or the city of the nearest large
   airport, as the rollups label an unnamed place.
 - **Birthday**: when a standing resolution line of one of their refs carries one under
-  `payload.extra.birthday`, as `YYYY-MM-DD` or `--MM-DD` (a year unknown), printed as stored. A
-  contacts adapter that reads the card's birthday writes it there; none does yet.
+  `payload.extra.birthday`, as `YYYY-MM-DD` or `--MM-DD` (a year unknown), printed as stored.
+  `people review --from-google` writes it there from your Google contacts ([birthdays](#names-from-google-contacts)).
 - **Last real contact**: the latest of a message (either way), an answered call, or a day
   together, with how (`message`, `call`, `meeting`; on one day a meeting is named first). A mail is
   a channel and never a real contact: a newsletter is a mail too, and the record cannot tell it from
@@ -204,6 +212,30 @@ retract the alias line and the two are two again. `--apply` checks every id befo
 first line; an id that is no proposal exits 2 and writes nothing. Under `--json`, `--apply`
 prints the lines it wrote.
 
+**By hand.** Two people of one name that no evidence links (two cards, no number or address in
+common, never heard on one channel) are never a proposal: a name alone is never enough. `people merge`
+lists them after the proposals, as groups of the same name only, each person by id and refs, and you
+merge them when you know they are one:
+
+```bash
+logbook people merge --propose                                   # the proposals, then the same-name groups
+logbook people merge --pair 019c…0255 019c…0256 --dry-run        # what it would write; nothing written
+logbook people merge --pair 019c…0255 019c…0256                  # the second becomes the first
+```
+
+```
+1 group of the same name only, merge by hand: `people merge --pair KEEP OTHER [--dry-run]`
+  Nina Berg: 019c…0255 (phone:+447700900155) · 019c…0256 (phone:+447700900156)
+```
+
+A group is two people or more whose labels are the same words in the same order, case, accents and
+umlaut spelling aside, two words at least, not all held by one proposal. `--pair KEEP OTHER` writes the
+lines `--apply` writes for a secondary: OTHER's refs aliased to KEEP's, `extra.matched` saying
+`by hand`, the proposal id the digest of the two ids. An id is the entity id as listed, or its start
+when that names one person. Nobody, the owner, or one person twice exits 2 and writes nothing. Under
+`--json`, `same_name` lists the groups, and `--pair` prints what `--apply` prints (with `--dry-run`, the
+payloads it would write). Any two people can be paired: you know what the record does not.
+
 **Reviewing** in a spreadsheet: `--export-review FILE` writes one CSV row per (proposal,
 secondary) — `proposal`, `apply`, `primary_id`, `primary`, `primary_refs`, `secondary_id`,
 `secondary`, `secondary_refs`, `matched` — with `apply` empty. Write `yes` (or `y`, `x`, `true`,
@@ -285,7 +317,8 @@ in `--json` and proposed nothing: there is nothing to write for it; name the spe
 `--json` carries a stable `id` per pair beside them, and [the queue as a
 document](#review-as-a-document) is applied by it.
 
-**Your say.** Nothing is promoted on its own; the owner decides, and only `Logbook.append` writes.
+**Your say.** Nothing is promoted on its own; the owner decides, by number or by the rules the owner
+wrote ([review by rules](#review-by-rules)), and only `Logbook.append` writes.
 
 ```bash
 logbook people review --accept 1,3 --reject 11   # accept these, reject that; numbers from the listing
@@ -314,6 +347,162 @@ A second `people review` after accepting is shorter by what was accepted, number
 person to the list. `logbook review person` is this sitting under the name every kind shares
 ([review](review.md)); the two print the same, byte for byte.
 
+
+### Review by rules
+
+Most proposals are plain, one way or the other. Write the plain cases down once, in
+`policy/review.json`, and `people review --auto` accepts and rejects by them, writing exactly the lines
+`--accept` and `--reject` write; whatever no rule decides stays in the queue for you
+([ADR 0027](adr/0027-people-review-by-rules.md)).
+
+```bash
+logbook people review --auto --dry-run   # what the rules would do: counts per rule and per decision
+logbook people review --auto             # do it; the rest stays in `people review`
+logbook people review --auto --json      # each proposal's decision and rule, and the lines written
+```
+
+```
+people review --auto --dry-run · 28 proposals
+  yes      18  same-name 15 · surname-first 1 · middle-name 1 · email-spells-name 1
+  no        6  name-for-many 3 · role-mailbox 1 · address-for-several 2
+  for you   3  ambiguous 2 · none 1
+not people, never proposed: organisation 1
+nothing written: `people review --auto` accepts the 18, rejects the 6; 3 stay for you in `people review`
+```
+
+The file names the rule classes switched on; a class not listed is off:
+
+```json
+{
+  "yes": ["same-name", "surname-first", "middle-name", "email-spells-name", "work-address"],
+  "no": ["owner", "service-sender", "name-for-many", "role-mailbox", "address-for-several"],
+  "many": 3,
+  "service": ["noreply", "no-reply", "notifications", "mailer-daemon", "newsletter"],
+  "role": ["accounting", "sales", "office", "info", "support", "billing"],
+  "service_domains": ["hubspot.com", "substack.com", "e-junkie.com", "greenvelope.com", "evite.com"]
+}
+```
+
+A record without the file is decided by the defaults (the classes above, with longer word lists), and
+the first `--auto` that writes writes them to the file, so you can read and change what decided. A file
+that is not this shape stops the run before anything is decided.
+
+**No**, tried first; one is enough, whatever a yes says:
+
+- `owner`: an identifier or a shown name is yours (`policy/owner.json`, `owner_emails`), an address
+  case aside and without its `+tag` (`ines.nordmann+shop@` is `ines.nordmann@`), a number as E.164, a
+  handle with or without its service. An identifier of yours is never observed in the first place.
+- `service-sender`: an address whose local part is a service's (`noreply`, `notify`, `invite`, `jira`,
+  `reply+…`, `notifications`, …), whose domain is in `service_domains`, or whose domain has `hubspot`,
+  `substack`, `e-junkie`, `greenvelope` or `mailchimp` as one of its parts: a notifier, relay or
+  invitation service, which shows whoever acted as its name. With this class on, such a sender is not
+  proposed at all ([not people](#not-people)); off, it is proposed and yours to decide.
+- `name-for-many`: an observed person shown with the names of `many` people or more: one address shown
+  under many names, as a network writes "Ola via Network" for each. Names are counted, not entries: one
+  person in the record three times is `ambiguous`, never refused.
+- `role-mailbox`: an address whose local part is a role (`accounting`, `sales`, `office`, `info`, …),
+  shared by whoever holds it.
+- `address-for-several`: an observed person shown with the names of two people or more whose names are
+  not one name. Somebody the address could spell but no name shown names does not count: `slunde@` shown
+  as Sara Lunde is Sara's, whether or not the record knows a Siri Lunde.
+
+**Yes**, comparing the shown names with the person's label, case, accents and umlaut spelling aside
+(`ö` is `oe` and `o`, `ü` is `ue` and `u`, `ø` is `oe` and `o`, `å` is `aa` and `a`, `ß` is `ss`):
+
+- `same-name`: the same words in the same order (`Joergen Mueller` is `Jørgen Müller`).
+- `surname-first`: `Brekke, Ida` is `Ida Brekke`.
+- `middle-name`: the same first and last name with a middle name or an initial on one side
+  (`Pål A. Eriksen` is `Pål Eriksen`).
+- `email-spells-name`: the address's local part is the first name or its initial and the surname
+  (`sara.lunde@`, `slunde@`, `s_lunde+boat@`).
+- `work-address`: an address at a domain where the person has another address, spelling their first
+  name, or first name and surname (`liv@` beside `liv.berg@` at the same domain), never at a public mail
+  domain (`gmail.com`, `icloud.com`, …).
+
+The queue proposes these pairs in the first place: a shown name with a middle name or the surname first,
+an address that spells a name (`+20`, `astrid.bakke@… spells Astrid Bakke`, with no name shown at all) and
+a work address (`+30`, `work address liv@… beside liv.berg@…`) are evidence of their own.
+
+**For you**: a yes that a name shown contradicts (`other-name`: `Stian Lunde` writing from `slunde@`, which
+spells Sara Lunde; Liv Hansen at `liv@` beside `liv.berg@`; an address both Sara and Stian write from); an
+observed person two yeses would place with two people (two people of one name:
+`ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first, and the rules
+decide it once they are one), a Google contact's new person (`contact`), a pair whose line you
+took back, a yes or a no, with [`people detach`](#detach) or [`--undo-auto`](#undo-what-the-rules-wrote)
+(`detached`: no rule decides it again), and everything no rule speaks for (`none`).
+
+The 06:00 close reads the queue once a day ([built ahead](#built-ahead)); once `policy/review.json`
+exists, it also places by it, as `--auto` would.
+
+### Undo what the rules wrote
+
+Every line a rule writes names the rule in `extra.rule` (`same-name`, `address-for-several`, …); a line
+you decided yourself has none. So the two can be told apart, and one command takes the rules' back:
+
+```bash
+logbook people review --undo-auto --since 2026-06-18 --dry-run   # how many; nothing written
+logbook people review --undo-auto --since 2026-06-18             # take them back
+```
+
+```
+took back 18 placements and 6 refusals the rules wrote since 2026-06-18: 24 lines; they are yours to decide now in `people review`, and no rule decides them again
+```
+
+It writes one retraction (RFC 0003) per standing line a rule wrote on that day of the record or later, by
+`--auto` or by the 06:00 close, and deletes nothing. What you accepted, rejected or merged stands, and so
+does an address you have placed since. People made by `--create-above` stay too: that is a command you gave,
+and `people detach` undoes one. The close goes on placing new people by the rules; delete
+`policy/review.json`, or switch a class off in it, to stop that.
+
+### Not people
+
+A sender who is no person is not proposed as one: a service sender (above, while `service-sender` is
+on) or newsletter is an **organisation**, a group chat (a WhatsApp group id, `…@g.us`) a **group**, a bot
+(a handle ending in `bot`, a name whose last word is `Bot`, a sender `policy/agents.json` names) an
+**agent**. `people review` and `--auto` count them in one line, `not people, never proposed:
+organisation 2 · group 1 · agent 1`, and `--json` under `not_people`. Nothing is written and nothing
+deleted: it is a reading, and a rule you change lets them back.
+
+### New people by a rule
+
+`people review --create-above DAYS --since YEAR [--dry-run] [--json]` makes a person of each observed
+person nobody is proposed for, who shows a name, has an identifier a line can carry, is no service, role
+mailbox or yours, and was seen on at least DAYS days since 1 January of YEAR: one `resolution/v1` per
+identifier, a new entity, the name shown most as the label, `extra.created_by` the rule. It prints a
+random sample of twenty, the same twenty for the same head, to check:
+
+```
+would create 1 person seen on 10+ days since 2026; nothing written
+a random sample of 1, to check:
+  Sofie Lie  sofie.lie@example.org · 12 days · 2026-03-01 – 2026-03-12
+```
+
+### Detach
+
+`people detach IDENTIFIER [--from NAME] [--json]` undoes a placement or an alias that `people review`,
+`--auto`, `--create-above` or `people merge` wrote: one retraction (RFC 0003) of the line standing for
+the identifier (an address, a `+` number or `kind:value`). The line it superseded stands again, if any:
+a merged person's address is theirs again. With `--from NAME` (a label or an entity id) the identifier
+must be that person's now, or nothing is written. No rule decides a detached pair again.
+
+An identifier no line places, but a no refused for somebody, has that refusal taken back instead, so it is
+proposed to you again; refused for several people, `--from NAME` says whose.
+
+```
+detached liv@example.org from Liv Berg: 1 line (seq 4120); nobody's now, and no rule places it again
+```
+
+### Tidy
+
+`people tidy [--dry-run] [--move ID...] [--name] [--json]` lists the people to look at again: those
+holding an identifier of yours spelled another way (`holds yours`, with `people detach` to undo it),
+those named only by their id (`named by id only`, with the name their identifiers give: the name shown
+most where they were seen, else an address spelling two words), and those whose label reads as an
+**organisation** (`AS`, `GmbH`, `Club`, `Hotel`, …), a **boat** (`SY`, `Yacht`, …) or a **place**
+(`Marina`, `Harbour`, …). `--move ID...` makes an organisation of a listed one: a `company` resolution
+per ref (RFC 0006), so it leaves `people` and is among the orgs. A boat or a place has no resolution type
+yet and stays a person until it is in `assets.json` or `places.json`. `--name` gives the nameless the name
+proposed. `--dry-run` writes nothing.
 
 ### Review as a document
 
@@ -363,6 +552,33 @@ in the queue both times) and `--json`, and with neither `--accept`, `--reject` n
 which take one listing's numbers. `logbook review person --export-review FILE` and
 `--apply-review FILE` are the same sitting, the same file byte for byte.
 
+### Built ahead
+
+On a slow machine `people review`, `people merge` and `people --priority` each read the whole record.
+The 06:00 close (`sync --scheduled --close`, [the schedule](schedule.md)) reads them once, after the sync,
+the dream and the Library:
+
+1. When `policy/review.json` exists, it decides the queue by it and writes what `--auto` writes. The
+   file is there because you ran `--auto` once, or wrote it; delete it and the close writes nothing.
+2. It reads the three listings, text and JSON, through the commands themselves, and keeps them beside
+   the index with what they were read under: the head, the day, the dial prefix, the code,
+   `logbook.json` and every policy file. While all of that stands, the three commands print the kept
+   listing, byte for byte what they would print, in a second. A line appended since (the noon sync), a
+   new day or a changed policy, and they read the record again, as before. `--year`, `--from-google`,
+   `--auto` and every flag that writes always read the record.
+3. It writes one line for your Today page to `state/people-today.json`, with the counts and no name:
+
+```json
+{"at": "2026-12-18T05:00:12Z", "day": "2026-12-18", "line": "people: 18 placed by the rules, 3 for you",
+ "placed": 18, "rejected": 7, "would_place": 0, "for_you": 3}
+```
+
+Before `policy/review.json` exists the line says what the rules would do: `people: 0 placed by the rules
+(18 would be, once policy/review.json exists: `people review --auto --dry-run`), 3 for you`. The listings
+name people, so they are kept where every kept reading is (beside the index, 0600; on a sealed record in
+memory only), never in the record's folder. Nothing here is ever the close's failure: a step that goes
+wrong is one line, and the commands read the record as they always did.
+
 ## Names from Google contacts
 
 A review can only propose what the record already says. Your address book knows more: who
@@ -404,8 +620,14 @@ What a contact does in the queue:
   one group with what they share, `J. Holm ↔ Jakob Holm: same email jakob.holm@example.org`, to merge
   in Google Contacts (*Merge & fix*): the key only reads, and a contact is not the record's to merge.
 
-Nothing is merged on its own: every proposal waits for `--accept`, `--all-above` or `--reject`, as
-any other does. Rejecting a contact's proposal writes no line, since the contact is not in the
+**Birthdays.** A contact with a birthday (the contacts book; other contacts carry none) that holds an
+address or a number of exactly one person who has no birthday yet gives them one: one `resolution/v1`
+for their own ref, the standing line restated with `extra.birthday` (`YYYY-MM-DD`, or `--MM-DD` with no
+year), when `--from-google` goes with something that writes (`--auto`, `--accept`, `--reject`,
+`--all-above`, `--apply-review`); with `--auto --dry-run` they are counted.
+
+Nothing is merged on its own: every proposal waits for `--accept`, `--all-above`, `--reject` or a rule,
+as any other does. Rejecting a contact's proposal writes no line, since the contact is not in the
 record: its id, a digest that names no one, is kept in `state/google-contacts-review.json` and it is
 not proposed again; delete the file and it comes back.
 
@@ -431,7 +653,8 @@ Under `--json` the report gains `contacts` (`read_at`, `cached`, `ttl_hours`, `b
 ## Priority
 
 `logbook people --priority [--year YYYY] [--json]` ranks the canonical people heard in the last year
-of the record (the 365 days ending on its last day, clipped to it; `--year` is that year) by a
+of the record (the 365 days ending on its last day, or today when a line is dated ahead of it,
+clipped to the record; `--year` is that year) by a
 score you can argue with, printed beside each name. The score is a sum, nothing more:
 
 1. **3 per day together** in the window (the confirmed days of the with module, as `people` counts them).

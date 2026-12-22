@@ -362,8 +362,9 @@ def test_both_books_are_read_page_by_page_and_only_read(
     others = fake.calls("people.googleapis.com/v1/otherContacts")
     assert [c.get("pageToken") for c in connections] == [None, "2"]
     assert [c.get("pageToken") for c in others] == [None, "2"]
-    assert (
-        connections[0]["personFields"] == others[0]["readMask"] == "names,emailAddresses,phoneNumbers,photos"
+    assert connections[0]["personFields"] == "names,emailAddresses,phoneNumbers,photos,birthdays"
+    assert others[0]["readMask"] == "names,emailAddresses,phoneNumbers,photos", (
+        "other contacts carry no birthday"
     )
     assert fake.methods() == {("POST", "oauth2.googleapis.com"), ("GET", "people.googleapis.com")}
     assert {a["scope"] for a in fake.assertions} == {CONTACTS_SCOPE, OTHER_CONTACTS_SCOPE}

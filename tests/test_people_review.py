@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -445,3 +446,30 @@ def test_people_priority_counts_days_together(
     with pytest.raises(SystemExit) as e:
         cli.main(["people", "Ola Nordmann", "--priority"])
     assert e.value.code == 2
+
+
+def test_priority_without_a_year_ends_today_when_the_record_runs_past_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A line dated far ahead (a typed year, a planned entry) is the record's last day; `--priority`
+    took it as now and read the year 2611 to 2612, where nobody is. The window ends today, as drift's
+    silence does; today is pinned to 18 December 2026."""
+    lb = review_record(tmp_path, monkeypatch)
+    lb.append(
+        at="2612-01-12T10:00:00Z",
+        source="manual",
+        kind="note",
+        tier=2,
+        payload={"schema": "note/v1", "text": "a date typed with a wrong year"},
+    )
+    now = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr(people_review, "_now", lambda: now)
+    data = _json(capsys, "people", "--priority")
+    assert data["window"] == {"since": "2026-06-01", "until": "2026-12-18"}, "the last year to today"
+    assert len(data["people"]) == 20, "the same people as a record without the far line"
+    assert people_review.priority(lb, None, now=now) is not None
+    ranked = people_review.priority(lb, None, now=now)
+    assert ranked is not None and (ranked.first, ranked.last) == ("2026-06-01", "2026-12-18")
+    assert {p.recency for p in ranked.people} <= {0, 5}, "recency is counted to today, not to 2612"
+    year = _json(capsys, "people", "--priority", "--year", "2026")
+    assert year["window"] == {"since": "2026-06-01", "until": "2026-12-31"}, "--year is that year, as before"

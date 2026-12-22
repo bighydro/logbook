@@ -45,6 +45,10 @@ scheduled run below with one step more, in this order:
    many the record holds: the catch-up counts them in one line (`3 calls before 2026-10-07 not
    synthesized; run …`), `doctor` on its `synthesis` line, and they wait for you to send them by hand. A
    draft is a proposal, so what the dream does never changes the run's exit status;
+   then the Library's pages, and **the people read ahead** ([built ahead](people.md#built-ahead)): placed
+   by `policy/review.json` when you keep one, the review queue, the merge proposals and the priority
+   ranking kept so the three commands answer in seconds, and the Today page's line in
+   `state/people-today.json`, `people: n placed by the rules, m for you`; never the run's failure;
 3. **the rest of the run**: the restore test on the first Sunday of the month, `doctor`, the outcome
    in `state/last-run.json`, the message when something is wrong, then, when the notifier is set, the
    morning message of [the daily loop](#the-daily-loop-the-morning-and-the-evening-message);
@@ -53,7 +57,7 @@ scheduled run below with one step more, in this order:
 
 ### Timed, stage by stage
 
-Each stage of the close (`sync`, `dream`, `library`, `restore test` on the first Sunday, `serve`, `doctor`,
+Each stage of the close (`sync`, `dream`, `library`, `people`, `restore test` on the first Sunday, `serve`, `doctor`,
 `notify`) says when it began and the record's seq then, and when it ended, how long it took and how many
 lines it appended; the last line says how long the close took in all and which stage took longest:
 

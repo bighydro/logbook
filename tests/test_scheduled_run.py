@@ -301,7 +301,9 @@ def test_the_close_syncs_then_catches_the_dream_up_then_says_one_summary_line(
     assert status == 0
     assert said == ["--catch-up"], "dream --catch-up, once"
     synced, dreamed = out.index("sync --all: 1 source"), out.index("2026-10-07  dreamed")
-    summary = out.index("scheduled run, the close (dream caught up, library built): ")
+    summary = out.index(
+        "scheduled run, the close (dream caught up, library built, people 0 placed, 0 for you): "
+    )
     assert synced < dreamed < summary, "sync, then the catch-up, then the summary"
     lines = out.rstrip().splitlines()
     assert lines[-1].startswith("close: ended "), "the close's last line says how long it took in all"
@@ -322,7 +324,10 @@ def test_the_close_without_a_dream_command_says_so_in_one_line_and_goes_on(
     notes = [line for line in out.splitlines() if line.startswith("dream:")]
     assert notes == ["dream: this version has no dream command; nothing to catch up"]
     assert out.index("sync --all: 1 source") < out.index(notes[0]) < out.index("scheduled run, the close")
-    assert "scheduled run, the close (no dream command, library built): " in out and "Traceback" not in err
+    assert (
+        "scheduled run, the close (no dream command, library built, people 0 placed, 0 for you): " in out
+        and "Traceback" not in err
+    )
 
 
 def test_the_close_without_a_dream_entry_never_runs_the_dream(
@@ -336,7 +341,7 @@ def test_the_close_without_a_dream_entry_never_runs_the_dream(
     status, out, _err = _scheduled(capsys, "--close")
     assert status == 0 and said == []
     assert "dream: policy/crossing.json has no dream entry; nothing to catch up" in out
-    assert "scheduled run, the close (no dream entry, library built): " in out
+    assert "scheduled run, the close (no dream entry, library built, people 0 placed, 0 for you): " in out
 
 
 def test_a_dream_that_refuses_a_day_does_not_fail_the_close(
@@ -350,7 +355,10 @@ def test_a_dream_that_refuses_a_day_does_not_fail_the_close(
     _built_ahead(capsys)
     status, out, _err = _scheduled(capsys, "--close")
     assert status == 0, "a draft is a proposal: the run is the sync and the doctor"
-    assert "scheduled run, the close (dream --catch-up exit 1, library built): " in out
+    assert (
+        "scheduled run, the close (dream --catch-up exit 1, library built, people 0 placed, 0 for you): "
+        in out
+    )
 
 
 def test_the_close_builds_the_library_after_the_dream_and_before_the_doctor(
@@ -391,7 +399,7 @@ def test_a_library_another_process_builds_does_not_fail_the_close(
     status, out, _err = _scheduled(capsys, "--close")
     assert status == 0
     assert "library: the Library is being built by process 4242; not built now" in out
-    assert "scheduled run, the close (no dream entry, library busy): " in out
+    assert "scheduled run, the close (no dream entry, library busy, people 0 placed, 0 for you): " in out
 
 
 def test_a_machine_never_built_skips_the_library_at_the_close_and_says_how_to_turn_it_on(
@@ -408,7 +416,7 @@ def test_a_machine_never_built_skips_the_library_at_the_close_and_says_how_to_tu
     assert (
         "library: not built (built pages are off; `logbook serve --built` turns them on)" in out.splitlines()
     )
-    assert "scheduled run, the close (no dream entry, library off): " in out
+    assert "scheduled run, the close (no dream entry, library off, people 0 placed, 0 for you): " in out
     assert not library_build.folder_of(lb).exists()
 
 
@@ -451,7 +459,10 @@ def test_the_installed_close_passes_no_since_so_it_reaches_back_a_week_of_calls(
     _dream_entry(lb)
     _built_ahead(capsys)
     status, out, _err = _scheduled(capsys, "--close")
-    assert status == 0 and "scheduled run, the close (dream caught up, library built): " in out
+    assert (
+        status == 0
+        and "scheduled run, the close (dream caught up, library built, people 0 placed, 0 for you): " in out
+    )
     (a,) = given
     assert a.catch_up and a.since is None and a.days == dream_command.DEFAULT_DAYS
 

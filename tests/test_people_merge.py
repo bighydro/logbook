@@ -132,7 +132,7 @@ def test_a_record_with_nobody_twice_says_so(
     cli.main(["people", "merge", "--apply", *(p["id"] for p in data["proposals"])])
     capsys.readouterr()
     assert _run(capsys, "people", "merge").strip() == "no proposals: nobody is named twice"
-    assert _json(capsys, "people", "merge") == {"tier": None, "proposals": []}
+    assert _json(capsys, "people", "merge") == {"tier": None, "proposals": [], "same_name": []}
     assert lb.verify()[2] == []
 
 
