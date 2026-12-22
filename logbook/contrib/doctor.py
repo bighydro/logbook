@@ -17,6 +17,11 @@ The checks, in the order they print:
   with an index that agrees, has no such line.
 - `owner`: `policy/owner.json` is there and names at least one alias, so the owner is never listed
   as their own company (`present.owner_of`). Missing or empty is a warn, not JSON is a fail.
+- `owner-people`: a person of the record whose ref is one of the owner's identifiers spelled another
+  way (an address case aside, a number as E.164, a handle without its service) or whose name is the
+  owner's: the owner's closure (SPEC 3.2.2) compares refs as written and did not reach them. Each by
+  label, id and what matched, never the identifier; a warn. No line when nobody matches or there is no
+  `policy/owner.json`.
 - `agents`: the lines marked machine text (docs/adapters/agents.md), per source: a message an agent
   wrote (`extra.machine`) and a transcript with a machine participant, standing; and how many
   senders `policy/agents.json` names, the owner's own bots the Beeper adapters mark. Only the
@@ -161,7 +166,9 @@ from ..core import (
     places,
     plausible,
     policy,
+    present,
     previews,
+    resolve,
     sealing,
     voiceprints,
 )
@@ -464,6 +471,60 @@ def previews_check(lb: Logbook, state: str) -> Check | None:
     if not found.photos:
         return None
     return Check("previews", "pass", immich_previews.held_text(found))
+
+
+def owner_people_check(lb: Logbook, state: str, env: Mapping[str, str]) -> Check | None:
+    """The people of the record who carry an identifier of the owner's: a ref that is one of the owner's
+    addresses case aside, numbers as E.164 (a WhatsApp JID read as the number) or handles without their
+    service, or a label that is one of the owner's names (`review_rules.OwnerKeys`). The owner's own
+    entities (SPEC 3.2.2: `owner_id`, `owner_emails`, `policy/owner.json` and their closure, refs as
+    written) are never people; these are the ones that closure did not reach, an old card of the owner's
+    with an address spelled another way. Each is named by label and id with what matched, never the
+    identifier itself; a warn, since only the owner knows whether it is them. None without
+    `policy/owner.json` (the `owner` check says so) and when nobody matches; doctor writes nothing, so a
+    file that is missing is not read into being."""
+    from . import review_rules
+
+    if not policy.owner_path(lb.root).exists():
+        return None
+    try:
+        aliases = policy.owner_aliases(lb.root)
+    except policy.PolicyError:
+        return None  # the `owner` check fails on it
+    lines = kind_lines(lb, state, (RETRACTION, "resolution"))
+    identities = resolve.identities_from(lines)
+    meta = lb.meta
+    owner = present.owner_of(
+        str(meta.get("owner_id") or ""),
+        [str(e) for e in meta.get("owner_emails") or [] if isinstance(e, str)],
+        aliases,
+        identities,
+    )
+    prefix = str(env.get("LOGBOOK_DIAL_PREFIX", "")).strip()
+    keys = review_rules.OwnerKeys.of(owner, aliases, prefix)
+    found: dict[str, tuple[str, set[str]]] = {}
+    for ref, who in identities.items():
+        if not who.entity or who.type not in present.PERSON_TYPES or who.entity in owner.entities:
+            continue
+        _label, why = found.setdefault(who.entity, (who.label or who.entity, set()))
+        if keys.holds_ref(ref, prefix):
+            why.add(f"your {ref[0]}")
+        if who.label and keys.holds_name(who.label):
+            why.add("your name")
+    named = {entity: (label, why) for entity, (label, why) in found.items() if why}
+    if not named:
+        return None
+    people = "; ".join(
+        f"{label} ({entity}: {', '.join(sorted(why))})" for entity, (label, why) in sorted(named.items())
+    )
+    count = f"{len(named)} {'person carries' if len(named) == 1 else 'people carry'}"
+    return Check(
+        "owner-people",
+        "warn",
+        f"{count} an identifier of yours: {people}. If one is you, add the identifier as their line"
+        f" writes it (`logbook people ID` shows them) to {policy.OWNER_FILE.as_posix()}, and `people` leaves"
+        " them out",
+    )
 
 
 def places_check(root: Path) -> Check:
@@ -1968,6 +2029,9 @@ def run(
     if boundary is not None:
         checks.append(boundary)
     checks.append(owner_check(lb.root))
+    carried = owner_people_check(lb, state, env)
+    if carried is not None:
+        checks.append(carried)
     agents = agents_check(lb, state)
     if agents is not None:
         checks.append(agents)

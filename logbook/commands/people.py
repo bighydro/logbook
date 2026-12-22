@@ -9,6 +9,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,9 +33,11 @@ MAIL = "mail"  # `people mail`: which mail is a person's (RFC 0045)
 INGEST = "ingest"  # `people ingest NAME --window FROM TO`: the relationship reader, experimental
 ASK = "ask"  # `people ask NAME QUESTION`: the same
 GIFTS = "gifts"  # `people gifts [NAME]`: the gifts `add gift` writes (RFC 0043)
-MERGE_FLAGS = ("propose", "apply", "export_review", "apply_review")
+DETACH = "detach"  # `people detach IDENTIFIER [--from NAME]`: one line that undoes a placement
+TIDY = "tidy"  # `people tidy [--dry-run | --move ID... | --name]`: what is no person, or has no name
+MERGE_FLAGS = ("propose", "apply", "pair", "export_review", "apply_review")
 DOCUMENT_FLAGS = ("export_review", "apply_review")  # merge's file, and review's: the queue as a document
-REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google")
+REVIEW_FLAGS = ("accept", "reject", "all_above", "from_google", "auto", "create_above", "undo_auto")
 DRIFT_FLAGS = ("min_days", "quiet_days", "show")
 NEARBY_FLAGS = ("journey", "days", "radius")
 MAIL_FLAGS = ("since", "until")
@@ -102,7 +105,9 @@ def people_arguments(sub: Subparsers) -> None:
     s.add_argument(
         "--dry-run",
         action="store_true",
-        help="ask: send nothing; print the call it would make and its estimated tokens and cost",
+        help="ask: send nothing; print the call it would make and its estimated tokens and cost;"
+        " review --auto: the counts per rule and per decision, nothing written; merge --pair: what it would"
+        " write, nothing written",
     )
     s.add_argument(
         "--window",
@@ -182,6 +187,37 @@ def people_arguments(sub: Subparsers) -> None:
         " contacts that share an address or a number; never a line of them; kept 24 h in"
         " state/google-contacts.json; give it with --accept and --reject too",
     )
+    s.add_argument(
+        "--auto",
+        action="store_true",
+        help="review: accept and reject by the rules of policy/review.json, writing what --accept and"
+        " --reject write; what no rule decides stays for you",
+    )
+    s.add_argument(
+        "--undo-auto",
+        action="store_true",
+        help="review: take back every placement and refusal the rules wrote since --since DAY, one"
+        " retraction each; what you decided yourself stands; --dry-run counts them",
+    )
+    s.add_argument(
+        "--create-above",
+        type=int,
+        metavar="DAYS",
+        help="review: a new person for each unplaced named identifier nobody is proposed for, seen on at"
+        " least DAYS days since --since YEAR; prints a random sample of 20 to check",
+    )
+    s.add_argument(
+        "--move",
+        nargs="+",
+        metavar="ID",
+        help="tidy: make organisations of these entries of its list (a company resolution per ref)",
+    )
+    s.add_argument(
+        "--name",
+        dest="tidy_name",
+        action="store_true",
+        help="tidy: give the people named only by their id the name their identifiers say",
+    )
     from .who import people_arguments as who_arguments
 
     who_arguments(s)
@@ -199,6 +235,13 @@ def people_arguments(sub: Subparsers) -> None:
         nargs="+",
         metavar="ID",
         help="merge: merge these proposals: one alias line per ref of a secondary",
+    )
+    g.add_argument(
+        "--pair",
+        nargs=2,
+        metavar=("KEEP", "OTHER"),
+        help="merge: make OTHER the same person as KEEP by hand, for two people of one name no evidence"
+        " links; the alias lines --apply writes; with --dry-run, what it would write",
     )
     g.add_argument(
         "--export-review",
@@ -224,9 +267,19 @@ def cmd_people(a: argparse.Namespace) -> None:
     `people merge` the duplicates (`_people_merge`)."""
     from . import who
 
-    if (a.ceiling is not None or a.dry_run) and a.name != ASK:
-        print("people: --ceiling and --dry-run go with `people ask NAME QUESTION`", file=sys.stderr)
+    if (a.ceiling is not None and a.name != ASK) or (a.dry_run and a.name not in (ASK, REVIEW, MERGE, TIDY)):
+        print(
+            "people: --ceiling and --dry-run go with `people ask NAME QUESTION`; --dry-run also with"
+            " `people review --auto`, `--create-above` and `--undo-auto`, `merge --pair` and `tidy`",
+            file=sys.stderr,
+        )
         sys.exit(2)
+    if a.name != TIDY and (a.move is not None or a.tidy_name):
+        print("people: --move and --name go with `people tidy`", file=sys.stderr)
+        sys.exit(2)
+    if a.name == DETACH:
+        _people_detach(Logbook.find(), a)
+        return
     if a.name in who.PEOPLE_FORMS:
         who.people_form(a)
         return
@@ -246,9 +299,25 @@ def cmd_people(a: argparse.Namespace) -> None:
     if a.question is not None or a.window is not None:
         print("people: QUESTION goes with `people ask`, --window with `people ingest`", file=sys.stderr)
         sys.exit(2)
+    by_since = a.create_above is not None or a.undo_auto
+    if a.name == REVIEW and a.since is not None and a.until is None and by_since:
+        if a.place is not None:
+            print(f"people: {a.place!r}: a second word goes with `people nearby PLACE` only", file=sys.stderr)
+            sys.exit(2)
+        _people_review(Logbook.find(), a)  # its --since is --create-above's year, --undo-auto's day
+        return
     if any(getattr(a, flag) is not None for flag in MAIL_FLAGS):
-        print("people: --since and --until go with `people mail`", file=sys.stderr)
+        print(
+            "people: --since and --until go with `people mail`",
+            file=sys.stderr,
+        )
         sys.exit(2)
+    if a.name == TIDY:
+        if a.place is not None:
+            print("people tidy: takes no second word", file=sys.stderr)
+            sys.exit(2)
+        _people_tidy(Logbook.find(), a)
+        return
     if a.name == GIFTS:
         _people_gifts(Logbook.find(), a)
         return
@@ -275,14 +344,15 @@ def cmd_people(a: argparse.Namespace) -> None:
         sys.exit(2)
     if any(getattr(a, flag) for flag in MERGE_FLAGS):
         print(
-            "people: --propose and --apply go with `people merge`, --export-review and --apply-review with"
-            " `people merge` or `people review`",
+            "people: --propose, --apply and --pair go with `people merge`, --export-review and --apply-review"
+            " with `people merge` or `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
     if any(getattr(a, flag) for flag in REVIEW_FLAGS):
         print(
-            "people: --accept, --reject, --all-above and --from-google go with `people review`",
+            "people: --accept, --reject, --all-above, --from-google, --auto, --create-above and"
+            " --undo-auto go with `people review`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -313,7 +383,8 @@ def cmd_people(a: argparse.Namespace) -> None:
 
 
 def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
-    """`people merge [--propose | --apply ID... | --export-review FILE | --apply-review FILE] [--json]`:
+    """`people merge [--propose | --apply ID... | --pair KEEP OTHER [--dry-run] | --export-review FILE |
+    --apply-review FILE] [--json]`:
     the same person named twice or more by the resolution lines (`logbook.contrib.people_merge`), proposed
     with the evidence and never merged on its own. `--apply` and `--apply-review` append the alias
     lines (RFC 0006) through `Logbook.append`; every id or row is checked before the first one."""
@@ -325,8 +396,18 @@ def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(2)
+    if a.dry_run and not a.pair:
+        print("people merge: --dry-run goes with --pair", file=sys.stderr)
+        sys.exit(2)
+    from ..contrib import people_ahead
+
+    if people_ahead.answer(lb, "merge", a, ("apply", "pair", "export_review", "apply_review")):
+        return  # the proposals as the close read them, at this head (`people_ahead`)
     try:
         report = people_merge.read(lb)
+        if a.pair:
+            _say_merged([people_merge.pair(lb, report, a.pair[0], a.pair[1], a.dry_run)], a.json)
+            return
         if a.apply:
             _say_merged(people_merge.apply(lb, report, a.apply), a.json)
             return
@@ -382,14 +463,276 @@ def _people_review(lb: Logbook, a: argparse.Namespace) -> None:
     from .review import sitting
 
     if any(getattr(a, flag) for flag in MERGE_FLAGS if flag not in DOCUMENT_FLAGS):
-        print("people review: --propose and --apply go with `people merge`", file=sys.stderr)
+        print("people review: --propose, --apply and --pair go with `people merge`", file=sys.stderr)
         sys.exit(2)
+    if a.undo_auto:
+        _people_review_undo(lb, a)
+        return
+    if a.create_above is not None:
+        _people_review_create(lb, a)
+        return
+    if a.auto:
+        _people_review_auto(lb, a)
+        return
+    if a.dry_run:
+        print("people review: --dry-run goes with --auto, --create-above or --undo-auto", file=sys.stderr)
+        sys.exit(2)
+    from ..contrib import people_ahead
+
+    if people_ahead.answer(lb, "review", a, (*REVIEW_FLAGS, *DOCUMENT_FLAGS)):
+        return  # the queue as the close read it, at this head (`people_ahead`)
     book = _google_contacts(lb) if a.from_google else None
     try:
         sitting(PersonQueue(book), lb, a)
+        writes = (a.accept, a.reject, a.all_above, a.apply_review)
+        if book is not None and any(x is not None for x in writes):
+            _write_birthdays(lb, book, a.json)
     except (people_review.ReviewError, ValueError, stays.SettingsError, policy.PolicyError) as e:
         print(f"people review: {e}", file=sys.stderr)
         sys.exit(2)
+
+
+def _people_review_auto(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people review --auto [--dry-run] [--json]`: the queue decided by the rules of
+    `policy/review.json` (`logbook.contrib.review_rules`). The yeses get the lines `--accept` writes, the
+    no's the lines `--reject` writes; what no rule decides stays for the owner. `--dry-run` prints the
+    counts per rule and per decision and writes nothing. A record without the file is decided by the
+    default rules, and the first `--auto` that writes writes the file, so the owner can read and change
+    them."""
+    from ..contrib import people_review, review_rules
+
+    others = (a.accept, a.reject, a.all_above, a.export_review, a.apply_review)
+    if any(x is not None for x in others):
+        print(
+            "people review: --auto decides by the rules; it goes with --dry-run, --from-google and --json"
+            " alone",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    book = _google_contacts(lb) if a.from_google else None
+    try:
+        report = people_review.read(lb, book)
+        decided = people_review.by_rules(lb, report)
+        written = [] if a.dry_run else people_review.auto(lb, report, decided)
+    except (people_review.ReviewError, ValueError, stays.SettingsError, policy.PolicyError) as e:
+        print(f"people review: {e}", file=sys.stderr)
+        sys.exit(2)
+    made = None if a.dry_run else review_rules.write_default(lb.root)
+    if a.json:
+        found = decided.to_json()
+        found["dry_run"] = bool(a.dry_run)
+        found["not_people"] = dict(Counter(kind for kind, _o in report.not_people))
+        found["written"] = [w.to_json() for w in written]
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return
+    for text in review_rules.rows(decided, a.dry_run):
+        print(text)
+    for text in people_review._not_people_rows(report):
+        print(text)
+    yes = len(decided.of(review_rules.YES_DECISION))
+    no = len(decided.of(review_rules.NO_DECISION))
+    left = len(decided.of(review_rules.OWNER_DECISION))
+    if a.dry_run:
+        print(
+            f"nothing written: `people review --auto` accepts the {yes}, rejects the {no};"
+            f" {left} stay for you in `people review`"
+        )
+        return
+    lines = sum(len(w.lines) for w in written)
+    print(
+        f"written: {yes} accepted, {no} rejected, {_plural(lines, 'line')}; {left} for you in `people review`"
+    )
+    if made is not None:
+        print(f"the rules are in {review_rules.REVIEW_FILE.as_posix()}, the defaults; change them there")
+    if book is not None:
+        _write_birthdays(lb, book, a.json, a.dry_run)
+
+
+def _people_review_undo(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people review --undo-auto --since DAY [--dry-run] [--json]`: what the rules wrote since the day,
+    placements and refusals, taken back by one retraction each (`people_tidy.undo_auto`)."""
+    from ..contrib import people_tidy
+
+    others = (a.accept, a.reject, a.all_above, a.export_review, a.apply_review, a.create_above)
+    if any(x is not None for x in others) or a.auto or a.from_google or a.since is None:
+        print(
+            "people review: --undo-auto goes with --since YYYY-MM-DD, and --dry-run and --json alone",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    try:
+        done = people_tidy.undo_auto(lb, a.since, a.dry_run)
+    except people_tidy.TidyError as e:
+        print(f"people review: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        data = {
+            "since": a.since,
+            "dry_run": bool(a.dry_run),
+            "placements": done.placements,
+            "refusals": done.refusals,
+            "lines": [str(line["id"]) for line in done.lines],
+            "retractions": [str(line["id"]) for line in done.retractions],
+        }
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    if not done.lines:
+        print(f"nothing to take back: no line a rule wrote since {a.since} stands")
+        return
+    what = f"{_plural(done.placements, 'placement')} and {_plural(done.refusals, 'refusal')}"
+    if a.dry_run:
+        print(f"would take back {what} the rules wrote since {a.since}; nothing written")
+        return
+    print(
+        f"took back {what} the rules wrote since {a.since}: {_plural(len(done.retractions), 'line')};"
+        " they are yours to decide now in `people review`, and no rule decides them again"
+    )
+
+
+def _people_review_create(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people review --create-above DAYS --since YEAR [--dry-run] [--json]`: a person for each unplaced,
+    named identifier nobody is proposed for, seen on at least DAYS days since 1 January of YEAR; a random
+    sample of 20 printed for the owner to check."""
+    from ..contrib import people_review, people_tidy, review_rules
+
+    others = (a.accept, a.reject, a.all_above, a.export_review, a.apply_review, a.auto or None)
+    if any(x is not None for x in others) or a.since is None:
+        print(
+            "people review: --create-above DAYS goes with --since YEAR, and --dry-run and --json alone",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    try:
+        report = people_review.read(lb, _google_contacts(lb) if a.from_google else None)
+        rules, owner = review_rules.read(lb.root), people_review.owner_keys(lb, report)
+        found = people_tidy.create_candidates(report, a.create_above, a.since, rules, owner)
+    except (people_tidy.TidyError, ValueError, stays.SettingsError, policy.PolicyError) as e:
+        print(f"people review: {e}", file=sys.stderr)
+        sys.exit(2)
+    shown = people_tidy.sample(found, report.head)
+    created = [] if a.dry_run else people_tidy.create(lb, report, found, a.create_above, a.since)
+    if a.json:
+        data = {
+            "candidates": len(found),
+            "created": [{"id": c.entity, "name": c.observed.name, "lines": len(c.lines)} for c in created],
+            "sample": [o.to_json() for o in shown],
+        }
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    verb = "would create" if a.dry_run else "created"
+    lines = sum(len(c.lines) for c in created)
+    tail = "; nothing written" if a.dry_run else f", {_plural(lines, 'line')}"
+    who = _plural(len(found), "person", "people")
+    print(f"{verb} {who} seen on {a.create_above}+ days since {a.since}{tail}")
+    if shown:
+        print(f"a random sample of {len(shown)}, to check:")
+        for o in shown:
+            print(f"  {o.name}  {o.key[1]} · {_plural(len(o.days), 'day')} · {o.first} {EN_DASH} {o.last}")
+
+
+EN_DASH = "\u2013"
+
+
+def _write_birthdays(lb: Logbook, book: google_contacts.Book, as_json: bool, dry_run: bool = False) -> None:
+    """The birthdays the owner's Google contacts hold for people who have none yet, written (one line
+    each, `people_tidy.birthdays`), or counted with --dry-run."""
+    from ..contrib import people_review, people_tidy
+
+    report = people_review.read(lb, book)
+    found = people_tidy.birthdays(report)
+    if not found:
+        return
+    if dry_run:
+        print(f"birthdays: {_plural(len(found), 'person', 'people')} would get one from your Google contacts")
+        return
+    lines = people_tidy.write_birthdays(lb, report, found)
+    out = sys.stderr if as_json else sys.stdout
+    print(f"birthdays: {_plural(len(lines), 'line')}, from your Google contacts", file=out)
+
+
+def _people_detach(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people detach IDENTIFIER [--from NAME] [--json]`: one retraction of the line standing for the
+    identifier, so a placement or an alias is undone (`people_tidy.detach`)."""
+    from ..contrib import people_tidy
+
+    if a.place is None or a.question is not None:
+        print("people detach: say one identifier: an address, a +number or kind:value", file=sys.stderr)
+        sys.exit(2)
+    if a.to is not None or a.until is not None or a.trip is not None:
+        print("people detach: --from NAME is its only option", file=sys.stderr)
+        sys.exit(2)
+    try:
+        done = people_tidy.detach(lb, a.place, a.from_)
+    except people_tidy.TidyError as e:
+        print(f"people detach: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        print(
+            json.dumps(
+                {
+                    "ref": {"kind": done.ref[0], "value": done.ref[1]},
+                    "from": done.label,
+                    "was": done.was,
+                    "retraction": str(done.retraction["id"]),
+                    "now": done.back,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
+    if done.was == "refused":
+        print(
+            f"took back the refusal of {done.ref[1]} for {done.label}: 1 line"
+            f" (seq {done.retraction['seq']}); yours to decide in `people review`"
+        )
+        return
+    now = f"; it is {done.back}'s again" if done.back else "; nobody's now, and no rule places it again"
+    print(f"detached {done.ref[1]} from {done.label or 'nobody'}: 1 line (seq {done.retraction['seq']}){now}")
+
+
+def _people_tidy(lb: Logbook, a: argparse.Namespace) -> None:
+    """`people tidy [--dry-run] [--move ID...] [--name] [--json]`: the people that look like organisations,
+    boats or places, the ones named only by their id, the ones holding an identifier of yours; `--move`
+    makes organisations of listed ones, `--name` names the nameless."""
+    from ..contrib import people_review, people_tidy
+
+    review = people_review.read(lb)
+    owner = review.owner.entities if review.owner is not None else frozenset()
+    found = people_tidy.tidy(lb, people_review.owner_keys(lb, review), owner, people_review.observed(lb))
+    try:
+        lines = []
+        if a.move:
+            people_tidy.check_move(found, a.move)  # every id before the first line
+            if not a.dry_run:
+                lines += people_tidy.move(lb, found, a.move)
+        if not a.dry_run and a.tidy_name:
+            lines += people_tidy.name(lb, found)
+    except people_tidy.TidyError as e:
+        print(f"people tidy: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.json:
+        print(
+            json.dumps(
+                {"entries": [u.to_json() for u in found], "written": [str(x["id"]) for x in lines]},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
+    if not found:
+        print(
+            "nothing to tidy: no entry looks like an organisation, a boat or a place, and everyone has a name"
+        )
+        return
+    print(f"{_plural(len(found), 'entry', 'entries')} to look at again")
+    width = max(len(u.kind) for u in found)
+    for u in found:
+        print(f"  {u.kind:<{width}}  {u.label}  {u.entity} · {u.why}")
+    if lines:
+        print(f"written: {_plural(len(lines), 'line')}")
+    elif a.dry_run or not (a.move or a.tidy_name):
+        print("nothing written: `people tidy --move ID...` makes organisations, `--name` names the nameless")
 
 
 class PersonQueue(Queue):
@@ -621,12 +964,34 @@ def _people_nearby(lb: Logbook, a: argparse.Namespace) -> None:
         print(text)
 
 
+def render_listing(argv: Sequence[str]) -> str | None:
+    """What `logbook <argv>` prints, run in this process with its output caught; None when the command
+    exits with a status other than 0. The close reads the people's listings through it
+    (`people_ahead.build`), so a kept listing is the command's own output, byte for byte."""
+    import contextlib
+    import io
+
+    from .parser import build_parser
+
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            a = build_parser().parse_args(list(argv))
+            a.fn(a)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            return None
+    return out.getvalue()
+
+
 def _people_priority(lb: Logbook, a: argparse.Namespace) -> None:
     """`people --priority [--year YYYY] [--json]`: the canonical people heard in the last year (or
     the year), ranked by the plain score `logbook.contrib.people_review.score` documents. Nothing
     is written."""
-    from ..contrib import people_review
+    from ..contrib import people_ahead, people_review
 
+    if people_ahead.answer(lb, "priority", a, ("year",)):
+        return  # the ranking as the close read it, at this head and today (`people_ahead`)
     try:
         ranked = people_review.priority(lb, a.year)
     except (ValueError, stays.SettingsError, policy.PolicyError) as e:

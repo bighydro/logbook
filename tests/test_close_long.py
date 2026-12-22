@@ -448,7 +448,15 @@ def test_sigterm_stops_the_close_cleanly_and_the_next_close_goes_on_from_there(
     assert after and after[0] == held + 3, "the index went on from the line the stopped close committed"
     data = close_log.read(lb.root)
     assert data is not None and data["stopped"] is None
-    assert [s["name"] for s in data["stages"]] == ["sync", "dream", "library", "serve", "doctor", "notify"]
+    assert [s["name"] for s in data["stages"]] == [
+        "sync",
+        "dream",
+        "library",
+        "people",
+        "serve",
+        "doctor",
+        "notify",
+    ]
     assert all(s["seconds"] >= 0 and s["seq_after"] >= s["seq_before"] for s in data["stages"])
 
 
