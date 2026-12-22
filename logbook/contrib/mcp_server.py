@@ -242,7 +242,7 @@ class GatedLogbook(Logbook):
         idx = GatedIndex.open(self)
         meta = self.meta
         if not idx.matches(meta):
-            if idx.behind(meta) and self.writing():
+            if idx.behind(meta) and not idx.unfinished() and self.writing():
                 return idx
             try:
                 idx.rebuild(

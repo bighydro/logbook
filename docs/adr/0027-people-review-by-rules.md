@@ -1,6 +1,6 @@
 # ADR 0027 — People are placed by rules the owner writes
 
-Status: proposed · 2026-12-18 · the owner's decision of 18 December 2026 ("yes lets do it like this"), awaiting the captain's merge; builds on ADR 0013 (readers write nothing), RFC 0006 (`resolution/v1`) and RFC 0037 (`entity-review/v1`); changes no line, no profile, no envelope, no SPEC
+Status: accepted · 2026-12-22 · the owner's decision of 18 December 2026 ("yes lets do it like this"), and of 22 December 2026 that the 06:00 close places by the rules without asking each time; builds on ADR 0013 (readers write nothing), RFC 0006 (`resolution/v1`) and RFC 0037 (`entity-review/v1`); changes no line, no profile, no envelope, no SPEC
 
 **Context.** `people review` proposes each observed person not yet placed against the canonical people
 it could be, and every proposal waits for the owner: "nothing is promoted on its own". On a real record

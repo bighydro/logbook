@@ -61,9 +61,14 @@ its head must be the head `logbook.json` named when the copy began. Only then is
 exits 1 saying why; `backup list` never shows a dotted directory. So a crash leaves at most a `.partial`
 directory you can delete, and a directory that looks like a snapshot is one that verified.
 
-A line appended while the copy ran makes the month files run ahead of the copied `logbook.json`
-(SPEC §3, write order); that copy does not verify and the command says `the record changed while it was
-copied; run the backup again`. A scheduled backup at a quiet hour never meets this.
+A snapshot is the record at one seq, whatever writes meanwhile. `logbook.json` is read once, before
+anything is copied; the copy's `logbook.json` is those bytes, and every copied month file is cut after its
+last line at or before that seq. A line is on disk before `logbook.json` names it (SPEC §3, write order),
+so every line up to that seq is in the copy; a line appended while the copy ran, or one half written, is
+at a month file's end and is cut, and a month file that holds only such lines is left out. A file is cut
+by writing a new one and moving it into place, never in place, so a hard link to the previous snapshot is
+never written through. So `backup` verifies while the 06:00 close or any other command appends, takes no
+lock, and makes no writer wait; the lines appended meanwhile are in the next snapshot.
 
 `--verify` also hashes every file in the copy's `attachments/` against its name (SPEC §1.1: a file whose
 bytes do not match its name is an error). It reads every attachment, so it costs what the store weighs;

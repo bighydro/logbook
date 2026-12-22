@@ -346,14 +346,14 @@ def test_a_rebuild_waits_for_another_writer_and_looks_again_before_it_builds(
     first, with SQLite's own wait, and looks again: the other writer made it current, so nothing is
     built again (before, it built the whole index again from the files the moment the other let go)."""
     passes: list[int] = []
-    located = Logbook.located_lines
+    located = Logbook.located_after
 
-    def counted(self: Logbook) -> Any:
+    def counted(self: Logbook, after: int, until: int | None = None) -> Any:
         passes.append(1)
-        return located(self)
+        return located(self, after, until)
 
     holder = _made_current_by_another(lb)
-    monkeypatch.setattr(Logbook, "located_lines", counted)
+    monkeypatch.setattr(Logbook, "located_after", counted)
     with holder:
         READERS[reader](lb)
     assert passes == [], "waited, looked again, found it current: not built again"
@@ -460,13 +460,13 @@ def _writer_elsewhere(lb: Logbook, for_s: float) -> Iterator[list[float]]:
 def _passes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """When every rebuild's pass over the files began (monotonic)."""
     began: list[float] = []
-    located = Logbook.located_lines
+    located = Logbook.located_after
 
-    def counted(self: Logbook) -> Any:
+    def counted(self: Logbook, after: int, until: int | None = None) -> Any:
         began.append(time.monotonic())
-        return located(self)
+        return located(self, after, until)
 
-    monkeypatch.setattr(Logbook, "located_lines", counted)
+    monkeypatch.setattr(Logbook, "located_after", counted)
     return began
 
 

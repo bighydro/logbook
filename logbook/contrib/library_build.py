@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..core import day_start, kept, sealing, stays
+from ..core import day_start, kept, sealing, stays, stopping, store
 from ..core import index as index_module
 from ..core.store import Logbook, _alive
 
@@ -1026,7 +1026,8 @@ def _build(
                 took[target] = seconds
                 if old is None or old.etag != page.etag:
                     written += 1
-                if n % SAVE_EVERY == 0:
+                stop = stopping.requested()
+                if n % SAVE_EVERY == 0 or stop:
                     if only is None:  # how far it is, for the gear and for a build that goes on from it
                         progress = {
                             "since": _stamp(began),
@@ -1046,6 +1047,8 @@ def _build(
                     library.save()  # the server answers from the pages built so far
                     if say is not None:
                         say(f"  {n:,} of {len(todo):,} pages, {time.monotonic() - started:.0f} s")
+                    if stop:  # SIGTERM: this page is kept, and the next build goes on from here
+                        stopping.check(f"the Library, {n:,} of {len(todo):,} pages kept")
         library.save()
         removed = 0
         if only is None:
@@ -1145,6 +1148,7 @@ class _Renderer:
                     self.site.with_drafts,
                     self.site.airports,
                     None if voice is None else (voice.hear is not None, voice.missing),
+                    f"{store.COMMAND} (a Library build worker)",
                 ),
             )
         return self
@@ -1234,12 +1238,17 @@ def _start_worker(
     with_drafts: bool,
     airports: Airports | None = None,
     voice: tuple[bool, str | None] | None = None,
+    command: str | None = None,
 ) -> None:
     """A build worker's site: the record at `root`, on the clock as the build began, through its gate,
     with the server's airports table and its voice as a page shows it (`voice`: whether a Day hears a
-    recording, and why not; a page never hears one, so the worker's form only says it can)."""
+    recording, and why not; a page never hears one, so the worker's form only says it can). `command`
+    is what its locks name (`store.COMMAND`): the command that started the build, as a worker of it."""
     global _WORKER_SITE
     from . import serve
+
+    if command:
+        store.COMMAND = command
 
     at = datetime.fromisoformat(now)
     heard = None if voice is None else serve.Voice(_never_heard if voice[0] else None, voice[1])

@@ -417,7 +417,11 @@ def drift(
     whole = reading.record_days(lb)
     if whole is None:
         return None
-    report = people.read(lb, *whole, airports)
+    report = people.read_whole(
+        lb, airports
+    )  # kept beside the index: `read` of the whole window, field for field
+    if report is None:
+        return None
     until = until_of(report, whole[1])
     contacts = real_contacts(lb, report)
     found = []

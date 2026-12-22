@@ -1274,6 +1274,24 @@ so a page linked or bookmarked opens where it was.
   **Month** is its weeks, each a link to its week page (`/week/YYYY-Www`) and each day to its Day;
   **Week** its seven days; **Day** a fortnight, or `?from=&to=` (92 days at most). *Earlier* and *later*
   move by the zoom's own step, never past the bounds.
+- **What I did**: your life as a CV, by chapter, the latest first. Under each chapter you named:
+  **Work**, the organisations you accepted (`review org`) whose cited lines or status days fall in it,
+  each with your own word on it at the chapter's end (`hold` reads "invested, holding"); **Projects**,
+  your named ideas whose band crosses it, with their stage; **Lived**, the three places with the most
+  nights in it; **Journeys**, the trips that began in it, by your name for each; **People**, how many
+  people first appeared in it, a count and never a name. Every row ends in the record lines behind it,
+  each a link to its line. A model's draft of the chapter is pencil, apart from your ink. What the record
+  lacks is asked, never made up: a chapter with no organisation asks *Where did you work from 2019 to
+  2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
+  that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
+- **Chapters the record suggests** (`/life/chapters`, linked from *This chapter* and from an empty
+  *What I did*): the record cut where you moved home, where a long trip began and where the track went
+  quiet, as `logbook lab chapters` reads it, oldest first. One you have not named is a suggestion in
+  pencil, with its days, the places and people of it, and the one command that names it
+  (`logbook chapter open "the Copenhagen flat" --from 2005-08-15 --to 2008-01-09`; change the name to
+  your own words). One that a chapter of yours covers for more than half its days is listed under your
+  name for it, in ink, and asks nothing. Nothing is accepted for you. The page reads the whole record
+  once per head and keeps the reading; Life itself only links to it. An exported site has no such page.
 - **Not yet placed**: a chapter line with no first day, and the command that dates one.
 - **Volumes**: the years of the record as spines, this one *being written*, each a link to its days.
 
@@ -1281,7 +1299,8 @@ Through a gate (`export site --tier 1`, a page read at tier 1), Life shows no ch
 reflection, each your own words at tier 2, and says so; the trips, the signed days and the silences are
 read at the gate's tiers. It reads no track over the whole record: the Year reads its year as `/journeys`
 does, and shares that reading with it; the Life zoom reads the marks the index hands out by kind and the
-days kept beside the index (the reading `/gaps` keeps).
+days kept beside the index (the reading `/gaps` keeps). What I did reads the same year readings for the
+years its chapters cover, and the people of the record as the People and Places doors keep them.
 
 ## People
 
@@ -1330,6 +1349,23 @@ due; the anniversaries of the coming month; what was said, the words of the last
 `person`) in pencil, with the lines it rests on, under the `relationship` entry it was written under,
 a sentence that sets a figure beside a name held; and how the record knows them (the addresses its
 resolution lines bind to them). `?at=DAY` marks that day's moment.
+
+### This week
+
+At the top of the People door, **This week** names at most five people to reach, each with one reason:
+
+1. **a promise you made them in the last 90 days and still owe** (from `logbook promises`, the oldest
+   first), quoted: *You said: …*; an older one is no reason here (the Promises shelf keeps it), or a
+   throwaway line from years ago would lead the list for ever;
+2. **their birthday** within two weeks;
+3. **a friendship gone quiet**, as `logbook people drift` reads it: at least 20 days together in one
+   year and no real contact for more than a year, the most days together first.
+
+Someone you were really in touch with in the last 30 days (a day together, a meeting, an answered call,
+a direct message) is left off, unless a promise to them is open, so the list moves on as you reach out.
+Each person links to their page and to their friendship book (`/people/ID/book`, [people](people.md#the-friendship-book)).
+No number stands beside a name. The reasons rest on your words and contacts, tier 2: a page that reads
+tier 1 shows nobody here. Nothing is sent: reaching out is yours.
 
 ## The Manifest
 

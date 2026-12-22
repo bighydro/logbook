@@ -27,6 +27,8 @@ import contextlib
 import math
 import os
 import sqlite3
+import sys
+import threading
 import time
 from array import array
 from collections import Counter
@@ -55,9 +57,14 @@ FILE_NAME = "index.sqlite"
 # `observed_places` its views (`OBSERVED`)
 SCHEMA_VERSION = "8"
 BUILD_PROGRESS_EVERY = 100_000  # rebuild: lines between progress reports
-INSERT_EVERY = 10_000  # rebuild: rows per INSERT
 DISCARD_POLL_S = 0.1  # Windows: how often a delete refused by another open handle is tried again
 REBUILD_POLL_S = 0.05  # a rebuild waiting for a live writer of the record looks again this often
+# SQLite's wait for another connection's lock (a batch, an append) before it says "database is locked"
+BUSY_TIMEOUT_S = 60.0
+BATCH_LINES = 5_000  # a build of the index commits every this many lines ...
+BATCH_S = 5.0  # ... or every this many seconds, so no transaction holds the write lock for minutes
+COMMIT_TRIES = 3  # an extension's COMMIT that still meets readers after the busy timeout is tried again
+LOCK_NAME = "index.lock"  # beside index.sqlite: the process building the index, its command and start
 STREAM_EVERY = 1_000  # `stream`: lines read from the files at a time
 
 SEARCH = "search"  # the FTS5 table: rowid is the line's seq; kind, tier and day cut a query, unindexed
@@ -177,6 +184,7 @@ INSERT_OBSERVED = (
     f" VALUES ({', '.join('?' * len(OBSERVED_COLUMNS))})"
 )
 INDEX_KEY = "index_key"  # meta: the blinding key, sealed to the recipients (RFC 0029 §8)
+UNFINISHED = "unfinished"  # meta: a build from the first line that has not reached the head yet
 INSERT = "INSERT INTO lines VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 INSERT_TEXT = f"INSERT INTO {SEARCH} (rowid, body, kind, tier, day) VALUES (?, ?, ?, ?, ?)"
 
@@ -235,6 +243,15 @@ EvidenceRow = tuple[str, str, str | None]
 # Open connections per index file, in this process. Windows refuses to delete a file that has an
 # open handle and Unix does not; `discard` consults this so the refusal is the same everywhere.
 _open: Counter[Path] = Counter()
+_building: Counter[Path] = Counter()  # index.lock -> how deep this process's `building` blocks are
+_building_locks: dict[Path, threading.RLock] = {}
+_building_locks_lock = threading.Lock()
+
+
+def _building_lock(path: Path) -> threading.RLock:
+    """The lock threads of this process take before `index.lock` (`Index.building`)."""
+    with _building_locks_lock:
+        return _building_locks.setdefault(path, threading.RLock())
 
 
 def local_date(at: str, tz: str, start: object = None) -> str:
@@ -341,6 +358,11 @@ def held(error: BaseException) -> bool:
     return "locked" in said or "busy" in said
 
 
+def connect(path: Path) -> sqlite3.Connection:
+    """A connection to the index in autocommit mode that waits `BUSY_TIMEOUT_S` for another one's lock."""
+    return sqlite3.connect(path, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+
+
 def _identity(path: Path) -> tuple[int, int] | None:
     """Which file the path names now (device and inode, or Windows' file index): a file deleted and
     made again under the same name is another file. None when nothing is there."""
@@ -360,7 +382,7 @@ class Index:
         self.lb = lb
         self.path = lb.index_path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db: sqlite3.Connection | None = sqlite3.connect(self.path, isolation_level=None)
+        self._db: sqlite3.Connection | None = connect(self.path)
         _open[self.path] += 1
         self._file = _identity(self.path)  # the file this connection opened (`begin_write`)
         self._key: bytes | None = None  # the blinding key, once read or made (`_blinder`)
@@ -439,7 +461,7 @@ class Index:
                 return
             self.db.execute("ROLLBACK")
             self.close()
-            self._db = sqlite3.connect(self.path, isolation_level=None)
+            self._db = connect(self.path)
             _open[self.path] += 1
             self._file = _identity(self.path)
             self._key = None
@@ -488,7 +510,7 @@ class Index:
                 if self._db is None:  # Windows, after a refused unlink: open it again and wait again
                     if not self.path.exists():
                         return True
-                    self._db = sqlite3.connect(self.path, isolation_level=None)
+                    self._db = connect(self.path)
                     _open[self.path] += 1
                     self._file = _identity(self.path)
                 try:
@@ -544,6 +566,15 @@ class Index:
         stored.pop(INDEX_KEY, None)
         return stored == self._meta_of(meta, opened=bool(self.lb.identities))
 
+    def unfinished(self) -> bool:
+        """Whether a build from the first line has not reached the head it was started for: a prefix of the
+        record that may be nearly nothing of it. Not to be read as it stands, writer or not (a writer's own
+        gap is a batch at most); whoever opens it goes on with the build."""
+        try:
+            return self.db.execute("SELECT 1 FROM meta WHERE key = ?", (UNFINISHED,)).fetchone() is not None
+        except sqlite3.DatabaseError:
+            return False
+
     def indexed(self) -> tuple[int, str]:
         """The seq and head of the last line the index holds: what a reader of it reads up to."""
         try:
@@ -557,16 +588,26 @@ class Index:
         recipients and day, and opened or not as now, at a seq before `meta`'s. What a reader finds
         between a writer's `logbook.json` and its index (SPEC §3's order): a prefix of the record,
         every line of it whole. Anything else that does not match is not behind, only stale."""
+        return self._apart(meta) < 0
+
+    def past(self, meta: dict[str, Any]) -> bool:
+        """The same index `meta` asks for, but at a seq past `meta`'s: `logbook.json` was set back."""
+        return self._apart(meta) > 0
+
+    def _apart(self, meta: dict[str, Any]) -> int:
+        """How many lines past `meta`'s seq this index of the shape `meta` asks for ends (negative: how
+        many short of it); 0 when it is of another shape, or level with it."""
         try:
             stored = dict(self.db.execute("SELECT key, value FROM meta"))
             stored.pop(INDEX_KEY, None)
+            stored.pop(UNFINISHED, None)
             wanted = self._meta_of(meta, opened=bool(self.lb.identities))
             rest = {k: v for k, v in stored.items() if k not in ("head", "seq")}
-            return rest == {k: v for k, v in wanted.items() if k not in ("head", "seq")} and int(
-                stored["seq"]
-            ) < int(meta["seq"])
+            if rest != {k: v for k, v in wanted.items() if k not in ("head", "seq")}:
+                return 0
+            return int(stored["seq"]) - int(meta["seq"])
         except (sqlite3.DatabaseError, KeyError, ValueError):
-            return False
+            return 0
 
     @staticmethod
     def _meta_of(meta: dict[str, Any], opened: bool | None = None) -> dict[str, str]:
@@ -586,7 +627,7 @@ class Index:
             found["opened"] = "true" if opened else "false"
         return found
 
-    def _set_meta(self, meta: dict[str, Any]) -> None:
+    def _set_meta(self, meta: dict[str, Any], unfinished: bool = False) -> None:
         key = self._key_sealed(meta)
         self.db.execute("DELETE FROM meta")
         self.db.executemany(
@@ -594,6 +635,8 @@ class Index:
         )
         if key is not None:
             self.db.execute("INSERT INTO meta VALUES (?, ?)", (INDEX_KEY, key))
+        if unfinished:
+            self.db.execute("INSERT INTO meta VALUES (?, 'true')", (UNFINISHED,))
 
     # -- sealed lines (RFC 0029 §8) ----------------------------------------------------------------
     def _key_sealed(self, meta: dict[str, Any]) -> str | None:
@@ -645,61 +688,184 @@ class Index:
     def rebuild(
         self, progress: Callable[[int, float], None] | None = None, unless_current: bool = False
     ) -> int:
-        """Drop everything and index every line in one streaming pass over the files. Returns
-        the number of lines. One transaction: a crash leaves the old index, which the head check
-        then rejects. `progress(count, elapsed_seconds)` every BUILD_PROGRESS_EVERY lines.
+        """Drop everything and index every line again, from the first, in batches (`_catch_up`).
+        Returns the number of lines indexed. `progress(count, elapsed_seconds)` every
+        BUILD_PROGRESS_EVERY lines.
+
+        In batches, never one transaction: the tables are made again, empty, with `meta` naming seq 0 (an
+        index of the right shape that holds nothing yet, `behind`), and committed; then the lines are
+        added in chain order and committed every `BATCH_LINES` lines or `BATCH_S` seconds, `meta` naming
+        the last line each batch holds. So no transaction holds the write lock for minutes, a writer of
+        the record waits one batch at most, and a build that stops (a crash, SIGTERM) leaves a prefix of
+        the record that the next reader goes on from, instead of a journal of a gigabyte to roll back and
+        nothing to show for it (18 Dec 2026, the close on the Air).
+
+        One build at a time, visibly: `building` holds `index.lock` beside the file, with this process's
+        pid, command and start, for the whole build; another process that must build waits for it and
+        says for whom (`--no-wait`: it refuses with that sentence).
 
         Never under another writer of the file: its write lock is taken first (`begin_write`, waiting
-        SQLite's busy timeout for a rebuild or an append under way), and `logbook.json` read only then.
+        SQLite's busy timeout for a batch or an append under way), and `logbook.json` read only then.
         With `unless_current` (a reader's rebuild, `Logbook.index`) it looks again once it holds the
         lock: an index the other writer made current meanwhile, or one only behind a live writer, is
-        left as it is and 0 returned, instead of being built again from the first line. Without it (a
-        rebuild asked for: `logbook index`, `setup day-start`, `repair fork`) nor under a live writer
-        of the record (`Logbook.writing`: a `sync` between two of its checkpoints holds no lock on the
-        index): that is waited for as long as SQLite's busy timeout, then `database is locked` raised,
-        the index left as it was. A reader's rebuild of a stale index is not held back by a writer of
-        the record (`tests/test_reader_never_waits.py`: rebuilt, writer or not)."""
+        left as it is and 0 returned; one only behind is brought forward from its last line, never built
+        again from the first (`_catch_up`). Without it (a rebuild asked for: `logbook index`, `setup
+        day-start`, `repair fork`) nor under a live writer of the record (`Logbook.writing`: a `sync`
+        between two of its checkpoints holds no lock on the index): that is waited for as long as
+        SQLite's busy timeout, then `database is locked` raised, the index left as it was. A reader's
+        rebuild of a stale index is not held back by a writer of the record
+        (`tests/test_reader_never_waits.py`: rebuilt, writer or not)."""
+        from .chain import GENESIS
+
+        with self.building():
+            self._begin_rebuild(wait_for_writer=not unless_current)
+            try:
+                meta = self.lb.meta  # read under the lock
+                if unless_current and (
+                    self.matches(meta) or (self.behind(meta) and not self.unfinished() and self.lb.writing())
+                ):
+                    self.db.execute("ROLLBACK")
+                    return 0
+                if unless_current and self.behind(meta):  # a prefix of the record: from its last line on
+                    self.db.execute("ROLLBACK")
+                    found = self._catch_up(progress)
+                    if found is not None:
+                        return found
+                    self.begin_write()  # it went stale while it was brought forward: from the first
+                    meta = self.lb.meta
+                for statement in (
+                    "DROP TABLE IF EXISTS lines",
+                    "DROP TABLE IF EXISTS meta",
+                    f"DROP TABLE IF EXISTS {SEARCH}",
+                    *SCHEMA,
+                    *ADDED.values(),
+                ):
+                    self.db.execute(statement)
+                self._observed_schema()
+                # the right shape, holding nothing yet, and said to be unfinished until it holds the head
+                self._set_meta({**meta, "seq": 0, "head": GENESIS}, unfinished=int(meta["seq"]) > 0)
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self._db is not None and self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+            found = self._catch_up(progress)
+            return 0 if found is None else found
+
+    def _catch_up(self, progress: Callable[[int, float], None] | None = None) -> int | None:
+        """Bring an index that is `behind` (the right shape, a prefix of the record) forward to the head
+        `logbook.json` names, in batches: each its own transaction (`begin_write`, the rows, `meta` naming
+        the batch's last line, COMMIT), `BATCH_LINES` lines or `BATCH_S` seconds at most. The lines come
+        from `Logbook.located_after`, the month files whose last line is past the index's, in chain
+        order: what a few new lines cost is the months they went to, not the record. One pass gives the
+        lines up to the head it was opened under and no further (`until`); lines appended meanwhile, by
+        another process between two batches, are a pass of their own, opened after them, so none that went
+        to a month the first pass had read is left out of an index that says it is current. After each
+        commit a stop asked for (SIGTERM, `stopping`) ends it there; the next reader goes on from that line.
+        Returns the lines added; None when the index stopped being one this can bring forward (another
+        zone, schema or set of recipients was written meanwhile): the caller builds it from the first.
+        Under `building`, which the caller holds."""
+        from . import stopping
+
         n, started = 0, time.monotonic()
-        batch: list[Row] = []
-        texts: list[TextRow] = []
-        self._begin_rebuild(wait_for_writer=not unless_current)
+        source: Iterator[Located] | None = None
+        at = upto = -1  # the seq the source has given, and the head it was opened under
+        while True:
+            self.begin_write()
+            try:
+                meta = self.lb.meta
+                if self.matches(meta):
+                    self.db.execute("ROLLBACK")
+                    return n
+                if not self.behind(meta):
+                    self.db.execute("ROLLBACK")
+                    return None
+                seq, _head = self.indexed()
+                target = int(meta["seq"])
+                building = self.unfinished()
+                fresh = source is None or seq != at or at >= upto
+                if source is None or fresh:
+                    source, at, upto = iter(self.lb.located_after(seq, target)), seq, target
+                rows: list[Row] = []
+                texts: list[TextRow] = []
+                last: Line | None = None
+                began = time.monotonic()
+                while True:  # at least one line, then up to `BATCH_LINES` lines or `BATCH_S` seconds
+                    found = next(source, None)
+                    if found is None:
+                        break
+                    file, offset, line = found
+                    line_row, words = self.rows_of(line, meta, file, offset)
+                    rows.append(line_row)
+                    if words is not None:
+                        texts.append(words)
+                    last = line
+                    n += 1
+                    if progress is not None and n % BUILD_PROGRESS_EVERY == 0:
+                        progress(n, time.monotonic() - started)
+                    if len(rows) >= BATCH_LINES or time.monotonic() - began >= BATCH_S:
+                        break
+                if last is None:
+                    self.db.execute("ROLLBACK")
+                    if fresh:
+                        raise RuntimeError(
+                            f"{self.lb.meta_path} names seq {target}, the files end at seq {seq}: the"
+                            " files are behind logbook.json; run `logbook verify`"
+                        )
+                    source = None  # short of the head it was opened under: looked at once more, afresh
+                    continue
+                self.db.executemany(INSERT, rows)
+                self.db.executemany(INSERT_TEXT, texts)
+                self._set_meta(
+                    {**meta, "seq": int(last["seq"]), "head": str(last["hash"])},
+                    unfinished=building and int(last["seq"]) < target,
+                )
+                self.db.execute("COMMIT")
+                at = int(last["seq"])
+            except BaseException:
+                if self._db is not None and self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+            stopping.check(f"the index, at seq {at:,} of {target:,}")
+
+    @contextlib.contextmanager
+    def building(self) -> Iterator[None]:
+        """Hold `index.lock` beside the file for the block: this process's pid, its command (`store.COMMAND`)
+        and the time, so a second process that must build the index waits for this one and says for whom
+        ("waiting for logbook sync --scheduled --close, running since …"), or, with `--no-wait`, refuses
+        with that sentence (`store.Locked`). A lock whose process is gone is taken over. Re-entrant in
+        this thread; another thread of this process waits on a lock of its own first."""
+        from . import cancel, store
+
+        path = self.path.with_name(LOCK_NAME)
+        lock = _building_lock(path)
+        while not lock.acquire(timeout=store.LOCK_POLL_S):  # another thread of this process builds
+            cancel.check()  # a page the server stopped stops waiting too
         try:
-            meta = (
-                self.lb.meta
-            )  # read under the lock: a write during the pass leaves a head that no longer matches
-            if unless_current and (self.matches(meta) or (self.behind(meta) and self.lb.writing())):
-                self.db.execute("ROLLBACK")
-                return 0
-            for statement in (
-                "DROP TABLE IF EXISTS lines",
-                "DROP TABLE IF EXISTS meta",
-                f"DROP TABLE IF EXISTS {SEARCH}",
-                *SCHEMA,
-                *ADDED.values(),
-            ):
-                self.db.execute(statement)
-            self._observed_schema()
-            for file, offset, line in self.lb.located_lines():
-                line_row, words = self.rows_of(line, meta, file, offset)
-                batch.append(line_row)
-                if words is not None:
-                    texts.append(words)
-                n += 1
-                if len(batch) >= INSERT_EVERY:
-                    self.db.executemany(INSERT, batch)
-                    self.db.executemany(INSERT_TEXT, texts)
-                    batch.clear()
-                    texts.clear()
-                if progress is not None and n % BUILD_PROGRESS_EVERY == 0:
-                    progress(n, time.monotonic() - started)
-            self.db.executemany(INSERT, batch)
-            self.db.executemany(INSERT_TEXT, texts)
-            self._set_meta(meta)
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return n
+            if _building[path]:
+                _building[path] += 1
+                try:
+                    yield
+                finally:
+                    _building[path] -= 1
+                return
+            store._take_lock(
+                path,
+                store.COMMAND,
+                store.WAIT,
+                lambda text: print(text, file=sys.stderr),
+                writing=store.BUILDING_INDEX,
+                cancellable=True,
+                clock=store.wall_clock,
+            )
+            _building[path] = 1
+            try:
+                yield
+            finally:
+                _building[path] = 0
+                store._release_lock(path, keep_folder=True)
+        finally:
+            lock.release()
 
     def _begin_rebuild(self, wait_for_writer: bool) -> None:
         """`begin_write`, for a rebuild; with `wait_for_writer`, also with no other writer of the
@@ -754,8 +920,11 @@ class Index:
     def store_observed(self, kind: str, rows: Sequence[Mapping[str, Any]], stamp: Mapping[str, str]) -> None:
         """Replace the rows of `kind` and their stamp, in one transaction: each row a mapping of
         `OBSERVED_COLUMNS` (`kind` and `ord`, the row's place in the order given, filled in here; a
-        column not given is its default). A table of another shape is made again first."""
-        self.db.execute("BEGIN")
+        column not given is its default). A table of another shape is made again first. The write lock is
+        taken first (`begin_write`, waiting the busy timeout): a deferred BEGIN that reads, then writes, is
+        refused at once, without a wait, while another connection holds the write lock (SQLite's rule
+        against a deadlock), which failed a page of the close's build with `database is locked`."""
+        self.begin_write()
         try:
             if not self.observed_shape():
                 self._observed_schema()
@@ -782,7 +951,8 @@ class Index:
             )
             self.db.execute("COMMIT")
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self._db is not None and self.db.in_transaction:  # SQLite may have ended it itself
+                self.db.execute("ROLLBACK")
             raise
 
     def observed(self, kind: str) -> list[dict[str, Any]]:
@@ -792,20 +962,66 @@ class Index:
         )
         return [dict(zip(OBSERVED_COLUMNS, row, strict=True)) for row in cursor.fetchall()]
 
-    def add(self, rows: Iterable[Row], meta: dict[str, Any], texts: Iterable[TextRow] = ()) -> None:
+    def add(self, rows: Iterable[Row], meta: dict[str, Any], texts: Iterable[TextRow] = ()) -> bool:
         """Lines just appended, the search rows of those that carry words (`text_row`), and the
         head they brought logbook.json to. Inside the write transaction the caller holds when it
-        holds one (`begin_write`: an append keeps the index from its look to here), else in its own."""
+        holds one (`begin_write`: an append keeps the index from its look to here), else in its own.
+        Its COMMIT waits for readers still inside a statement (SQLite's busy timeout, `BUSY_TIMEOUT_S`)
+        and is tried again `COMMIT_TRIES` times before it gives up: a long reading elsewhere makes an
+        append wait, never fail at once (18 Dec 2026: `people merge` against the close's workers).
+
+        Whether it took them. Under the write lock it looks first: the index must end at the line just
+        before these (`_ends_before`). Another process may have made it again since this one last looked (a
+        sync holds its connection from its first batch to its last): taken then, these lines would stand
+        after a gap under a `meta` that says there is none, for good. It is left as it is, behind or already
+        holding them, and the next reader brings it forward. But an index with other lines at these seqs is
+        two chains from one head (#234), and is `sqlite3.IntegrityError`, as SQLite says it."""
+        rows = list(rows)
         if not self.db.in_transaction:
-            self.db.execute("BEGIN")
+            self.begin_write()  # never a deferred BEGIN: see `store_observed`
         try:
+            if not self._ends_before(len(rows), meta):
+                self._refuse_others(rows)
+                self.db.execute("ROLLBACK")
+                return False
             self.db.executemany(INSERT, rows)
             self.db.executemany(INSERT_TEXT, texts)
             self._set_meta(meta)
-            self.db.execute("COMMIT")
+            for tried in range(1, COMMIT_TRIES + 1):
+                try:
+                    self.db.execute("COMMIT")
+                    break
+                except sqlite3.OperationalError as e:
+                    if not held(e) or tried == COMMIT_TRIES or not self.db.in_transaction:
+                        raise
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
             raise
+        return True
+
+    def _refuse_others(self, rows: Sequence[Row]) -> None:
+        """IntegrityError when the index holds another line at the seq of one of `rows`."""
+        there = self.ids(row[0] for row in rows)
+        for row in rows:
+            if there.get(row[0], row[1]) != row[1]:
+                raise sqlite3.IntegrityError(f"the index holds another line at seq {row[0]}")
+
+    def _ends_before(self, lines: int, meta: dict[str, Any]) -> bool:
+        """Whether this is the index `meta` asks for, short of exactly its last `lines` lines, and blinded
+        under the key this connection blinds with: one made again elsewhere has a key of its own, and rows
+        blinded under another would never be found again."""
+        if not self.behind(meta) or self.indexed()[0] != int(meta["seq"]) - lines:
+            return False
+        if self._key is None:
+            return True
+        found = self.db.execute("SELECT value FROM meta WHERE key = ?", (INDEX_KEY,)).fetchone()
+        if found is None:
+            return False
+        try:
+            return sealing.open_index_key(str(found[0]), self.lb.identities) == self._key
+        except (sealing.SealError, ValueError):
+            return False
 
     # -- reading: the index says where, the files say what ------------------------------------
     def day(self, day_local: str) -> list[Line]:
@@ -1426,6 +1642,23 @@ class Index:
         ).fetchall()
         self.db.execute("DELETE FROM batch")
         return {(str(source), str(raw_id)) for source, raw_id in found}
+
+    def existing_at(
+        self, keys: Iterable[tuple[str, str]], meta: dict[str, Any]
+    ) -> set[tuple[str, str]] | None:
+        """`existing`, asked of an index that holds the record up to `meta`'s head (or past it: a
+        `logbook.json` set back, which only holds more), in one read transaction; None when it does not
+        (behind, unfinished, or made again for another shape). The blinding key is read again: an index made
+        again since has another."""
+        self.db.execute("BEGIN")
+        try:
+            if not self.matches(meta) and not self.past(meta):
+                return None
+            self._key = None
+            return self.existing(keys)
+        finally:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
 
     def lines_of(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], Line]:
         """The line with each of these (source, raw_id) keys, read from the files, for the keys the

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from ..contrib import asset_status, first_run, gaps, home, last_run, schedule
-from ..core import assets, places, policy, stays
+from ..core import assets, places, policy, stays, stopping
 from ..core import weather as weather_reader
 from ..core.export import day_range, parse_day
 from ..core.store import Logbook, now_utc, retractions
@@ -290,9 +291,10 @@ def _run_all(
 ) -> tuple[list[last_run.Source], bool]:
     """`sync --all`'s run: every source in order, each printing as a single run prints, and one
     `Source` per source with its result and the lines it appended (the record's `seq` before and
-    after it). The second value is whether a Ctrl-C ended the run. `bound` is the window a source's
-    first scheduled run reads (`logbook.contrib.first_run`), given by `sync --scheduled` alone: `sync
-    --all` by hand passes none, and every source starts where it always did."""
+    after it). The second value is whether a Ctrl-C ended the run. A stop asked for (SIGTERM during the
+    close, `stopping`) ends the source at its next checkpoint, `stopped`, and starts no other. `bound` is the
+    window a source's first scheduled run reads (`logbook.contrib.first_run`), given by `sync
+    --scheduled` alone: `sync --all` by hand passes none, and every source starts where it always did."""
     from ..contrib import adapters
 
     if a.name is not None:
@@ -320,7 +322,7 @@ def _run_all(
     interrupted = False
     for adapter in live:
         name = adapter.NAME
-        if interrupted:
+        if interrupted or stopping.requested():
             results.append(last_run.Source(name, "not run", 0))
             continue
         if name in disabled:
@@ -337,6 +339,9 @@ def _run_all(
         try:
             one = {**vars(a), "name": name, "all": False, "scheduled": False, "first_run": bound}
             _sync_source(argparse.Namespace(**one))
+        except stopping.Stopped:
+            results.append(last_run.Source(name, "stopped", max(0, int(lb.meta["seq"]) - before)))
+            continue
         except SystemExit as e:
             status = e.code if isinstance(e.code, int) else 1
         except Exception as e:
@@ -381,7 +386,6 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
     `dream --catch-up` (`_dream_catch_up`), the Library built (`_build_library`) and the people read ahead
     (`_people_ahead`), and the summary line names what it did. The dream never
     changes the run's exit status: a draft is a proposal, and a day it refused is in its own lines."""
-    from ..contrib import backup, doctor, notify
 
     others = (
         a.name,
@@ -397,28 +401,79 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
         print("sync: --scheduled takes no source and no other option", file=sys.stderr)
         sys.exit(2)
     lb = Logbook.find()
+    if getattr(a, "close", False):
+        _close(a, lb)
+        return
+    _scheduled_run(a, lb, None)
+
+
+def _close(a: argparse.Namespace, lb: Logbook) -> None:
+    """The 06:00 run, timed stage by stage (`close_log`: a line at each stage's start and end, and
+    `state/close.json`), that stops cleanly on SIGTERM: the first one asks for a stop at the next
+    checkpoint (`core.stopping`), the stage reaching it keeps what it did (the index's last batch,
+    the Library's pages, every source's watermark), the stop is recorded with where it was, and the
+    run exits 143. The next close says so and goes on from there."""
+    from ..contrib import close_log
+
+    zone = ZoneInfo(str(lb.meta["timezone"]))
+    stopping.reset()
+    stopping.on_sigterm()
+    log = close_log.Close(lb.root, zone, lambda: int(Logbook(lb.root).meta["seq"]))
+    try:
+        _scheduled_run(a, lb, log)
+    except stopping.Stopped as e:
+        log.stopped(str(e))
+        sys.exit(stopping.SIGTERM_EXIT)
+    except SystemExit:
+        log.end()
+        raise
+    log.end()
+
+
+def _stage(log: Any, name: str) -> contextlib.AbstractContextManager[None]:
+    """A stage of the close, timed (`close_log.Close.stage`); nothing outside the close. A stop asked
+    for between stages is met here, before the next begins."""
+    if log is None:
+        return contextlib.nullcontext()
+    stopping.check(f"before {name}")
+    stage: contextlib.AbstractContextManager[None] = log.stage(name)
+    return stage
+
+
+def _scheduled_run(a: argparse.Namespace, lb: Logbook, log: Any) -> None:
+    """`sync --scheduled`, with `log` the close's stage log (`_close`) or None for the other runs."""
+    from ..contrib import backup, doctor, notify
+
     zone = ZoneInfo(str(lb.meta["timezone"]))
     started = last_run.now()
     local = started.astimezone(zone)
     before = last_run.previous(lb.root)
     week = before.week if before is not None else ()
     weekly_sent = before.weekly_sent if before is not None else None
-    runs, interrupted = _run_all(a, first_run.window(lb.meta, started))
+    with _stage(log, "sync"):
+        runs, interrupted = _run_all(a, first_run.window(lb.meta, started))
     _say_all(runs, interrupted)
     first = next((f"{r.name}  {r.result}" for r in runs if r.failed), None)
     run = last_run.Run(started, tuple(runs), None, first)
     last_run.write(lb.root, last_run.State(run, week, weekly_sent))
-    closed = _dream_catch_up(lb) if getattr(a, "close", False) and not interrupted else None
-    if closed is not None:
-        closed += f", {_build_library(lb)}"
-        closed += f", {_people_ahead(lb)}"
+    closed = None
+    if log is not None and not interrupted:
+        with _stage(log, "dream"):
+            closed = _dream_catch_up(lb)
+        with _stage(log, "library"):
+            closed += f", {_build_library(lb)}"
+        with _stage(log, "people"):
+            closed += f", {_people_ahead(lb)}"
     if last_run.is_first_sunday(local):
         tested = _restore_test_state(lb)
         if tested is None or tested.at.astimezone(zone).date() != local.date():
-            _restore_test_lines(lb, backup.restore_test(lb, env=os.environ, at=started))
-    _keep_serve_answering()
-    checks = doctor.run(lb, os.environ)
-    doctor.report(checks, sys.stdout)
+            with _stage(log, "restore test"):
+                _restore_test_lines(lb, backup.restore_test(lb, env=os.environ, at=started))
+    with _stage(log, "serve"):
+        _keep_serve_answering()
+    with _stage(log, "doctor"):
+        checks = doctor.run(lb, os.environ)
+        doctor.report(checks, sys.stdout)
     report = last_run.Doctor(
         sum(c.status == "pass" for c in checks),
         tuple(c.name for c in checks if c.status == "warn"),
@@ -435,22 +490,25 @@ def _sync_scheduled(a: argparse.Namespace) -> None:
     path = last_run.write(lb.root, last_run.State(run, week, weekly_sent))
     what = "scheduled run" if closed is None else f"scheduled run, the close ({closed})"
     print(f"{what}: {'clean' if run.clean else 'not clean'}; {_under_root(lb, path)}")
-    config = notify.configure(os.environ, say=lambda line: print(line, file=sys.stderr))
-    if config is not None and text is not None:
-        try:
-            notify.send(config, text)
-        except (OSError, ValueError) as e:
-            print(f"notify: telegram: {e}", file=sys.stderr)
-        else:
-            print(f"notify: telegram: sent ({'something is wrong' if notify.is_wrong(run) else 'the week'})")
-    notify.daily(  # the daily loop: the Day page after the close, the evening question at its hour
-        lb,
-        os.environ,
-        started,
-        close=closed is not None,
-        say=print,
-        warn=lambda line: print(line, file=sys.stderr),
-    )
+    with _stage(log, "notify"):
+        config = notify.configure(os.environ, say=lambda line: print(line, file=sys.stderr))
+        if config is not None and text is not None:
+            try:
+                notify.send(config, text)
+            except (OSError, ValueError) as e:
+                print(f"notify: telegram: {e}", file=sys.stderr)
+            else:
+                print(
+                    f"notify: telegram: sent ({'something is wrong' if notify.is_wrong(run) else 'the week'})"
+                )
+        notify.daily(  # the daily loop: the Day page after the close, the evening question at its hour
+            lb,
+            os.environ,
+            started,
+            close=closed is not None,
+            say=print,
+            warn=lambda line: print(line, file=sys.stderr),
+        )
     if interrupted:
         sys.exit(130)
     if run.failed:
@@ -491,7 +549,7 @@ def _build_library(lb: Logbook) -> str:
         print("library: not built (built pages are off; `logbook serve --built` turns them on)")
         return "library off"
     try:
-        result = library_build.build(lb, workers=library_build.workers_default(lb))
+        result = library_build.build(lb, workers=library_build.workers_default(lb), say=print)
     except library_build.Busy as e:
         print(f"library: {e}; not built now")
         return "library busy"

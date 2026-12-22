@@ -52,7 +52,7 @@ from ..core import day_start, drafts, goals, notes, reading, signing, stars, tri
 from ..core.export import parse_day
 from ..core.index import Index
 from ..core.store import retractions
-from . import doors, entities, gaps, ideas, journeys, shelf_goals
+from . import doors, entities, gaps, ideas, journeys, shelf_goals, what_i_did
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
     from .serve import Site
@@ -69,6 +69,8 @@ DAY_WINDOW, DAY_MOST, TRIP_MOST = 14, 92, 366  # the Day zoom's window, the most
 MARGIN_DAYS = journeys.MARGIN_DAYS  # a window early in January reads the year before's trips too
 CANVAS_PX = 960  # the Life and the Year are drawn this wide at least: a phone scrolls them in their box
 LABEL_PX, CHAR_PX = 20, 7.4  # a label's width, estimated, to keep two from overlapping
+CHAPTERS_PATH = "/life/chapters"  # the chapters the record suggests (`life_chapters`)
+CHAPTERS_LINK = "Chapters the record suggests"
 CHAPTER_COMMAND = 'logbook chapter open "NAME" --from YYYY-MM-DD'
 GOAL_COMMAND = 'logbook goal add "…" --horizon year'
 VOLUMES_LINE = "A year of your life, bound. Signed days in ink, the rest left honest."
@@ -320,6 +322,7 @@ class Idea:
     last: str
     stage: str | None
     since: str | None
+    lines: tuple[str, ...] = ()  # the lines behind it: the owner's naming, its status, its last touch
 
     @property
     def path(self) -> str:
@@ -607,7 +610,19 @@ def _ideas(site: Site, today: str) -> list[Idea]:
         stage = None if r.status is None else r.status.status
         closed = stage in ("built", "killed") and r.since is not None
         last = r.since if closed and r.since else r.last.day if r.last is not None else first
-        out.append(Idea(r.idea.id, r.idea.label, first, max(first, str(last)), stage, r.since))
+        behind = [*r.idea.lines, *(() if r.status is None else (r.status.line,))]
+        behind += [] if r.last is None else [r.last.line]
+        out.append(
+            Idea(
+                r.idea.id,
+                r.idea.label,
+                first,
+                max(first, str(last)),
+                stage,
+                r.since,
+                tuple(dict.fromkeys(behind)),
+            )
+        )
     return sorted(out, key=lambda i: (i.first, i.name))
 
 
@@ -822,11 +837,12 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         _goals_html(rec),
         "</div>\n",
         _timeline_html(site, rec, b, v),
+        what_i_did.html(site, rec),
         _unplaced_html(rec),
         _volumes_html(site, rec),
         "</div>\n",
     ]
-    return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE)
+    return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE + what_i_did.STYLE)
 
 
 def _a(site: Site, inner: str, path: str, cls: str = "", title: str = "", style: str = "") -> str:
@@ -875,6 +891,7 @@ def _chapter_html(site: Site, rec: Record) -> str:
             f'<p class="label">This chapter</p>\n<p class="empty">{said} Name one with'
             f" <code>{escape(CHAPTER_COMMAND)}</code> and it opens your Life.</p>\n"
         )
+        out.append(chapters_link(site))
         return "".join(out) + "</section>\n"
     out.append(
         f'<p class="label">This chapter · since {escape(words(c.start, rec.today))}'
@@ -884,7 +901,16 @@ def _chapter_html(site: Site, rec: Record) -> str:
     if c.rules:
         out.append(f'<p class="ink rules"><span class="hidden">Its rules: </span>{escape(c.rules)}</p>\n')
     out.append(chapter_pencil(site, rec.draft))
+    out.append(chapters_link(site))
     return "".join(out) + "</section>\n"
+
+
+def chapters_link(site: Site) -> str:
+    """The link to the chapters the record suggests (`life_chapters`), where the server answers it: the
+    page is the owner's, so an exported site has neither the page nor the link."""
+    if site.static:
+        return ""
+    return f'<p class="prov">{_a(site, escape(CHAPTERS_LINK), CHAPTERS_PATH, "pill")}</p>\n'
 
 
 def chapter_pencil(site: Site, draft: tuple[str, str, tuple[str, ...]] | None) -> str:

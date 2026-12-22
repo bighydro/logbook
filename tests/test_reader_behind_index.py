@@ -450,8 +450,21 @@ def _no_wait(connect: Any) -> Any:
     return quick
 
 
-def test_a_stale_index_no_one_is_writing_is_still_deleted_by_a_writer(lb: Logbook) -> None:
+def test_an_index_only_behind_that_no_one_is_writing_is_left_by_a_writer_for_the_next_reader(
+    lb: Logbook,
+) -> None:
+    """Behind (the same index, short of its last lines) is not stale: deleted, the next reader built it all
+    again from the first line, which on 18 Dec 2026 turned every append during the close into a rebuild of
+    the whole index. It is left as it is, the same file, and the next reader adds what it lacks."""
     _stale(lb)
+    found = index_module._identity(lb.index_path)
+    assert lb._index_if_current(lb.meta) is None
+    assert index_module._identity(lb.index_path) == found, "left whole for the next reader"
+
+
+def test_a_stale_index_no_one_is_writing_is_still_deleted_by_a_writer(lb: Logbook) -> None:
+    with lb.index() as idx:
+        idx.db.execute("UPDATE meta SET value = 'Asia/Tokyo' WHERE key = 'timezone'")  # another zone: stale
     assert lb._index_if_current(lb.meta) is None
     assert not lb.index_path.exists(), "stale and nobody's: deleted, the next reader rebuilds it"
 

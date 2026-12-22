@@ -53,6 +53,44 @@ scheduled run below with one step more, in this order:
 4. **one summary line**: `scheduled run, the close (dream caught up): clean; state/last-run.json`, or
    `(no dream command)`, `(no dream entry)`, `(dream --catch-up exit 1)`.
 
+### Timed, stage by stage
+
+Each stage of the close (`sync`, `dream`, `library`, `people`, `restore test` on the first Sunday, `serve`, `doctor`,
+`notify`) says when it began and the record's seq then, and when it ended, how long it took and how many
+lines it appended; the last line says how long the close took in all and which stage took longest:
+
+    close: library began 06:41:07, record at seq 2,301,447
+    close: library ended 06:44:52, 3 min 45 s, +0 lines
+    close: ended 06:52:10, 52 min 7 s in all; the longest stage was sync, 41 min 4 s
+
+The same is kept in `state/close.json` (the pid, the command, the stage and when it began, every stage
+ended so far), written at each start and end, so `doctor` can tell a close is running and where:
+its `close` check warns when a close has run, or is running, longer than 60 minutes, and names the stage.
+
+### A clean stop
+
+SIGTERM (`kill <pid>`, or launchd and systemd stopping the job) no longer ends the close where it is. The
+first one asks for a stop; the stage in hand goes on to its next checkpoint (an index batch commits, a
+Library page is kept, a sync's lines taken so far are written and no other source starts, a day's dream is
+done), then the close records where it stopped in
+`state/close.json`, says so in one line, and exits 143. The next close says `the last close was stopped
+at … in library (the index, at seq 2,140,000 of 2,301,447); going on from there` and does: the index
+from the last batch it committed, the Library from the pages its build kept, each source from its
+watermark. A second SIGTERM ends it at once, as before.
+
+### One writer at a time, visibly
+
+The index (a cache of where every line is) is built in batches of 5,000 lines or 5 seconds, each its own
+transaction, so no command holds its write lock for minutes; a command that finds it a few lines behind
+adds those lines, from the months they went to, instead of building it again from the first line. One
+process builds it at a time: `index.lock` beside it names the command and when it began, and a second one
+says `waiting for logbook sync --scheduled --close, running since …` and waits (with `--no-wait` it exits
+with that sentence instead), as a second writer of the record always has. Every connection to the index
+waits up to 60 seconds for another's lock, and an append that still meets a reader tries again; if the
+index stays held, the line is kept, the command succeeds, and the next reader brings the index forward. An
+index whose first build has not reached the end of the record says so in itself, and no command reads it
+before it does.
+
 The runs at 00:00, 12:00 and 18:00 never dream. If your day begins later than 06:00, the close still
 runs at 06:00: the catch-up drafts the days that have ended, and the one that has not waits for the
 next morning.
