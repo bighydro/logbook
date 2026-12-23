@@ -3,7 +3,8 @@ stays, brought forward from a little before the last days read (the whole track'
 one the track read from there are the same), and the names the lines give, read on from where they
 stopped and merged where their lines stand; the clusters and their names are the reading of every line,
 row for row, after every day appended, as the days come to a calendar's events written ahead; a
-retraction, a correction and a point into a day read already read every line again. On the demo month
+days that arrive late are read again from a little before them; a retraction, a correction and a point
+into the record's first days read every line again. On the demo month
 (the Oslo persona and the places she goes, which do not exist)."""
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import pytest
 
 from logbook.contrib import demo, places_review
 from logbook.core import kept, reading
-from logbook.core.index import local_date
+from logbook.core.index import Index, local_date
 from logbook.core.store import Logbook
 
 
@@ -109,6 +110,42 @@ def test_a_day_at_a_time_the_places_are_every_line_s(
     for day in rest:
         lb.append_many(day)
         assert _same(lb, whole) == 0, "the kept stays were brought forward"
+
+
+def test_days_that_arrive_late_are_read_from_a_little_before_them(
+    record: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, rest = record(1, held=20)
+    late, on_time = rest[0], rest[1:]
+    for day in on_time[:7]:
+        lb.append_many(day)
+    _same(lb)
+    whole = Whole(monkeypatch)
+    for kind in ("photo", "message", "location"):  # each more than MARGIN_DAYS late
+        lines = [d for d in late if d["kind"] == kind]
+        assert lines, kind
+        lb.append_many(lines)
+        assert _same(lb, whole) == 0, kind
+
+
+def test_the_names_at_a_stay_s_ends_are_read_once(record: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    lb, rest = record(1)
+    asked: list[int] = []
+    real = Index.by_seqs
+
+    def by_seqs(idx: Any, seqs: Any) -> Any:
+        wanted = list(seqs)
+        asked.extend(wanted)
+        return real(idx, wanted)
+
+    monkeypatch.setattr(Index, "by_seqs", by_seqs)
+    places_review.build(lb)
+    first = set(asked)
+    assert first, "the demo's stays have named ends"
+    asked.clear()
+    lb.append_many(rest[0])
+    places_review.build(lb)
+    assert not first & set(asked), "an end read before is kept"
 
 
 def _retraction(lb: Logbook) -> None:

@@ -1,8 +1,8 @@
 """The record's activity by source, kept between readings (`gaps.activity_of`): the lines, the first and
 last stamps, the days with a line and the longest silence of every source are `Index.activity`'s, after
 every day appended, as the days move past lines written ahead of them (a calendar's coming events), and
-with a line written into a source's past (read again whole); of equal silences, the first. On the demo
-month (the Oslo persona, who does not exist)."""
+with a line written into a source's past, before its first or inside its longest silence (never every
+line again); of equal silences, the first. On the demo month (the Oslo persona, who does not exist)."""
 
 from __future__ import annotations
 
@@ -100,20 +100,46 @@ def test_a_day_at_a_time_the_activity_is_every_line_s(
         assert _same(lb, day, whole) == 0, "brought forward"
 
 
-def test_a_line_into_a_source_s_past_reads_every_line(record: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    lb, days, rest = record(1)
+@pytest.mark.parametrize("seed", (1, 2))
+def test_lines_into_every_source_s_past_are_brought_forward(
+    record: Any, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, days, rest = record(seed)
     _same(lb, days[0])
-    lb.append_many(rest[0])
-    first = rest[0][0]
-    lb.append(
-        at="2026-06-02T03:00:00Z",
-        source=str(first["source"]),
-        kind=str(first["kind"]),
-        tier=int(first["tier"]),
-        payload={**first["payload"], "raw_id": "late-one"},
-    )
     whole = Whole(monkeypatch)
-    assert _same(lb, days[1], whole) == 1
+    for n, late in enumerate(reversed(rest)):  # the days arrive the wrong way round
+        lb.append_many(late[::2])
+        assert _same(lb, days[-1], whole) == 0, n
+        lb.append_many(late[1::2])
+        assert _same(lb, days[-1], whole) == 0, n
+
+
+def _notes(lb: Logbook, *clocks: str) -> None:
+    for at in clocks:
+        lb.append(at=at, source="manual", kind="note", tier=2, payload={"schema": "note/v1", "text": at})
+
+
+@pytest.mark.parametrize(
+    "late",
+    [
+        "2026-05-20T10:00:00Z",  # before its first
+        "2026-06-05T10:00:00Z",  # inside its longest silence
+        "2026-06-01T11:00:00Z",  # inside another
+        "2026-06-01T12:00:00Z",  # at a line's own instant
+        "2026-06-10T10:00:00.500Z",  # a fraction of a second, which sorts before the whole one
+        "2026-06-12T12:30:00+02:00",  # an offset
+        "2026-06-20T10:00:00Z",  # after its last
+    ],
+)
+def test_wherever_a_late_line_falls_the_silences_are_every_line_s(
+    tmp_path: Path, late: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb = Logbook.init(tmp_path / "lb", "Europe/Oslo")
+    _notes(lb, "2026-06-01T10:00:00Z", "2026-06-01T12:00:00Z", "2026-06-10T10:00:00Z", "2026-06-12T12:00:00Z")
+    _same(lb, "2026-06-30")
+    whole = Whole(monkeypatch)
+    _notes(lb, late)
+    assert _same(lb, "2026-06-30", whole) == 0
 
 
 def test_of_equal_silences_the_first(tmp_path: Path) -> None:
