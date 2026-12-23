@@ -57,9 +57,12 @@ that stand. A record that names no recipients keeps none, and nothing is done fo
 from __future__ import annotations
 
 import importlib
+import signal
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +82,12 @@ MEDIA_TYPE = "text/plain"
 TIER = 2  # RFC 0004: spoken personal content
 DEFAULT_MODEL = "small"
 CHUNK_S = 600.0  # ten minutes of audio per engine call
+# One engine call may take this long before it is given up: a floor, and so much more per second of
+# audio. A window of ten minutes is heard in five at most on an M-series Mac; Whisper's decoding loop
+# can also stop moving and never return, and one window must not hold a whole run, or the video job's
+# queue, behind it.
+WINDOW_LIMIT_FLOOR_S = 120.0
+WINDOW_LIMIT_PER_AUDIO_S = 2.0
 SAMPLE_RATE = 16_000  # what both engines decode to
 EXTRA = "openlogbook[transcribe]"
 OFFLINE = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
@@ -130,6 +139,7 @@ class Result:
 
     segments: list[Segment]
     language: str  # BCP-47-ish, as the engine names it (`en`, `nb`)
+    timed_out: int = 0  # windows given up after their time limit, heard carefully too: no words from them
 
 
 class Engine(Protocol):
@@ -208,6 +218,7 @@ class Hearing:
     segments: list[Segment]
     samples: Sequence[float]
     rate: int
+    timed_out: int = 0  # windows given up: see `_heard_within`
 
 
 @dataclass(frozen=True)
@@ -283,7 +294,7 @@ def hear(engine: Engine, audio: Path, fetch_model: bool = False, chunk_s: float 
     _ready(engine, fetch_model)
     with diarize.quiet():  # the hub offline, its own switch included, whoever imported it first
         heard = _hear(engine, audio, chunk_s)
-    return Result(heard.segments, heard.language)
+    return Result(heard.segments, heard.language, heard.timed_out)
 
 
 def _ready(engine: Engine, fetch_model: bool) -> None:
@@ -453,8 +464,12 @@ def _hear(engine: Engine, audio: Path, chunk_s: float) -> Hearing:
     windows = chunks(len(samples), rate, chunk_s)
     language: str | None = None
     segments: list[Segment] = []
+    timed_out = 0
     for start, end in windows:
-        result = engine.transcribe(samples[start:end], rate, language)
+        result = _heard_within(engine, samples[start:end], rate, language)
+        if result is None:
+            timed_out += 1
+            continue
         language = language or (result.language or None)
         offset = start / rate
         segments += [
@@ -468,7 +483,66 @@ def _hear(engine: Engine, audio: Path, chunk_s: float) -> Hearing:
             if s.text.strip()
         ]
     text = "".join(f"{s.text}\n" for s in segments)
-    return Hearing(text, language or "", windows, segments, samples, rate)
+    return Hearing(text, language or "", windows, segments, samples, rate, timed_out)
+
+
+class TimedOut(Exception):
+    """One engine call ran past its time limit."""
+
+
+def window_limit(seconds: float) -> float:
+    """How long one engine call on `seconds` of audio may take."""
+    return WINDOW_LIMIT_FLOOR_S + WINDOW_LIMIT_PER_AUDIO_S * seconds
+
+
+def _heard_within(engine: Engine, samples: Sequence[float], rate: int, language: str | None) -> Result | None:
+    """One window heard within its time limit; past it, heard once more by the engine's careful call
+    (`transcribe_careful`: no sampling, no previous text, so nothing random to loop on) within the
+    same limit; None when that too runs out. An engine without a careful call is asked once."""
+    limit = window_limit(len(samples) / rate) if rate else WINDOW_LIMIT_FLOOR_S
+    try:
+        with deadline(limit):
+            return engine.transcribe(samples, rate, language)
+    except TimedOut:
+        pass
+    careful = getattr(engine, "transcribe_careful", None)
+    if careful is None:
+        return None
+    try:
+        with deadline(limit):
+            result: Result = careful(samples, rate, language)
+            return result
+    except TimedOut:
+        return None
+
+
+@contextmanager
+def deadline(seconds: float) -> Iterator[None]:
+    """TimedOut raised in this thread once `seconds` of wall time pass, where the platform can: a
+    SIGALRM timer, on the main thread, when no other timer is set. Elsewhere (Windows, a worker
+    thread, a timer already running) the block runs without a limit, as before."""
+    if sys.platform == "win32":  # no SIGALRM there; written so that mypy skips the rest on Windows
+        yield
+        return
+    usable = (
+        seconds > 0
+        and threading.current_thread() is threading.main_thread()
+        and signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    )
+    if not usable:
+        yield
+        return
+
+    def ring(_signum: int, _frame: Any) -> None:
+        raise TimedOut()
+
+    before = signal.signal(signal.SIGALRM, ring)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 # -- the voices ------------------------------------------------------------------------------------
@@ -894,7 +968,25 @@ class MlxWhisper:
             options["language"] = language
         if self.words:
             options["word_timestamps"] = True
-        out = self._mlx.transcribe(samples, **options)
+        return self._result(self._mlx.transcribe(samples, **options), language)
+
+    def transcribe_careful(self, samples: Sequence[float], rate: int, language: str | None) -> Result:
+        """The window heard again after it ran out of time: greedy decoding at temperature 0 and no
+        previous text carried in, so the loop has nothing random to repeat."""
+        options: dict[str, Any] = {
+            "path_or_hf_repo": self.repo_id,
+            "verbose": False,
+            "temperature": 0.0,
+            "condition_on_previous_text": False,
+        }
+        if language:
+            options["language"] = language
+        if self.words:
+            options["word_timestamps"] = True
+        return self._result(self._mlx.transcribe(samples, **options), language)
+
+    @staticmethod
+    def _result(out: Mapping[str, Any], language: str | None) -> Result:
         segments = [
             Segment(
                 float(s.get("start", 0.0)),
@@ -936,6 +1028,23 @@ class FasterWhisper:
         if self._loaded is None:
             self._loaded = self._fw.WhisperModel(self.repo_id, local_files_only=True)
         found, info = self._loaded.transcribe(samples, language=language, word_timestamps=self.words)
+        return self._result(found, info, language)
+
+    def transcribe_careful(self, samples: Sequence[float], rate: int, language: str | None) -> Result:
+        """The window heard again after it ran out of time: temperature 0, no previous text."""
+        if self._loaded is None:
+            self._loaded = self._fw.WhisperModel(self.repo_id, local_files_only=True)
+        found, info = self._loaded.transcribe(
+            samples,
+            language=language,
+            word_timestamps=self.words,
+            temperature=0.0,
+            condition_on_previous_text=False,
+        )
+        return self._result(found, info, language)
+
+    @staticmethod
+    def _result(found: Any, info: Any, language: str | None) -> Result:
         segments = [  # a generator: heard here
             Segment(
                 float(s.start),

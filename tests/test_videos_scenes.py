@@ -462,3 +462,23 @@ def test_frame_is_asked_to_open_nothing_but_files(tmp_path: Path) -> None:
     (args,) = asked
     i = args.index("-protocol_whitelist")
     assert args[i + 1] == "file,pipe" and i < args.index("-ss") < args.index("-i")
+
+
+def test_a_speech_window_given_up_is_counted_on_the_run(tmp_path, monkeypatch):
+    """A scene whose speech window ran out of time keeps the other windows' words; the run counts it."""
+    from logbook.labs import transcribe
+
+    def heard(_engine, _sound, **_k):
+        return transcribe.Result([transcribe.Segment(0.0, 1.0, "hallo")], "de", timed_out=1)
+
+    monkeypatch.setattr(transcribe, "hear", heard)
+
+    class Media:
+        def audio(self, _file, _start, _end, out):
+            out.write_bytes(b"")
+
+    report = infer.Report(cached=1, already=0, jobs=[], dry_run=False)
+    scene = infer.cut(10.0, [], [], [], Settings())[0]
+    said, language = infer._speech(tmp_path / "v.mp4", scene, Media(), object(), tmp_path, report)
+    assert [s.text for s in said] == ["hallo"] and language == "de"
+    assert report.counts == {"speech_windows_timed_out": 1}
