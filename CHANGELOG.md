@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.1 — 2026-12-24
+## 1.4.1 — 2026-12-23
 
 ### Fixed
 - `logbook dream` no longer sends a model every Google Drive event of a day. Each stay or move, and the
