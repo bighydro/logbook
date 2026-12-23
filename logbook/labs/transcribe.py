@@ -521,9 +521,11 @@ def deadline(seconds: float) -> Iterator[None]:
     """TimedOut raised in this thread once `seconds` of wall time pass, where the platform can: a
     SIGALRM timer, on the main thread, when no other timer is set. Elsewhere (Windows, a worker
     thread, a timer already running) the block runs without a limit, as before."""
+    if sys.platform == "win32":  # no SIGALRM there; written so that mypy skips the rest on Windows
+        yield
+        return
     usable = (
         seconds > 0
-        and hasattr(signal, "SIGALRM")
         and threading.current_thread() is threading.main_thread()
         and signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
     )
