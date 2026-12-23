@@ -638,7 +638,7 @@ def test_the_day_shows_the_synthesis_collapsed_under_the_transcripts_row(
     code, out, _err = _cli("day", DAY, "--no-anniversaries")
     assert code == 0
     rows = out.splitlines()
-    at = next(i for i, row in enumerate(rows) if row.startswith("  unplaced") and "Yard plans" in row)
+    at = next(i for i, row in enumerate(rows) if row.split()[1:2] == ["transcript"] and "Yard plans" in row)
     assert rows[at + 1].strip() == SUMMARY
     assert rows[at + 1].index("synthesis") == rows[at].index("Yard plans")  # under the title
     assert "Send the survey report" not in out
@@ -753,7 +753,7 @@ def _day_text(*args: str) -> str:
 def _under_the_call(out: str) -> str:
     """The row under the unplaced call's own row, checked to sit under its title."""
     rows = out.splitlines()
-    at = next(i for i, row in enumerate(rows) if row.startswith("  unplaced") and "Yard plans" in row)
+    at = next(i for i, row in enumerate(rows) if row.split()[1:2] == ["transcript"] and "Yard plans" in row)
     below = rows[at + 1]
     assert len(below) - len(below.lstrip()) == rows[at].index("Yard plans"), (rows[at], below)
     return below.strip()

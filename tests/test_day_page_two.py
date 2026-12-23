@@ -28,6 +28,7 @@ from persona import CAFE, note, persona_record, photo, utc
 from logbook import cli
 from logbook.contrib import day_photos, dream, orgs, serve
 from logbook.core import attachments, policy
+from logbook.core import day as day_reader
 from logbook.core.chain import Line
 from logbook.core.store import Logbook
 
@@ -577,13 +578,14 @@ def test_no_device_saw_is_said_only_of_a_day_that_has_begun_and_holds_no_line(lb
     assert serve.NO_DEVICE_WITH not in page and "nobody the record saw" in page, "a photo saw it"
 
 
-def test_a_photo_in_no_row_has_its_strip_under_its_own_heading(lb: Logbook) -> None:
-    """A day with no stay (the phones off, the camera on): the photo is in no row, and its strip is
-    under a heading of its own, with its thumbnail."""
+def test_a_photo_on_a_day_with_no_stay_has_its_strip_in_the_timeline(lb: Logbook) -> None:
+    """A day with no stay (the phones off, the camera on): the day reads by the clock, and the
+    photo's strip, with its thumbnail, is under its hour's row."""
     png = _stored_photo(lb, utc("2026-05-03", "12:00"), CAFE, _png((2, 2, 2)), "image/png")
     page = _page(_site(lb), "2026-05-03")
     above = page[: page.find('<section class="review"')]
-    assert "<h2>Photos outside any stay</h2>" in above and f'src="/photo/{png["id"]}"' in above
+    assert day_reader.NO_PLACE in above and "<h2>Photos outside any stay</h2>" not in above
+    assert f'src="/photo/{png["id"]}"' in above
 
 
 def test_a_photo_s_tag_is_its_digest_and_a_reload_is_a_304(lb: Logbook) -> None:

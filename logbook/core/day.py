@@ -50,7 +50,10 @@ What a Day shows, in order:
    photo, an attendee of an all-day entry; never the owner.
 3. Unplaced: the day's events, transcripts, notes, mail and calls that fall inside no row — what
    the calendar planned where the track has nothing, or what happened while the tracker was
-   silent.
+   silent. On a day no stay or move places (no location was imported, or it holds none), the
+   timeline would be empty while the day is not: the text and the page then read it in the order of
+   the clock (`by_the_clock`), the flights, the unplaced lines and the photos and messages, counted
+   per hour, in one list under `no place known for the day`. The JSON is the same as ever.
 4. The health line (`health.summary`): the night's sleep in hours (in the JSON; the text says the
    sleep once, on the night row, and leaves out a health row that had nothing else), the day's
    steps, the resting heart rate, from the `health-sample/v1` lines standing, a correction superseding what it
@@ -157,6 +160,7 @@ COUNTED = ("message", "photo")  # attachments counted
 NOT_RECORDED = "not recorded"  # a night with no stay and no move or flight across it: the record does not say
 STATED = "you said"  # how the Day marks a person the owner stated present (`logbook with`)
 PLACED = ("event", "transcript", "note", "mail", "call")  # the kinds `unplaced` lists
+NO_PLACE = "no place known for the day"  # over a day read by the clock: nothing on it was placed
 NOTE_CHARS = 72
 TEXT_CHARS = 280  # a message's text on the Day page; the whole of it is on its line
 WHAT_CHARS = 140  # "Everything this day held": one line of what a line was
@@ -251,6 +255,7 @@ def read(
         and moving_across(rd, str(day_data["nights"][which]["day"]))
         for which in ("before", "after")
     }
+    day_data.loose = _loose(lines, data["timeline"])
     return day_data
 
 
@@ -1068,6 +1073,66 @@ def _unplaced(
     return out
 
 
+def _loose(lines: Iterable[Line], timeline: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The day's photos and messages, `{kind, at, line}`, when no stay or move could hold them
+    (`_placeless`); nothing on any other day, whose rows count them."""
+    if not _placeless(timeline):
+        return []
+    return [
+        {"kind": line["kind"], "at": str(line["at"]), "line": str(line["id"])}
+        for line in lines
+        if line.get("kind") in COUNTED
+    ]
+
+
+def _placeless(timeline: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether a timeline has no stay, stop, move or gap: nothing, or flights alone."""
+    return all(entry["kind"] == FLIGHT for entry in timeline)
+
+
+def by_the_clock(
+    data: Mapping[str, Any], unplaced: Sequence[Mapping[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """The rows of a day nothing placed (`_placeless`), in the order of the clock: its flights
+    (`{start, end, flight}`), its unplaced lines (`{start, end, item}`; `unplaced` when the caller
+    folded them), and its photos and messages, one row per kind and hour of the wall clock with one
+    in it (`{start, end, kind, lines}`, `end` None when one minute holds them all). Empty when a stay
+    or a move is there to hang the day on, and when there is nothing but flights to show, which the
+    timeline shows as it is."""
+    loose = getattr(data, "loose", [])
+    items = data["unplaced"] if unplaced is None else unplaced
+    if not _placeless(data["timeline"]) or not (items or loose):
+        return []
+    tz = ZoneInfo(str(data["tz"]))
+    rows: list[dict[str, Any]] = [
+        {"start": e["start"], "end": e["end"], "flight": e} for e in data["timeline"]
+    ]
+    rows += [{"start": item["at"], "end": item["end"], "item": item} for item in items]
+    hours: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for found in sorted(loose, key=lambda f: _instant(f["at"])):
+        hour = (
+            _instant(found["at"]).astimezone(tz).strftime("%Y-%m-%dT%H%z")
+        )  # %z: an autumn night has 02 twice
+        hours.setdefault((found["kind"], hour), []).append(found)
+    for (kind, _hour), members in hours.items():
+        first, last = members[0]["at"], members[-1]["at"]
+        rows.append(
+            {
+                "start": first,
+                "end": None if _clock(first, tz) == _clock(last, tz) else last,
+                "kind": kind,
+                "lines": [m["line"] for m in members],
+            }
+        )
+    return sorted(rows, key=lambda row: _instant(row["start"]))
+
+
+def counted_text(row: Mapping[str, Any]) -> tuple[str, str]:
+    """A counted row of `by_the_clock` as (its word, its count): `photos`, `3`; `message`, `1`."""
+    n = len(row["lines"])
+    return f"{row['kind']}{'s' if n != 1 else ''}", f"{n:,}"
+
+
 def _voices(line: Line, rd: Reading) -> dict[str, Any]:
     """`speakers` for a transcript's entry, only when the line has voices (RFC 0038 §2): the Day's
     object is otherwise unchanged. Each voice joined to who it is (§3.4, `attribution.Voices`):
@@ -1242,20 +1307,21 @@ def rows(data: dict[str, Any]) -> Iterator[str]:
         yield from owned
     yield ""
     syntheses = syntheses_of(data)
-    if not data["timeline"]:
-        yield _row("timeline", "nothing logged")
-    for entry in data["timeline"]:
-        yield from _entry_rows(entry, tz, indent="  ", marks=marks, syntheses=syntheses)
-    if data["unplaced"]:
-        yield ""
-        for item in data["unplaced"]:
-            span = span_text(item["at"], item["end"], tz)
-            mark = _mark(marks, item["line"], also=item.get("lines", ()))
-            lead = f"{span}  {item['kind']:<6} {mark}"
-            yield _row("unplaced", f"{lead}{item['title']}{sources_text(item)}{voices_text(item)}")
-            if item["kind"] == "transcript":  # its synthesis, or the policy's row, under the title
-                for block in syntheses.get(item["line"], ()):
-                    yield _row("", " " * len(lead) + drafts.synthesis_row(block))
+    clocked = by_the_clock(data)
+    if clocked:
+        yield _row("timeline", f"{NO_PLACE}; by the clock")
+        yield from _clock_rows(clocked, tz, marks, syntheses)
+    else:
+        if not data["timeline"]:
+            yield _row("timeline", "nothing logged")
+        for entry in data["timeline"]:
+            yield from _entry_rows(entry, tz, indent="  ", marks=marks, syntheses=syntheses)
+        if data["unplaced"]:
+            yield ""
+            for item in data["unplaced"]:
+                lead = f"{span_text(item['at'], item['end'], tz)}  "
+                for i, text in enumerate(_item_rows(item, lead, marks, syntheses)):
+                    yield _row("unplaced" if i == 0 else "", text)
     yield from story.rows(data.get("stories") or (), tz)
     if data.get("anniversaries"):
         yield ""
@@ -1280,6 +1346,38 @@ def rows(data: dict[str, Any]) -> Iterator[str]:
         yield _row(f"from {page['from']}", received_text(page))
         for item in page["named"]:
             yield f"      {item['kind']:<10} {item['title']}"
+
+
+def _item_rows(
+    item: Mapping[str, Any], lead: str, marks: Marks, syntheses: Mapping[str, Sequence[Mapping[str, Any]]]
+) -> Iterator[str]:
+    """An unplaced line's row after its clock (`lead`), then, for a transcript, its synthesis or the
+    policy's row under the title."""
+    lead += f"{item['kind']:<6} {_mark(marks, item['line'], also=item.get('lines', ()))}"
+    yield f"{lead}{item['title']}{sources_text(item)}{voices_text(item)}"
+    if item["kind"] == "transcript":
+        for block in syntheses.get(item["line"], ()):
+            yield " " * len(lead) + drafts.synthesis_row(block)
+
+
+def _clock_rows(
+    rows: Iterable[Mapping[str, Any]],
+    tz: ZoneInfo,
+    marks: Marks,
+    syntheses: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Iterator[str]:
+    """The rows of `by_the_clock` as text, in the timeline's own columns."""
+    for row in rows:
+        if "flight" in row:
+            yield from _entry_rows(row["flight"], tz, indent="  ", marks=marks)
+            continue
+        clock = f"{span_text(row['start'], row['end'], tz):<12} "
+        if "item" in row:
+            for text in _item_rows(row["item"], clock, marks, syntheses):
+                yield f"  {text}"
+            continue
+        word, count = counted_text(row)
+        yield f"  {clock}{word:<6} {count}"
 
 
 def owner_rows(data: Mapping[str, Any]) -> Iterator[str]:
@@ -1450,9 +1548,12 @@ def night_text(night: Mapping[str, Any], moving: bool) -> str:
 class DayData(dict[str, Any]):
     """The Day's object as `read` returns it, a plain dict to `json.dumps` (SPEC §3.2.7 unchanged), with
     `moving` beside it: for `before` and `after`, whether a move or a flight crosses that night
-    (`moving_across`, from the reading of the whole night), which the text says and the JSON does not."""
+    (`moving_across`, from the reading of the whole night), which the text says and the JSON does not;
+    and `loose`, the photos and messages of a day no stay or move places (`_loose`), for
+    `by_the_clock`."""
 
     moving: dict[str, bool]
+    loose: list[dict[str, Any]]
 
 
 def moving_across(rd: Reading, night: str) -> bool:

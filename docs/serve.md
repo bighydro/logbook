@@ -1076,8 +1076,9 @@ nothing fetched:
   *3 photos not on this machine*. A photo only your library holds, a HEIC, a reference whose file is
   not there: counted, never a broken image. The page never asks a photo library for a picture (an
   Immich line keeps the asset's id and the original's path, no URL). A sealed file is a thumbnail
-  only when this machine's identity opens it. Photos no row holds (a day with no stay) have their
-  strip under *Photos outside any stay*. `/photo/ID` answers only for a photo line that stands and
+  only when this machine's identity opens it. Photos no row holds have
+  their strip under *Photos outside any stay*; on a day with no stay or move at all the timeline
+  [reads by the clock](day.md#a-day-without-a-place), and a strip is under its hour. `/photo/ID` answers only for a photo line that stands and
   that the gate lets through; anything else is a `404`.
 - **Many edits of one Drive file** in a stay (or among the unplaced) are one row, the file's name and
   what was done to it, counted: *Budget 2027 · 5 edits, 2 comments*, standing for every line it folds

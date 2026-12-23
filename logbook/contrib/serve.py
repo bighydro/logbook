@@ -3078,7 +3078,38 @@ class Site:
             )
         # a call's synthesis, or the policy's row, under the call: none without drafts (`with_drafts`)
         syntheses = day_reader.syntheses_of(data) if self.with_drafts else {}
-        if data["timeline"]:
+        unplaced = _drive_folded(data["unplaced"], marks.lines, "at")
+
+        def unplaced_html(item: Mapping[str, Any]) -> str:
+            span = day_reader.span_text(item["at"], item["end"], tz)
+            blocks = syntheses.get(item["line"], []) if item["kind"] == "transcript" else []
+            return (
+                f'<li id="{_row_id(item["line"])}" title="line {escape(item["line"])}">'
+                f'<span class="clock">{escape(span)}</span> '
+                f'<span class="kind">{escape(item["kind"])}</span> '
+                f"{escape(item['title'] + day_reader.sources_text(item) + day_reader.voices_text(item))}"
+                f"{star([item['line'], *item.get('lines', ())], False)}{extras.raw([item['line']])}"
+                f"{''.join(_synthesis_html(block, expanded) for block in blocks)}</li>\n"
+            )
+
+        clocked = day_reader.by_the_clock(data, unplaced)
+        if clocked:  # no stay or move holds the day: one list in the order of the clock, each line once
+            body = f'<p class="mute">{day_reader.NO_PLACE}; by the clock</p>\n<ol class="timeline">\n'
+            for row in clocked:
+                if "flight" in row:
+                    body += _entry_html(row["flight"], tz, star=star, rows=extras)
+                elif "item" in row:
+                    body += unplaced_html(row["item"])
+                else:
+                    word, count = day_reader.counted_text(row)
+                    span = day_reader.span_text(row["start"], row["end"], tz)
+                    body += (
+                        f'<li class="row"><span class="clock">{escape(span)}</span> '
+                        f'<span class="kind">{escape(word)}</span> {count}{extras.strip(row["lines"])}</li>\n'
+                    )
+            body += "</ol>\n"
+            folds["timeline"] = fold("Timeline", day_rhythm.clock_summary(clocked), body, expanded)
+        elif data["timeline"]:
             name_this = None if self.static else self._name_this
             body = _track_svg(data["timeline"]) + '<ol class="timeline">\n'
             body += "".join(
@@ -3104,27 +3135,15 @@ class Site:
             )
         in_rows = [((e.get("attached") or {}).get("photos") or {}).get("lines", ()) for e in data["timeline"]]
         outside = [i for i in marks.photos if not any(i in ids for ids in in_rows)]  # in no row
-        if outside:
+        if outside and not clocked:
             folds["outside"] = fold(
                 "Photos outside any stay",
                 f"{len(outside)} photo{'s' if len(outside) != 1 else ''}",
                 f'<div class="outside">{extras.strip(outside)}</div>\n',
                 expanded,
             )
-        if data["unplaced"]:
-            body = '<ul class="unplaced">\n'
-            for item in _drive_folded(data["unplaced"], marks.lines, "at"):
-                span = day_reader.span_text(item["at"], item["end"], tz)
-                blocks = syntheses.get(item["line"], []) if item["kind"] == "transcript" else []
-                body += (
-                    f'<li id="{_row_id(item["line"])}" title="line {escape(item["line"])}">'
-                    f'<span class="clock">{escape(span)}</span> '
-                    f'<span class="kind">{escape(item["kind"])}</span> '
-                    f"{escape(item['title'] + day_reader.sources_text(item) + day_reader.voices_text(item))}"
-                    f"{star([item['line'], *item.get('lines', ())], False)}{extras.raw([item['line']])}"
-                    f"{''.join(_synthesis_html(block, expanded) for block in blocks)}</li>\n"
-                )
-            body += "</ul>\n"
+        if unplaced and not clocked:
+            body = '<ul class="unplaced">\n' + "".join(map(unplaced_html, unplaced)) + "</ul>\n"
             n = len(data["unplaced"])
             folds["unplaced"] = fold("Unplaced", f"{n} line{'s' if n != 1 else ''}", body, expanded)
         found = (  # a static site's days keep to their rows: no year read again for each day exported
