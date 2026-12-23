@@ -135,7 +135,7 @@ STATE_FILE = PurePosixPath("state/places-review.json")  # record-relative: a cac
 MIGRATED_FROM = str(STATE_FILE)  # `extra.migrated_from` of a line `--migrate-rejects` wrote
 TIMELINE_SEGMENTS = {"visit:": "visit", "placeVisit:": "placeVisit"}  # raw_id prefix → `extra.segment`
 FACT_GROUPS = (*(f"timeline:{prefix}" for prefix in TIMELINE_SEGMENTS), "photo", "event")  # names, in order
-KEPT_FILE, KEPT_VERSION = "places-whole.json", 1  # the owner's stays and what the lines name (`_kept`)
+KEPT_FILE, KEPT_VERSION = "places-whole.json", 2  # the owner's stays and what the lines name (`_kept`)
 MARGIN_DAYS = 3  # the last days read are read again: a point or evidence late by this is brought forward
 LOOKBACK_DAYS, LOOKBACK_MOST = 32, 512  # how far before them the owner's track is read again
 SEGMENT_PLAIN = (
@@ -343,7 +343,7 @@ def build(lb: Logbook, cluster_m: float = CLUSTER_M) -> list[Observed]:
     span = reading.record_days(lb, "location")
     if span is None:
         return []
-    whole, facts = _kept(lb, span)
+    whole, facts, ends = _kept(lb, span)
     bounds = day_start.of(lb.meta)
     settings = stays.read_settings(lb.root)
     known = stays.read_places(lb.root, settings.radius_m)
@@ -356,7 +356,7 @@ def build(lb: Logbook, cluster_m: float = CLUSTER_M) -> list[Observed]:
         for group in FACT_GROUPS:
             for fact in facts.get(group, []):
                 names.apply(fact)
-        names.dawarich(lb)
+        names.dawarich(ends)
     out = [replace_names(c, names.of(n)) for n, c in enumerate(clusters)]
     out.sort(key=lambda o: (-o.nights, -o.hours, o.first, o.id))
     return out
@@ -478,11 +478,15 @@ def _fact_lines(
             yield str(file), int(offset), line
 
 
-def _kept(lb: Logbook, span: tuple[str, str]) -> tuple[list[stays.Segment], dict[str, list[_Fact]]]:
-    """The owner's stays of the whole record and what the lines name, by group in file order: kept
-    beside the index (`KEPT_FILE`) and brought forward (`_forward`) while all that came since is that:
-    no retraction, no photo or event that supersedes another, no point or evidence on a day before
-    the last `MARGIN_DAYS` read, under the same code and settings; read from every line otherwise."""
+_Ends = dict[int, tuple[str, str, str] | None]  # a point's seq → its line, the name on it and its grade
+
+
+def _kept(lb: Logbook, span: tuple[str, str]) -> tuple[list[stays.Segment], dict[str, list[_Fact]], _Ends]:
+    """The owner's stays of the whole record, what the lines name, by group in file order, and the
+    names Dawarich gave the stays' first and last points (`_ends`): kept beside the index (`KEPT_FILE`)
+    and brought forward (`_forward`) while all that came since is that: no retraction, no photo or event
+    that supersedes another, under the same code and settings; read from every line otherwise. A point
+    or evidence on a day already read has the stays from a little before that day read again."""
     first, last = span
     path = kept.path(lb, KEPT_FILE)
     stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__))
@@ -493,9 +497,60 @@ def _kept(lb: Logbook, span: tuple[str, str]) -> tuple[list[stays.Segment], dict
         found = _forward(lb, held, span)
     if found is None:
         found = _whole(lb, span)
+        held = None
     memo, whole, facts = found
-    kept.save(path, {"version": KEPT_VERSION, "stamp": stamp, **memo})
-    return whole, facts
+    ends = _ends(lb, whole, {} if held is None else {int(k): v for k, v in held["ends"].items()})
+    kept.save(path, {"version": KEPT_VERSION, "stamp": stamp, **memo, "ends": ends})
+    return whole, facts, ends
+
+
+def _ends(lb: Logbook, whole: Sequence[stays.Segment], held: Mapping[int, Sequence[str] | None]) -> _Ends:
+    """The name Dawarich gave the first and the last point of each stay, by the point's seq, None for a
+    point it named nothing at; those of `held` are not read again (a line never changes, and a
+    retraction keeps none: `_kept`)."""
+    wanted = sorted({seq for s in whole for seq in (s.first_seq, s.last_seq) if seq is not None})
+    ends: _Ends = {}
+    fresh: list[int] = []
+    for seq in wanted:
+        if seq in held:
+            kept_end = held[seq]
+            ends[seq] = None if kept_end is None else (kept_end[0], kept_end[1], kept_end[2])
+        else:
+            fresh.append(seq)
+    if not fresh:
+        return ends
+    with lb.index() as idx:
+        retracted = set(idx.superseded(RETRACTION))
+        theirs: list[int] = []
+        for n in range(0, len(fresh), 500):
+            chunk = fresh[n : n + 500]
+            theirs += [
+                int(seq)
+                for (seq,) in idx.db.execute(
+                    f"SELECT seq FROM lines WHERE seq IN ({', '.join('?' * len(chunk))})"
+                    " AND source = 'dawarich'",
+                    chunk,
+                )
+            ]
+        lines = idx.by_seqs(theirs)
+    for seq in fresh:
+        line = lines.get(seq)
+        ends[seq] = None if line is None or str(line.get("id")) in retracted else _end_name(line)
+    return ends
+
+
+def _end_name(line: Line) -> tuple[str, str, str] | None:
+    """(line, name, grade) of the place Dawarich put on a point; None when it put none."""
+    extra = (line.get("payload") or {}).get("extra")
+    place = extra.get("place") if isinstance(extra, dict) else None
+    if not isinstance(place, dict):
+        return None
+    if _text(place.get("name")):
+        return str(line.get("id")), str(place["name"]), "name"
+    if _text(place.get("street")):
+        name = " ".join(str(place[k]).strip() for k in ("street", "housenumber") if _text(place.get(k)))
+        return str(line.get("id")), name, "address"
+    return None
 
 
 def _whole(
@@ -553,8 +608,10 @@ def _forward(
         appended = idx.appended(since)
         if any(appended.get(kind, ("", 0, 0))[2] for kind in ("photo", "event")):
             return None  # a photo or an event read already, superseded
-        if any(appended[k][0] < cut for k in ("location", *stays.EVIDENCE) if k in appended):
-            return None  # a point or evidence on a day read whole already
+        late = min((appended[k][0] for k in ("location", *stays.EVIDENCE) if k in appended), default=cut)
+        if late < cut:  # a point or evidence on a day read already (a late sync): the stays from a little
+            # before it, which it may lengthen or split, are read again (`people._forward`'s rule)
+            cut = max(first, (date.fromisoformat(late) - timedelta(days=MARGIN_DAYS)).isoformat())
         try:
             kept_stays = [_segment_from(v) for v in held["stays"]]
             kept_facts = {
@@ -872,45 +929,21 @@ class _Names:
         for name, grade in fact.names:
             self.add(n, fact.origin, fact.source, name, grade, {"id": fact.line})
 
-    def dawarich(self, lb: Logbook) -> None:
-        """The names Dawarich gave the first and last point of a stay (`_dawarich`)."""
+    def dawarich(self, ends: _Ends) -> None:
+        """The names Dawarich gave the first and last point of a stay (`_ends`), in the points' order."""
         edges = {seq: s for s in self.stays for seq in (s.first_seq, s.last_seq) if seq is not None}
-        with lb.index() as idx:
-            retracted = set(idx.superseded(RETRACTION))
-            wanted = sorted(edges)
-            theirs: list[int] = []
-            for n in range(0, len(wanted), 500):
-                chunk = wanted[n : n + 500]
-                theirs += [
-                    int(seq)
-                    for (seq,) in idx.db.execute(
-                        f"SELECT seq FROM lines WHERE seq IN ({', '.join('?' * len(chunk))})"
-                        " AND source = 'dawarich'",
-                        chunk,
-                    )
-                ]
-            for seq, line in sorted(idx.by_seqs(theirs).items()):
-                if str(line.get("id")) not in retracted:
-                    self._dawarich(line, edges[seq])
+        for seq, stay in sorted(edges.items(), key=lambda pair: pair[0]):
+            end = ends.get(seq)
+            if end is not None:
+                self._dawarich(*end, stay)
 
-    def _dawarich(self, line: Line, stay: stays.Segment) -> None:
-        extra = (line.get("payload") or {}).get("extra")
-        place = extra.get("place") if isinstance(extra, dict) else None
-        if not isinstance(place, dict):
-            return
-        if _text(place.get("name")):
-            name, grade = str(place["name"]), "name"
-        elif _text(place.get("street")):
-            name = " ".join(str(place[k]).strip() for k in ("street", "housenumber") if _text(place.get(k)))
-            grade = "address"
-        else:
-            return
+    def _dawarich(self, line_id: str, name: str, grade: str, stay: stays.Segment) -> None:
         n = self.cluster_of.get(stay.id)
         key = (n if n is not None else -1, stay.id, name.casefold(), "dawarich")
         if key in self.counted:
             return
         self.counted.add(key)
-        self.add(n, "dawarich", "dawarich", name, grade, line)
+        self.add(n, "dawarich", "dawarich", name, grade, {"id": line_id})
 
 
 def ranked(names: Iterable[Name]) -> list[Name]:

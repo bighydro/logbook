@@ -1056,24 +1056,40 @@ class Index:
             for seq, id_, at, kind, tier, file, offset in found
         ]
 
-    def window_tally(self, since: str, until: str) -> tuple[list[tuple[int, str, int]], list[Place]]:
+    def window_tally(
+        self,
+        since: str,
+        until: str,
+        *,
+        after_seq: int | None = None,
+        to_seq: int | None = None,
+        first_day: str | None = None,
+    ) -> tuple[list[tuple[int, str, int]], list[Place]]:
         """`window`, counted: (tier, kind, lines) of the lines whose stamp is a UTC one (`...Z`) and
         whose seconds lie strictly between those of `since` and `until`, which are inside whatever their
         fraction, in one statement; and, as `window` gives them, the rest the cut holds (the lines at
-        either edge, and a stamp with an offset), for the caller to hold against the exact instants."""
+        either edge, and a stamp with an offset), for the caller to hold against the exact instants.
+        `after_seq` and `to_seq` count only the lines appended after the one and up to the other, and
+        `first_day` only those of that local day on, each found by its index: what a kept count is
+        brought forward by (`world._Years.tally`)."""
+        bounds = (since[:19], until[:19])
+        limits = ((" AND seq > ?", after_seq), (" AND seq <= ?", to_seq), (" AND day_local >= ?", first_day))
+        only = "".join(clause for clause, value in limits if value is not None)
+        cut = [value for _clause, value in limits if value is not None]
+        table = "lines INDEXED BY lines_day_local" if first_day is not None else "lines"
         inside = (
             "substr(at, 1, 19) > ? AND substr(at, 1, 19) < ?"
             f" AND (at GLOB '{UTC_SECONDS}Z' OR (at GLOB '{UTC_SECONDS}.[0-9]*Z'"
             " AND substr(at, 21, length(at) - 21) NOT GLOB '*[^0-9]*'))"
         )
-        bounds = (since[:19], until[:19])
         counted = self.db.execute(
-            f"SELECT tier, kind, count(*) FROM lines WHERE {inside} GROUP BY tier, kind", bounds
+            f"SELECT tier, kind, count(*) FROM {table} WHERE {inside}{only} GROUP BY tier, kind",
+            (*bounds, *cut),
         ).fetchall()
         rest = self.db.execute(
-            "SELECT seq, id, at, kind, tier, file, offset FROM lines"
-            f" WHERE substr(at, 1, 19) BETWEEN ? AND ? AND NOT ({inside}) ORDER BY seq",
-            (*bounds, *bounds),
+            f"SELECT seq, id, at, kind, tier, file, offset FROM {table}"
+            f" WHERE substr(at, 1, 19) BETWEEN ? AND ? AND NOT ({inside}){only} ORDER BY seq",
+            (*bounds, *bounds, *cut),
         ).fetchall()
         return (
             [(int(tier), str(kind), int(n)) for tier, kind, n in counted],

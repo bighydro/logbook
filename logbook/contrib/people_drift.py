@@ -39,6 +39,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from itertools import chain
 from typing import Any
 
 from ..core import kept, machine, people, present, reading, stays
@@ -180,7 +181,7 @@ class _Fold:
 
 # -- the whole record, kept between readings -----------------------------------------------------------------
 
-KEPT_VERSION = 1
+KEPT_VERSION = 2  # 2: kept through the settled month file, not before the newest
 KEPT_FILE = "contacts-whole.json"  # beside the index (`kept`)
 KEPT_SINCE_FILE = "contacts-to-end.json"  # a window from a later day to the record's last
 OVERLAY = ("retraction", "resolution")
@@ -188,39 +189,25 @@ OVERLAY = ("retraction", "resolution")
 
 def _kept(lb: Logbook, report: people.Report, name: str = KEPT_FILE) -> dict[str, Contact]:
     """`real_contacts` over the whole record, kept beside the index (`kept`, `KEPT_FILE`): for each
-    kind, the contact to name of each person over the month files before the current one, and the
-    direct chats as they stood there; then those files are not read again, the current month and
-    after are (every line, old and new), and the kept part stands where its lines stood in the
-    reading, before them. The contact to name is the first of the greatest, so the greatest of a
-    part, put where the part was, names the same one; the chats keep the order the reading met them.
-    A resolution or retraction appended, a line correcting one of `KINDS`, or a line in a month file
-    before the current one (a backfill): the whole record again. `tests/test_contacts_kept.py`."""
+    kind, the contact to name of each person over the month files through the settled one
+    (`kept.settled_file`, which a calendar's entries months ahead never move), and the direct chats as
+    they stood there. Of those files only what was appended since is read, and the few after are read
+    each time, in the order the reading of every line has them. The contact to name is the first of the
+    greatest, so the greatest of a part, put where the part was, names the same one; the chats keep the
+    order the reading met them. A line correcting one of a kind, or one of it in a month file before the
+    settled one (a backfill), reads that kind again; a resolution or retraction appended, every kind.
+    `tests/test_contacts_kept.py`."""
     at = kept.path(lb, name)
     stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__), report.first)
     held = kept.load(at)
     with lb.index() as idx:
         seq, head = idx.indexed()
-        newest = idx.db.execute(
-            f"SELECT max(file) FROM lines WHERE kind IN ({', '.join('?' * len(KINDS))})", KINDS
-        ).fetchone()[0]
-        cut = str(newest or "")  # the next kept part: the files before the current month's
-        usable = held is not None and held.get("version") == KEPT_VERSION and held.get("stamp") == stamp
-        if usable and held is not None:
-            since = int(held.get("seq", -1))
-            line = idx.by_seq(since) if since > 0 else None
-            appended = idx.appended(since) if 0 <= since <= seq else {}
-            earliest = idx.db.execute(
-                f"SELECT min(file) FROM lines WHERE seq > ? AND kind IN ({', '.join('?' * len(KINDS))})",
-                (since, *KINDS),
-            ).fetchone()[0]
-            usable = (
-                0 <= since <= seq
-                and (since == 0 or (line is not None and str(line.get("hash")) == str(held.get("head"))))
-                and not any(kind in appended for kind in OVERLAY)
-                and not any(appended.get(kind, ("", 0, 0))[2] for kind in KINDS)
-                and (earliest is None or str(earliest) >= str(held.get("cut", "")))
-            )
-        start = str(held["cut"]) if usable and held is not None else ""
+        ours = held is not None and held.get("version") == KEPT_VERSION and held.get("stamp") == stamp
+        if held is None or not ours or not kept.read_on(idx, held, {}, OVERLAY):
+            held = None
+        since, start = (int(held["seq"]), str(held["cut"])) if held is not None else (0, "")
+        whole = set(KINDS) if held is None else kept.unread(idx, held, KINDS, start)
+        cut = max(start, kept.settled_file(idx, KINDS))
         retracted = frozenset(retractions(idx.retractions()))
         fold = _Fold(report)
         fold.together()
@@ -228,20 +215,34 @@ def _kept(lb: Logbook, report: people.Report, name: str = KEPT_FILE) -> dict[str
         chats: dict[str, _Chat] = {}
         for kind in KINDS:
             superseded = idx.superseded(kind)
-            part = _Fold(report, _contacts_from(held["parts"].get(kind, {})) if usable and held else {})
-            if kind == "message" and usable and held is not None:
-                fold.chats, part.chats = _chats_from(held["chats"]), _chats_from(held["chats"])
+
+            def lines(
+                files: tuple[str | None, str | None], after: int = 0, kind: str = kind
+            ) -> Iterator[Line]:
+                for line in idx.of_kind(kind, report.first, report.last, after_seq=after, files=files):
+                    if int(line.get("seq") or 0) <= seq:
+                        yield line
+
+            if held is None or kind in whole:
+                part = _Fold(report)
+                settled = lines((None, kept.past(cut)))
+            else:
+                part = _Fold(report, _contacts_from(held["parts"].get(kind, {})))
+                if kind == "message":
+                    part.chats = _chats_from(held["chats"])
+                settled = chain(
+                    lines((start, kept.past(start)), since), lines((kept.past(start), kept.past(cut)))
+                )
+            for line in settled:
+                part.line(kind, line, retracted, superseded)
             for entity, contact in part.found.items():  # the kept files, where they stood
                 fold.saw(entity, contact.day, contact.via, contact.line)
-            if start < cut:
-                for line in idx.of_kind(kind, report.first, report.last, files=(start, cut)):
-                    part.line(kind, line, retracted, superseded)
-                    fold.line(kind, line, retracted, superseded)
-            for line in idx.of_kind(kind, report.first, report.last, files=(max(start, cut), None)):
-                fold.line(kind, line, retracted, superseded)
-            parts[kind] = part.found
             if kind == "message":
                 chats = part.chats
+                fold.chats = {k: _Chat(set(c.senders), c.mine) for k, c in chats.items()}
+            for line in lines((kept.past(cut), None)):
+                fold.line(kind, line, retracted, superseded)
+            parts[kind] = part.found
     kept.save(
         at,
         {
@@ -249,7 +250,7 @@ def _kept(lb: Logbook, report: people.Report, name: str = KEPT_FILE) -> dict[str
             "stamp": stamp,
             "seq": seq,
             "head": head,
-            "cut": max(start, cut),
+            "cut": cut,
             "parts": {
                 kind: {e: [c.day, c.via, c.line] for e, c in found.items()} for kind, found in parts.items()
             },

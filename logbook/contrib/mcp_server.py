@@ -326,8 +326,19 @@ class GatedIndex(Index):
                 self.gate.withheld.add(place.seq)
         return kept
 
-    def window_tally(self, since: str, until: str) -> tuple[list[tuple[int, str, int]], list[Place]]:
-        return [], self.window(since, until)  # every line through the gate, counted by the caller
+    def window_tally(
+        self,
+        since: str,
+        until: str,
+        *,
+        after_seq: int | None = None,
+        to_seq: int | None = None,
+        first_day: str | None = None,
+    ) -> tuple[list[tuple[int, str, int]], list[Place]]:
+        """Every line through the gate, counted by the caller. `first_day` only says where to look, and a
+        gated record keeps no count to bring forward (`kept.path`), so it is not asked with one."""
+        low, high = after_seq or 0, float("inf") if to_seq is None else to_seq
+        return [], [place for place in self.window(since, until) if low < place.seq <= high]
 
     def read(self, places: Iterable[tuple[str, int]], opened: bool = True) -> list[Line]:
         return self._kept(super().read(places, opened))

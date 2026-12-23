@@ -231,8 +231,8 @@ def activity_of(lb: Logbook, first: str, last: str) -> list[dict[str, Any]]:
     window), kept beside the index (`ACTIVITY_KEPT`) and brought forward by the lines added to it
     since: those appended, of its days, and those written ahead whose days it has come to (a
     calendar's coming events). Its counts, stamps and days add up; its longest silence is the kept one
-    or a new one, the first of equals, while no line added is earlier than its source's last
-    (`_forward`). Anything else reads every line again."""
+    or one beside a line added, the first of equals (`_forward`), so a line into a source's past (a
+    sync's late photo or mail) reads the days around it, or that one source, never every line."""
     with lb.index() as idx:
         if first:
             return idx.activity(first, last)
@@ -240,7 +240,7 @@ def activity_of(lb: Logbook, first: str, last: str) -> list[dict[str, Any]]:
         stamp = kept.stamp(lb, str(ACTIVITY_VERSION), kept.code_digest(__file__))
         seq, head = idx.indexed()
         held = kept.load(path)
-        found = None
+        found: dict[str, list[Any]] | None = None
         ours = held is not None and held.get("version") == ACTIVITY_VERSION and held.get("stamp") == stamp
         if held is not None and ours and str(held.get("last")) <= last and kept.read_on(idx, held, {}, ()):
             found = _forward(idx, held, last, seq)
@@ -277,9 +277,11 @@ def activity_of(lb: Logbook, first: str, last: str) -> list[dict[str, Any]]:
     ]
 
 
-def _forward(idx: Index, held: dict[str, Any], last: str, seq: int) -> dict[str, list[Any]] | None:
-    """The kept activity with the lines added since (`activity_of`), or None when one of them is earlier
-    than its source's last line kept."""
+def _forward(idx: Index, held: dict[str, Any], last: str, seq: int) -> dict[str, list[Any]]:
+    """The kept activity with the lines added since (`activity_of`). A silence changes only beside a line
+    added: one that falls inside the longest silence kept splits it, and that source's silences are read
+    again (`_silence`), as they are when the line before or after one added is not near it
+    (`_beside`); anywhere else the longest is the kept one or one of the two beside the line."""
     since, before = int(held["seq"]), str(held["last"])
     sources: dict[str, list[Any]] = {k: list(v) for k, v in dict(held["sources"]).items()}
     added: dict[str, list[tuple[str, str]]] = {}
@@ -291,22 +293,70 @@ def _forward(idx: Index, held: dict[str, Any], last: str, seq: int) -> dict[str,
         added.setdefault(str(source), []).append((str(at), str(day)))
     for source, rows in added.items():
         row = sources.get(source)
-        if row is not None and rows[0][0] < str(row[2]):
-            return None  # into the source's past: the silences it splits are not kept
         ats = [at for at, _day in rows]
         if row is None:
             row = sources[source] = [0, ats[0], ats[0], [], None, None]
-            pairs = list(pairwise(ats))
-        else:
+            pairs: list[tuple[str, str]] | None = list(pairwise(ats))
+        elif ats[0] >= str(row[2]):
             pairs = list(pairwise([str(row[2]), *ats]))
+        elif row[4] is not None and any(str(row[4][0]) < at < str(row[4][1]) for at in ats):
+            pairs = None
+        else:
+            days = [day for _at, day in rows]
+            pairs = _beside(idx, source, ats, min(days), max(days), last, str(row[1]), str(row[2]))
         row[0] = int(row[0]) + len(rows)
-        row[2] = ats[-1]
+        row[1], row[2] = min(str(row[1]), ats[0]), max(str(row[2]), ats[-1])
         row[3] = sorted({*row[3], *(day for _at, day in rows)})
+        if pairs is None:
+            row[4] = _silence(idx, source, last)
+            row[5] = None if row[4] is None else _gap_ms(idx, *row[4])
+            continue
         for a, b in pairs:
             ms = _gap_ms(idx, a, b)
-            if ms is not None and (row[5] is None or ms > row[5]):
+            if ms is None and row[4] is not None:
+                continue
+            if row[4] is None or row[5] is None or ms > row[5] or (ms == row[5] and b < str(row[4][1])):
                 row[4], row[5] = [a, b], ms
     return sources
+
+
+NEAR_DAYS = 2  # a stamp's own date is within this of its local day, whatever its offset
+BESIDE_DAYS = 62  # lines added over more days than this: the source's silences are read again
+
+
+def _beside(
+    idx: Index, source: str, ats: Sequence[str], first: str, last: str, until: str, begins: str, ends: str
+) -> list[tuple[str, str]] | None:
+    """The stretches of `source` beside its lines stamped `ats` (local days `first` to `last`), those
+    lines in place, read from the days around them; None when a line's neighbour is further away than
+    that. `begins` and `ends`: the source's first and last stamps before them."""
+    a, b = date.fromisoformat(first), date.fromisoformat(last)
+    if (b - a).days > BESIDE_DAYS:
+        return None
+    low, high = (a - timedelta(days=NEAR_DAYS)).isoformat(), (b + timedelta(days=NEAR_DAYS)).isoformat()
+    near = [
+        str(at)
+        for (at,) in idx.db.execute(
+            "SELECT at FROM lines WHERE +source = ? AND day_local BETWEEN ? AND ? ORDER BY at",
+            (source, low, min(high, until)),
+        )
+    ]
+    if near[0] in ats and near[0] > begins:
+        return None
+    if near[-1] in ats and near[-1] < ends:
+        return None
+    new = set(ats)
+    return [(x, y) for x, y in pairwise(near) if x in new or y in new]
+
+
+def _silence(idx: Index, source: str, last: str) -> list[str] | None:
+    """The longest silence of one source to `last`, as `Index.activity` names it: the first of equals."""
+    found = idx.db.execute(
+        "SELECT prev, at FROM (SELECT at, lag(at) OVER (ORDER BY at) AS prev FROM lines"
+        f" WHERE source = ? AND day_local <= ?) WHERE prev IS NOT NULL ORDER BY {GAP_MS} DESC, at LIMIT 1",
+        (source, last),
+    ).fetchone()
+    return None if found is None else [str(found[0]), str(found[1])]
 
 
 def activity_through(lb: Logbook, first: str, last: str, tiers: Sequence[int]) -> list[dict[str, Any]]:
