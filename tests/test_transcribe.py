@@ -919,3 +919,86 @@ def test_a_text_that_reads_as_srt_is_written_without_voices_rather_than_with_wro
     assert report.written == 1 and report.unlabelled == 1 and report.separated == 0
     assert "speakers" not in _transcripts(lb)[0]["payload"]
     assert "not written" in transcribe.describe(report)
+
+
+# -- a window that never ends ----------------------------------------------------------------------
+
+
+class StuckEngine(FakeEngine):
+    """The fake, except that the windows `stuck` names never return from `transcribe`, the way a
+    Whisper decoding loop whose position stops moving never returns; `transcribe_careful` hears them
+    unless `careful_stuck`."""
+
+    def __init__(self, stuck: set[int], careful_stuck: bool = False) -> None:
+        super().__init__()
+        self.stuck, self.careful_stuck = stuck, careful_stuck
+        self.window = 0
+        self.careful: list[int] = []
+
+    def transcribe(self, samples: Any, rate: int, language: str | None) -> transcribe.Result:
+        self.window += 1
+        if self.window in self.stuck:
+            _forever()
+        return super().transcribe(samples, rate, language)
+
+    def transcribe_careful(self, samples: Any, rate: int, language: str | None) -> transcribe.Result:
+        self.careful.append(self.window)
+        if self.careful_stuck:
+            _forever()
+        return super().transcribe(samples, rate, language)
+
+
+def _forever() -> None:
+    import time
+
+    while True:
+        time.sleep(0.01)
+
+
+needs_alarm = pytest.mark.skipif(
+    not hasattr(__import__("signal"), "SIGALRM"), reason="the window's time limit needs SIGALRM"
+)
+
+
+@pytest.fixture
+def short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A window gets a fifth of a second, whatever its length."""
+    monkeypatch.setattr(transcribe, "WINDOW_LIMIT_FLOOR_S", 0.2)
+    monkeypatch.setattr(transcribe, "WINDOW_LIMIT_PER_AUDIO_S", 0.0)
+
+
+@needs_alarm
+def test_a_window_past_its_time_is_heard_again_carefully(tmp_path, short_limit):
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(_wav(3))
+    engine = StuckEngine(stuck={2})
+    result = transcribe.hear(engine, audio, chunk_s=1.0)
+    assert engine.careful == [2]
+    assert len(result.segments) == 3
+    assert result.timed_out == 0
+
+
+@needs_alarm
+def test_a_window_that_never_ends_even_carefully_is_skipped_and_counted(tmp_path, short_limit):
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(_wav(3))
+    engine = StuckEngine(stuck={2}, careful_stuck=True)
+    result = transcribe.hear(engine, audio, chunk_s=1.0)
+    assert [s.start for s in result.segments] == [0.0, 2.0]  # windows one and three, at their offsets
+    assert result.timed_out == 1
+
+
+def test_the_limit_grows_with_the_window():
+    assert transcribe.window_limit(600.0) > transcribe.window_limit(60.0) >= transcribe.WINDOW_LIMIT_FLOOR_S
+
+
+@needs_alarm
+def test_the_limit_leaves_no_alarm_behind(tmp_path, short_limit):
+    import signal
+
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(_wav(1))
+    before = signal.getsignal(signal.SIGALRM)
+    transcribe.hear(FakeEngine(), audio, chunk_s=1.0)
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert signal.getsignal(signal.SIGALRM) == before

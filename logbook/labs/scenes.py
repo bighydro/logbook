@@ -1581,7 +1581,7 @@ def _infer(
                 frames = _frames(job.file, scene, media, vision, scratch, settings, report, failed)
                 said: list[Speech] = []
                 if probe.audio:
-                    said, language = _speech(job.file, scene, media, speech, scratch)
+                    said, language = _speech(job.file, scene, media, speech, scratch, report)
                     if language:
                         languages[language] += 1
             except Exception as e:  # a model's own error: one sentence naming where, never a traceback
@@ -1773,14 +1773,23 @@ def _read(
 
 
 def _speech(
-    file: Path, scene: Scene, media: media_module.Media, speech: transcribe.Engine, scratch: Path
+    file: Path,
+    scene: Scene,
+    media: media_module.Media,
+    speech: transcribe.Engine,
+    scratch: Path,
+    report: Report | None = None,
 ) -> tuple[list[Speech], str]:
     """What was said in the scene, heard by the transcribe extra's public function, its offsets the
-    file's; the language it was heard in."""
+    file's; the language it was heard in. A window the engine gave up on after its time limit is
+    counted (`speech_windows_timed_out`) and the scene keeps the words of the others."""
     sound = scratch / f"sound-{scene.n}.wav"
     try:
         media.audio(file, scene.start, scene.end, sound)
         result = transcribe.hear(speech, sound)
+        if report is not None:
+            for _window in range(result.timed_out):
+                _count(report.counts, "speech_windows_timed_out")
     except media_module.MediaError:
         return [], ""
     finally:
