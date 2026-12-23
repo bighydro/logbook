@@ -139,7 +139,11 @@ it: the nights either side, the stays and moves with what attached to each and w
 flights, what the calendar planned where the track has nothing, the health line when tier 3 is allowed;
 then the day's messages by counterpart, how many and, since a message in the reading is under the
 ceiling, their text; the notes in full; the commitments on the day; and the note you wrote when you
-signed it. Every item carries a reference (`L1`, `L2`, ...) that stands for one line id of the day.
+signed it. Of Google Drive's events (one line per file per hour, thousands on a day a program edits
+files) each stay or move gives the first twelve and, when there were more, `drive` with the `count` of
+all; so do the events the track has no place for, under `unplaced_drive`. The draft still counts every
+line of the day as read. Every item carries a reference (`L1`, `L2`, ...) that stands for one line id
+of the day.
 Each stay carries its `place`, the id a proposed event names it by, and the material ends with
 `people`: the canonical people the day names, by `id` and `name`, the only people a proposed event
 may hold. dream-day/4 adds `photos` (the day's photos, the owner's own camera first, then the starred,

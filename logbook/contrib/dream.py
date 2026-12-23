@@ -17,7 +17,8 @@ there, the flights, what is unplaced, the health line when tier 3 is allowed; th
 messages by counterpart with their count and, since a message line is in the reading only when its
 tier is under the ceiling, their text, an agent's marked (`agent` on its counterpart, `machine` on
 the text it wrote; `logbook.core.machine`), so the model never takes a bot for a person; the notes
-in full; the commitments on the day; the day's photos, the owner's own camera first, then the starred
+in full; the commitments on the day; of Google Drive's events the first few of each stretch and the
+count of all (`_few_drive`); the day's photos, the owner's own camera first, then the starred
 (`_photos`); and the owner's note on signing it; and, when the day is dreamed (`enrich`), what the day
 was for (`for`: the chapter it is in and its rule, the open goals), the ideas and orgs the owner named,
 by id, and the lenses of
@@ -148,6 +149,8 @@ LINKS = "links"  # the key of the answer that holds the proposed links (draft/v1
 STORY_SENTENCES = 6  # the goodnight story: five or six sentences, at most six kept
 QUESTIONS_KEPT = 1  # one question for the reflection (RFC 0043 §7), where dream-day/3 asked two
 LINKS_KEPT = 4  # the links a draft proposes, at most
+DRIVE = "drive"  # the source of Google Drive's events: one line per file per hour, thousands on a busy day
+DRIVE_GIVEN = 12  # of a stretch's Drive events the first given by title, the rest only counted
 PHOTOS_GIVEN = 12  # the photos of the day the material lists, own camera first, starred first
 NAMED_GIVEN = 40  # the named ideas and orgs the material lists, each kind, by name
 # why a segment of the answer was dropped, the keys of `extra.dropped_segments`
@@ -587,6 +590,7 @@ def language_of(texts: Iterable[str]) -> str:
 def _data(
     data: Mapping[str, Any], on_day: Sequence[Line], names: Mapping[Ref, str], made: Material, max_tier: int
 ) -> dict[str, Any]:
+    unplaced, unplaced_drive = _few_drive(data["unplaced"])
     out: dict[str, Any] = {
         "day": data["day"],
         "weekday": data["weekday"],
@@ -606,13 +610,15 @@ def _data(
                 "title": u["title"],
                 "ref": made.refs_of(u.get("lines") or [u["line"]]),
             }
-            for u in data["unplaced"]
+            for u in unplaced
         ],
         "messages": _messages(on_day, names, made),
         "notes": _notes(on_day, made),
         "commitments": _commitments(on_day, names, made),
         "photos": _photos(on_day, made),
     }
+    if unplaced_drive:
+        out["unplaced_drive"] = {"count": unplaced_drive}
     named = sorted(made.people.items(), key=lambda p: (p[1], p[0]))
     out["people"] = [{"id": e, "name": name} for e, name in named]  # the only ids a proposal may hold
     if data.get("health"):
@@ -631,6 +637,22 @@ def _night(night: Mapping[str, Any], made: Material) -> dict[str, Any]:
         "home": night["home"],
         "ref": made.refs_of(night.get("lines") or []),
     }
+
+
+def _few_drive(items: Sequence[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]], int]:
+    """The items a stretch of the day gives the model, in their order, with only the first
+    `DRIVE_GIVEN` of the events that are Google Drive's alone (another calendar's entry is always
+    kept); and how many Drive events there were when some were left out, else 0. A day a program
+    edits thousands of files is otherwise a prompt no model takes."""
+    kept: list[Mapping[str, Any]] = []
+    drive = 0
+    for item in items:
+        if item.get("sources") == [DRIVE]:
+            drive += 1
+            if drive > DRIVE_GIVEN:
+                continue
+        kept.append(item)
+    return kept, drive if drive > DRIVE_GIVEN else 0
 
 
 def _entry(entry: Mapping[str, Any], made: Material) -> dict[str, Any]:
@@ -660,10 +682,12 @@ def _entry(entry: Mapping[str, Any], made: Material) -> dict[str, Any]:
         out["airports"] = list(entry["airports"])
     attached = entry.get("attached")
     if attached:
+        given, drive = _few_drive(attached["events"])
         out["events"] = [
-            {"title": e["title"], "ref": made.refs_of(e.get("lines") or [e["line"]])}
-            for e in attached["events"]
+            {"title": e["title"], "ref": made.refs_of(e.get("lines") or [e["line"]])} for e in given
         ]
+        if drive:
+            out["drive"] = {"count": drive}
         out["transcripts"] = [
             {"title": t["title"], "ref": made.refs_of([t["line"]])} for t in attached["transcripts"]
         ]
