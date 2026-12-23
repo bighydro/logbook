@@ -1434,6 +1434,7 @@ def attach_arguments(sub: Subparsers) -> None:
         " it; resumable, paced, never the original; the key needs asset.view as well as asset.read",
     )
     v.add_argument("--since", metavar="YYYY-MM-DD", help="only the photos from this local day on")
+    v.add_argument("--until", metavar="YYYY-MM-DD", help="only the photos to this local day, itself included")
     v.add_argument(
         "--dry-run",
         action="store_true",
@@ -1521,18 +1522,19 @@ def cmd_attach(a: argparse.Namespace) -> None:
 
 
 def _immich_previews(lb: Logbook, a: argparse.Namespace) -> None:
-    """`import attachments immich-previews [--since DAY] [--dry-run] [--json]` (`contrib/immich_previews.py`):
-    exits 2 without the Immich variables (a dry run needs none), 1 when the run stopped before the end."""
+    """`import attachments immich-previews [--since DAY] [--until DAY] [--dry-run] [--json]`
+    (`contrib/immich_previews.py`): exits 2 without the Immich variables (a dry run needs none), 1 when the
+    run stopped before the end."""
     from ..contrib import immich_previews
     from ..contrib.adapters import immich
 
     command = "import attachments immich-previews"
-    since: str | None = None
-    if a.since is not None:
+    bounds: dict[str, str | None] = {"since": a.since, "until": a.until}
+    for name, given in bounds.items():
         try:
-            since = date.fromisoformat(a.since).isoformat()
+            bounds[name] = None if given is None else date.fromisoformat(given).isoformat()
         except ValueError:
-            print(f"{command}: --since takes a local day, YYYY-MM-DD, not {a.since!r}", file=sys.stderr)
+            print(f"{command}: --{name} takes a local day, YYYY-MM-DD, not {given!r}", file=sys.stderr)
             sys.exit(2)
     if _say_disabled(lb, immich.NAME):
         return
@@ -1551,7 +1553,12 @@ def _immich_previews(lb: Logbook, a: argparse.Namespace) -> None:
             file=sys.stderr,
         )
     tally = immich_previews.run(
-        lb, config, since, a.dry_run, say=lambda message: print(message, file=sys.stderr)
+        lb,
+        config,
+        bounds["since"],
+        a.dry_run,
+        say=lambda message: print(message, file=sys.stderr),
+        until=bounds["until"],
     )
     if a.json:
         print(json.dumps({"dry_run": a.dry_run, **tally.as_dict()}, indent=2))

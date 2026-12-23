@@ -38,7 +38,8 @@ aboard the yacht Nordlys. Nothing in it is real.*
 | `/journeys?year=` | the journeys that began in the year, the latest first: the name or the dates (a link to the journey), the nights away, the return day, the route, the photos, the places, the people the record names, the draft folded, the evidence folded ([Journeys](#journeys)). Without a year, the record's last | `logbook show trips --year`, grown |
 | `/journeys/FIRST/LAST` | one journey: its name and the form that names it, its draft folded, its stays as dots on a plain canvas and one row each, its days one row each (a link to the Day), the promises made on it, its people and photos | `logbook show trip ID` |
 | `/journeys/FIRST/LAST/sign` | the journey's days as signing would leave them, and one button that signs them ([Sign a journey](#sign-a-journey)) | `logbook day sign --journey ID --dry-run` |
-| `/people`, `?year=`, `?sel=ID` | the People door (RFC 0047 §4.3): everyone by closeness on four rings around you (Home, Family, Friends, Everyone else), the closest thread open beside them, the rest A to Z; below, the review queue of `people review`, the only place someone the record has not placed appears ([People](#people)) | `logbook people --year`, `people review` |
+| `/journeys/FIRST/LAST/photos` | the photos of a journey, or of any two days: about ten suggested, *Keep* or *Not this one*, your words on each, what you learned ([Choose the photos](#choose-the-photos)) | — |
+| `/people`, `?year=, `?sel=ID` | the People door (RFC 0047 §4.3): everyone by closeness on four rings around you (Home, Family, Friends, Everyone else), the closest thread open beside them, the rest A to Z; below, the review queue of `people review`, the only place someone the record has not placed appears ([People](#people)) | `logbook people --year`, `people review` |
 | `/people/ID` | one person's whole thread: the days together as marks over the years, every moment newest first and the beginning, the promises open both ways, what was said (the words with `?said=1`), the places shared, what a model drafted about them in pencil | `logbook people NAME` |
 | `/manifest?portfolio=` | the orgs you named under what you decided about them (holding, exited, passed — the anti-portfolio, each reason in full —, let go, no status), the most recent touch first, the stale ones flagged, each with its portfolio, each row's evidence folded; a filter by portfolio; below, the review queue of `review org` with its acts ([the Manifest](#the-manifest)) | `logbook show orgs [--portfolio TEXT]`, `review org` |
 | `/org/ID` | one org: its refs, its status, reason and portfolio, the status form (with its portfolio), every touch newest first, its people, who introduced whom, its documents as references, every status line; the ledger only when asked (`?money=1`) | `logbook show org NAME`, `status org` |
@@ -1184,6 +1185,37 @@ a Library that reads through a tier gate, and an exported site, have neither the
 
 Under it, and at the top of Life, is the one count of days signed: out of the record's days, as `logbook
 show progress` counts them. Two numbers, never a percentage or a streak.
+
+### Choose the photos
+
+`/journeys/FIRST/LAST/photos` turns a trip's photos into its story; the journey's page links to it. FIRST
+and LAST may be any two days, up to three years apart, so a trip that runs into the next one is reviewed
+a part at a time (*Other days*, at the foot).
+
+1. **Choose.** The page suggests one photo from each of about ten moments, spread over the days, with
+   three others of the same moment beside it and the rest folded. *Keep* stars a photo. *Not this one*
+   offers another; after two, the moment gives way to the next. `?most=20` or `40` suggests more.
+2. **Tell.** Under each photo you kept, a field for your words, and *Take it out*.
+3. **What you learned.** One field, one lesson at a time. Save an empty field to take one back.
+
+The suggestion is a rule and no model. It counts a burst as one picture and leaves out screenshots, videos
+and received files, and it can't tell a good photo from a dull one: that is what the others beside it are
+for. A photo that came from two libraries is shown once. A name under a photo is the library's guess from
+a face, and says so. The rules are in [RFC 0051](rfcs/0051-photo-review.md).
+
+A star is your keeper line, as on the Day. Your words and lessons are `note/v1` lines, tier 2, labels
+`caption` and `lesson`, on the days they are about; so tell first and
+[sign the journey](#sign-a-journey) after. *Not this one* writes no line.
+
+Only photos whose picture is on this machine can be suggested. The page counts the others and prints the
+command that brings Immich's small copies for these days alone:
+
+```bash
+logbook import attachments immich-previews --since 2022-01-03 --until 2022-04-01
+```
+
+`/journeys/FIRST/LAST/photos.json` is the same as JSON. A Library that reads through a tier gate, and an
+exported site, have neither the link nor the page.
 
 ## Relive a journey
 

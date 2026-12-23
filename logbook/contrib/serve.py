@@ -213,6 +213,7 @@ from . import (
     gaps,
     held_mail,
     ideas,
+    journey_photos,
     journey_sign,
     journeys,
     keep,
@@ -295,6 +296,7 @@ RECORD_PAGES = frozenset(
 )
 JOURNEY_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")  # its first and last day
 SIGN_PAGE_PATH = re.compile(r"^/journeys/(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})/sign$")  # `journey_sign`
+PHOTOS_PAGE_PATH, PHOTOS_TWIN = journey_photos.PATH, journey_photos.TWIN  # a journey's photo review
 _RELIVE = (
     r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[0-9]{2})/relive"  # a journey played back
 )
@@ -323,6 +325,7 @@ TIMELINE_PATH = re.compile(r"^/timeline/(?:(?:day|week|month|year)/[0-9W-]+|life
 REVIEW_PATH = "/places/review"  # the Places page's writes: POST only, from this machine only
 NAME_PATH = "/journeys/name"  # the Journeys page's form: `add --trip`; likewise
 JOURNEY_SIGN_PATH = journey_sign.POST  # a journey's signing page: `day sign --journey ID --expect DIGEST`
+JOURNEY_PHOTOS_PATH = journey_photos.POST  # a journey's photo review: words on a photo, what it taught
 PEOPLE_REVIEW_PATH = "/people/review"  # the People page's queue: `people review --accept`, `--reject`
 MANIFEST_REVIEW = "/manifest/review"  # the Manifest's queue: `review org --accept`, `--name`, `--reject`
 MANIFEST_STATUS = "/manifest/status"  # an org's page: `status org ORG DISPOSITION`
@@ -338,6 +341,7 @@ WRITE_PATHS = (
     REVIEW_PATH,
     NAME_PATH,
     JOURNEY_SIGN_PATH,
+    JOURNEY_PHOTOS_PATH,
     PEOPLE_REVIEW_PATH,
     *MANIFEST_PATHS,
     *IDEAS_PATHS,
@@ -949,6 +953,8 @@ class Site:
         params = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
         if RELIVE_TWIN.match(path) is not None or RELIVE_MAP.match(path) is not None:
             return self._relive_file(path, params, etag)
+        if (m := PHOTOS_TWIN.match(path)) is not None:
+            return self._journey_photos_twin(m.group(1), m.group(2), params)
         if PERSON_TOGETHER.match(path) is not None or PERSON_PLACES.match(path) is not None:
             return self._together_file(path, etag)
         if path in (voyage.TWIN, voyage.MAP_PATH):
@@ -956,6 +962,8 @@ class Site:
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
+        if PHOTOS_PAGE_PATH.match(path) is not None:  # its photos, no script
+            csp = DAY_IMAGES
         if path == LABEL_PATH:  # the game's keys and its scene's video
             csp = LABEL_CSP
         if path == CUT_PATH:  # the cut's player, its photos and maps
@@ -1224,6 +1232,8 @@ class Site:
                 " `logbook add --trip`",
                 JOURNEY_SIGN_PATH: "a journey is signed from this machine only, through the server's own"
                 " pages or `logbook day sign --journey`",
+                JOURNEY_PHOTOS_PATH: "a journey's story is told from this machine only, through the server's"
+                " own pages",
                 PEOPLE_REVIEW_PATH: "a person is merged or told apart from this machine only, through the"
                 " server's own pages or `logbook people review`",
                 STAR_PATH: "a line is starred from this machine only, through the server's own pages or"
@@ -1269,6 +1279,7 @@ class Site:
                 REVIEW_PATH: self._write_place,
                 NAME_PATH: self._write_name,
                 JOURNEY_SIGN_PATH: self._write_journey_sign,
+                JOURNEY_PHOTOS_PATH: self._write_journey_photos,
                 PEOPLE_REVIEW_PATH: self._write_review,
             }
             with self._write_lock, self._review_lock, self.lb.writer(command="logbook serve", wait=False):
@@ -1719,6 +1730,8 @@ class Site:
                 return self._error(409, str(e))
         if RELIVE_BACK.match(form.get("back", "")) is not None:  # a star from a journey's relive page
             return Response(303, b"", location=form["back"])
+        if journey_photos.BACK.match(form.get("back", "")) is not None:  # from a journey's photo review
+            return Response(303, b"", location=f"{form['back']}#{journey_photos.CHOOSE}")
         anchor = PHOTOS if form.get("from") == PHOTOS else _row_id(line)
         back = f"/day/{day}" + ("?open=1" if form.get("open") == "1" else "") + f"#{anchor}"
         return Response(303, b"", location=back)
@@ -1787,6 +1800,18 @@ class Site:
         except stays.SettingsError as e:
             return self._error(500, str(e))
         except ValueError as e:  # RunError, SignError, a bad policy/owner.json
+            return self._error(400, str(e))
+
+    def _write_journey_photos(self, form: Mapping[str, str]) -> Response:
+        """A journey's photo review (`journey_photos`): the owner's words on a photo, a lesson, or a
+        photo taken out of the story. A page older than the record is a 409, anything else refused a
+        400, and nothing is written. Done, a 303 to the page at what was written."""
+        self.current()
+        try:
+            return Response(303, b"", location=journey_photos.write(self, form))
+        except (journey_photos.Gone, HeadMoved) as e:
+            return self._error(409, f"{e}; nothing was written; go back and read the page again")
+        except ValueError as e:  # ReviewError, a bad day
             return self._error(400, str(e))
 
     def _write_review(self, form: Mapping[str, str]) -> Response:
@@ -2386,6 +2411,15 @@ class Site:
             return self.page_journey(m.group(1), m.group(2))
         if (m := SIGN_PAGE_PATH.match(path)) is not None and journey_sign.offered(self):
             return self.page_journey_sign(m.group(1), m.group(2), params.get("unready") == "1")
+        if (m := PHOTOS_PAGE_PATH.match(path)) is not None and journey_photos.offered(self):
+            return self.page_journey_photos(m.group(1), m.group(2), params)
+        if path == "/journeys/photos/of" and journey_photos.offered(self):  # `journey_photos.OF`: other days
+            first, last = params.get("from", ""), params.get("to", "")
+            if not first and not last:
+                return journey_photos.page_of(self)
+            if PHOTOS_PAGE_PATH.match(f"/journeys/{first}/{last}/photos") is None:
+                raise NotFound("a photo review is of two days, from and to")
+            raise Redirect(f"/journeys/{first}/{last}/photos")
         if (m := RELIVE_PATH.match(path)) is not None:
             return self.page_relive(
                 m.group(1), m.group(2), params.get("day") or None, params.get("with") or None
@@ -4167,6 +4201,8 @@ class Site:
             f"<b>{y}</b>" if y == shelf.year else self.link(y, f"/journeys?year={y}") for y in shelf.years
         )
         parts = [f"<h1>Journeys <small>{shelf.year}</small></h1>\n", f'<p class="pager">{links}</p>\n']
+        if journey_photos.offered(self):  # for a trip the record runs together with the next
+            parts.append(f"<p>{self.link('Photos of any days', journey_photos.OF)}</p>\n")
         if shelf.warning:
             parts.append(f"<p>{escape(shelf.warning)}</p>\n")
         elif not shelf.journeys:
@@ -4278,6 +4314,7 @@ class Site:
         if named:
             parts.append(self._evidence([("named", [named["line"]], None)], "the name"))
         parts.append(journey_sign.line(self, data["id"], str(data["until"])))
+        parts.append(journey_photos.link(self, start, end))
         if row["draft"] is not None:
             parts.append(_draft_folded(row["draft"]))
         if row["draft_withheld"] is not None:  # the policy no longer allows it: the row, never the text
@@ -4339,6 +4376,26 @@ class Site:
             return journey_sign.page(self, start, end, unready)
         except sign_run.RunError as e:
             raise NotFound(f"no journey to sign at /journeys/{start}/{end}: {e}") from e
+
+    def page_journey_photos(self, start: str, end: str, params: Mapping[str, str]) -> str:
+        """`/journeys/FIRST/LAST/photos`: the photos of a journey, or of any stretch of days, chosen and
+        told (`journey_photos`)."""
+        try:
+            return journey_photos.page(self, start, end, params)
+        except journey_photos.ReviewError as e:
+            raise NotFound(f"no photo review at /journeys/{start}/{end}/photos: {e}") from e
+
+    def _journey_photos_twin(self, start: str, end: str, params: Mapping[str, str]) -> Response:
+        """The photo review as JSON (`photos.json`), for an agent of the owner's."""
+        if not journey_photos.offered(self):
+            return self._error(404, "no photo review here: it is the owner's, reading every tier")
+        try:
+            body = journey_photos.twin(self, start, end, params)
+        except journey_photos.ReviewError as e:
+            return self._error(404, str(e))
+        except (stays.SettingsError, day_start.DayStartError) as e:
+            return self._error(500, str(e))
+        return Response(200, body, f"{JSON_TYPE}; charset=utf-8")
 
     # -- /journeys/FIRST/LAST/relive ------------------------------------------------------------------------
 

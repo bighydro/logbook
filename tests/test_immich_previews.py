@@ -311,6 +311,18 @@ def test_since_takes_the_photos_from_that_local_day_on(
     assert sorted(server.ids) == sorted(p["payload"]["asset_id"] for p in later)
 
 
+def test_until_ends_at_that_local_day_so_one_trip_is_fetched_alone(
+    lb: Logbook, server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    earlier = [p for p in _immich_photos(lb) if p["at"] < "2026-06-13"]
+    assert 0 < len(earlier) < 4
+    code, out, _err = _run(capsys, "--since", "2026-06-01", "--until", "2026-06-12")
+    assert code == 0 and out.startswith(f"immich: {len(earlier)} photo line")
+    assert sorted(server.ids) == sorted(p["payload"]["asset_id"] for p in earlier)
+    code, _out, err = _run(capsys, "--until", "June")
+    assert code == 2 and "--until takes a local day" in err
+
+
 def test_a_retracted_preview_is_never_fetched_again_and_draws_nothing(
     lb: Logbook, server: Server, capsys: pytest.CaptureFixture[str]
 ) -> None:
