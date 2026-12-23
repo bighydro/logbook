@@ -9,8 +9,8 @@ class Logbook < Formula
 
   desc "Diary that writes itself: your life, in one folder you hold"
   homepage "https://github.com/bighydro/logbook"
-  url "https://files.pythonhosted.org/packages/a3/d4/08fc5219da114c3a9d76dd6046e0b5dad450fa4f0a6a8384d4610cf099d5/openlogbook-1.4.0.tar.gz"
-  sha256 "9cdf8b8a5b309e02bd4dd924e5dc12fa45e092ba4fc04e720a1a747c26191c87"
+  url "https://files.pythonhosted.org/packages/e5/a8/35b47d746442e5a1258a0ed408d448a99a18f18def94d65f6a4431a989a6/openlogbook-1.4.1.tar.gz"
+  sha256 "d172bb02e6423d19f1c00164f5e348261fb6f24b340c891aaaa49be472c24191"
   license "Apache-2.0"
   head "https://github.com/bighydro/logbook.git", branch: "main"
 
