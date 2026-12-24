@@ -24,13 +24,13 @@ owner, and said (`owner_in_every_chat`); when that is nobody or more than one, `
 `Unreadable` and nothing is read.
 
 **No doubles with Beeper.** Beeper bridges LinkedIn, so the record may hold some of these messages under
-Beeper's ids. `add` passes `bridged`, which gives the record's Beeper lines of a network between two
-days. A message is held by one of them, one for one and the nearest in time first, when both are the
-owner's or both are not, the text is the same (white space aside), they are at most `NEAR_S` apart, and
-the conversation is the same: the sender's name for a received message, the chat's name for a sent one,
-or a Beeper chat already known to be this conversation by another message both hold. Such a message is
-left out and counted (`skipped_held_by_beeper`). When in doubt it is written: a double can be retracted,
-a message left out is not in the record.
+Beeper's ids. `add` passes `bridged`, which gives the record's Beeper lines of a network between two days. A
+message is held by one of them, one for one and the nearest in time first, when both are the owner's or both
+are not, the text is the same (white space aside), they are at most a minute apart (`same_message`), and the
+conversation is the same: the sender's name for a received message, the chat's name for a sent one, or a
+Beeper chat already known to be this conversation by another message both hold. Such a message is left out
+and counted (`skipped_held_by_beeper`). When in doubt it is written: a double can be retracted, a message
+left out is not in the record.
 
 **`Connections.csv`**: one `social/v1` line per connection (RFC 0048), `action` `connect`, tier 2, the
 `counterpart` `{handle, linkedin:<…>}` and the profile's `url`. The export gives the day only, so `at` is that
@@ -52,17 +52,18 @@ import re
 import unicodedata
 import zipfile
 import zlib
-from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
-from . import Unreadable
+from . import Unreadable, same_message
+from .same_message import Bridged
+from .same_message import fold as _fold
 
 __all__ = ["NAME", "TIER", "run", "sniff"]
 
@@ -81,14 +82,12 @@ PREAMBLE_ROWS = 20  # Connections.csv opens with a note before its header
 SNIFF_BYTES = 8192
 FIELD_LIMIT = 1 << 27  # csv's own 128 KB is less than a long message
 EARLIEST = "2003-05-05"  # the day LinkedIn opened
-NEAR_S = 60  # how far apart one message's time may be in the export and in Beeper
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 CONNECTED_ON = re.compile(r"^(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})$")
 BETWEEN_LINKS = re.compile(r"[\s,;]+(?=https?://)")
 READ_ERRORS = (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, UnicodeDecodeError, csv.Error)
 
 Row = dict[str, str]  # column, folded → value, stripped
-Bridged = Callable[[str, str, str], Iterable[Mapping[str, Any]]]  # (network, first day, last day) → lines
 
 
 # -- the export: a zip, a folder or one file --------------------------------------------------------------
@@ -236,10 +235,6 @@ def run(
 
 def _count(counts: dict[str, int], key: str, n: int = 1) -> None:
     counts[key] = counts.get(key, 0) + n
-
-
-def _fold(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split()).casefold()
 
 
 def _digest(*parts: str) -> str:
@@ -440,65 +435,18 @@ def _instant(text: str) -> str | None:
 # -- what Beeper brought ----------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Held:
-    seconds: float
-    chat: str
-    name: str  # the sender's of a received message, the chat's of a sent one
-
-
-def _seconds(at: str) -> float:
-    return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
-
-
-def _said(payload: Mapping[str, Any]) -> tuple[bool, str]:
-    text = payload.get("text")
-    return payload.get("from_me") is True, _fold(text) if isinstance(text, str) else ""
+def _called(payload: Mapping[str, Any]) -> tuple[object]:
+    """What a message calls its conversation: the chat's name when the owner sent it, else the sender's."""
+    named = payload.get("chat") if payload.get("from_me") else payload.get("sender")
+    return ((named or {}).get("name"),)
 
 
 def _not_held(drafts: list[dict[str, Any]], bridged: Bridged, counts: dict[str, int]) -> list[dict[str, Any]]:
-    """The drafts no Beeper line holds. Two passes over the pairs, the nearest in time first: by name,
-    then through the Beeper chats the first pass showed to be the same conversations."""
-    first = date.fromisoformat(drafts[0]["at"][:10]) - timedelta(days=1)
-    last = date.fromisoformat(drafts[-1]["at"][:10]) + timedelta(days=1)
-    held: dict[tuple[bool, str], list[_Held]] = {}
-    for line in bridged(NAME, first.isoformat(), last.isoformat()):
-        payload = line.get("payload") or {}
-        chat, sender = payload.get("chat") or {}, payload.get("sender") or {}
-        said = _said(payload)
-        name = chat.get("name") if said[0] else sender.get("name")
-        held.setdefault(said, []).append(
-            _Held(_seconds(str(line["at"])), str(chat.get("id")), _fold(str(name or "")))
-        )
-    for lines in held.values():
-        lines.sort(key=lambda h: h.seconds)
-    pairs: list[tuple[float, int, _Held, tuple[bool, str], int]] = []
-    for n, draft in enumerate(drafts):
-        said, at = _said(draft["payload"]), _seconds(draft["at"])
-        lines = held.get(said, [])
-        i = bisect_left(lines, at - NEAR_S, key=lambda h: h.seconds)
-        while i < len(lines) and lines[i].seconds <= at + NEAR_S:
-            pairs.append((abs(lines[i].seconds - at), n, lines[i], said, i))
-            i += 1
-    pairs.sort(key=lambda p: (p[0], p[1], p[4]))
-    taken: set[tuple[tuple[bool, str], int]] = set()
-    out: set[int] = set()
-    same: set[tuple[str, str]] = set()  # (conversation, Beeper chat)
-    for by_name in (True, False):
-        for _apart, n, other, said, i in pairs:
-            if n in out or (said, i) in taken:
-                continue
-            payload = drafts[n]["payload"]
-            chat = payload["chat"]
-            name = chat.get("name") if said[0] else (payload.get("sender") or {}).get("name")
-            matches = bool(other.name) and _fold(str(name or "")) == other.name
-            if matches if by_name else (chat["id"], other.chat) in same:
-                out.add(n)
-                taken.add((said, i))
-                same.add((chat["id"], other.chat))
-    if out:
-        _count(counts, "skipped_held_by_beeper", len(out))
-    return [draft for n, draft in enumerate(drafts) if n not in out]
+    """The drafts no Beeper line holds (`same_message`)."""
+    new, held = same_message.not_held(drafts, NAME, bridged, _called)
+    if held:
+        _count(counts, "skipped_held_by_beeper", len(held))
+    return new
 
 
 # -- connections ----------------------------------------------------------------------------------------

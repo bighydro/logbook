@@ -138,6 +138,7 @@ spotify = "logbook.contrib.adapters.spotify"
 apple-music = "logbook.contrib.adapters.apple_music"
 screentime = "logbook.contrib.adapters.screentime"
 weather = "logbook.contrib.adapters.weather"
+whatsapp-export = "logbook.contrib.adapters.whatsapp_export"
 photo-folder = "logbook.contrib.adapters.photo_folder"
 
 [dependency-groups]

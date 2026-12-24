@@ -165,6 +165,7 @@ nav:
       - "Takeout: YouTube": adapters/takeout-youtube.md
       - "Instagram: messages, follows, posts": adapters/instagram.md
       - "LinkedIn: messages, connections": adapters/linkedin.md
+      - "WhatsApp: a chat you exported": adapters/whatsapp-export.md
       - Bounties: adapter-bounties.md
       - "Passages: a deck log as sea legs": adapters/passages.md
       - "Listening: Spotify and Apple Music": adapters/listen.md

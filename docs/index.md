@@ -67,6 +67,7 @@ A diary that writes itself: your life, in a folder you hold, read back to you as
 - [Google Takeout](adapters/takeout.md): one archive, many witnesses; the sub-adapters for [Tasks](adapters/takeout-tasks.md), [Maps](adapters/takeout-maps.md), [Home](adapters/takeout-home.md) and [YouTube](adapters/takeout-youtube.md).
 - [Mail](adapters/mail.md): one line per message from a Takeout mailbox, at 20 GB scale, and the same mailbox live over IMAP, read-only.
 - [Health](adapters/health.md): Apple Health, Withings and MyFitnessPal as `health-sample/v1`.
+- [WhatsApp's Export chat](adapters/whatsapp-export.md): one chat, exported on the phone, no backup needed.
 - [A folder of photos](adapters/photo-folder.md): pictures on this machine, with no account and no export.
 - [Apple Photos](adapters/photos.md): the library, its albums, favourites and the names you gave the faces.
 - [Apple Wallet](adapters/wallet.md): boarding passes and tickets as flights and events.
