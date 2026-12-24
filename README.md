@@ -28,6 +28,14 @@ The last line starts the Library: the record as pages in your browser. Leave it 
 
 Your own record starts with `logbook setup`, one question at a time: [the first hour](docs/first-hour.md).
 
+Start with three things Google may already keep for you:
+
+- **Your calendar.** In Google Calendar on a computer: Settings, *Import & export*, *Export*.
+- **Your photos.** At takeout.google.com, choose only Google Photos.
+- **Your places.** If Google Maps Timeline is on, on the phone. Android: Settings, *Location*, *Location Services*, *Timeline*, *Export Timeline data*. iPhone: in Google Maps, your picture, *Settings*, *Personal content*, *Export Timeline data*.
+
+Unzip what comes zipped, then run `logbook add` with the folder or file.
+
 ## Record it. Recount it. Hand a page.
 
 - **Record it.** The exports and apps you already have, written once as lines in files you hold: photos, messages, mail, calendars, places, health, money, flights, boats.
