@@ -36,7 +36,7 @@ transcript's participant marked machine, whatever its name, name nobody."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
@@ -169,6 +169,24 @@ class Person:
         """A real contact on `day`; the latest day wins, and on one day `REAL_ORDER` decides."""
         if self.real is None or (day, -REAL_ORDER[via]) > (self.real[0], -REAL_ORDER[self.real[1]]):
             self.real = (day, via, line_id)
+
+    def wrote(self, mine: Sequence[tuple[str, str, str, int]]) -> None:
+        """The owner's own lines to them, (day, at, id, tier) in the order read: `saw` and `contact` of
+        each, one after another, in one step (a long chat is tens of thousands of lines, counted again
+        at every reading)."""
+        channel = self.channel("messages")
+        channel.lines += len(mine)
+        channel.ids.extend([m[2] for m in mine])
+        first, last = min(m[0] for m in mine), max(m[0] for m in mine)
+        channel.first = first if channel.first is None else min(channel.first, first)
+        channel.last = last if channel.last is None else max(channel.last, last)
+        tier = max(m[3] for m in mine)
+        channel.tier, self.tier = max(channel.tier, tier), max(self.tier, tier)
+        latest = max(m[1] for m in mine)
+        if latest >= channel._last_at:  # of equal instants, the last read
+            channel._last_at = latest
+            channel.last_line = next(m[2] for m in reversed(mine) if m[1] == latest)
+        self.contact(last, MESSAGE, next(m[2] for m in mine if m[0] == last))
 
     @property
     def days(self) -> list[str]:
@@ -536,9 +554,7 @@ class _Gather:
             person = None if entity is None else self.people.get(entity)
             if person is None:
                 continue
-            for day, at, id_, tier in chat.mine:
-                person.saw("messages", day, at, id_, tier)
-                person.contact(day, MESSAGE, id_)
+            person.wrote(chat.mine)
 
     def _entity(self, ref: Ref | None) -> str | None:
         if ref is None:

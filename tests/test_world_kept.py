@@ -19,7 +19,7 @@ import pytest
 
 from logbook.contrib import demo, world
 from logbook.core import policy, reading
-from logbook.core.index import local_date
+from logbook.core.index import Index, local_date
 from logbook.core.store import Logbook
 
 
@@ -126,6 +126,29 @@ def test_a_day_at_a_time_the_page_is_the_page_of_every_line(
         page = _same(lb, reads=reads)
         assert len(reads.take()) <= 2, "a day reads its own part again and the last, at most"
     assert json.loads(page.json)["stays"], "the demo's stays are on the page"
+
+
+def test_the_lines_are_counted_on_from_where_the_count_stopped(
+    record: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, rest = record(1)
+    _same(lb)
+    asked: list[dict[str, Any]] = []
+    real = Index.window_tally
+
+    def window_tally(idx: Any, since: str, until: str, **only: Any) -> Any:
+        asked.append(only)
+        return real(idx, since, until, **only)
+
+    for today, yesterday in zip(rest[1::2], rest[0::2], strict=False):
+        lb.append_many(today)
+        lb.append_many(yesterday)
+        with monkeypatch.context() as m:
+            m.setattr(Index, "window_tally", window_tally)
+            asked.clear()
+            _page(lb)
+        assert asked and all(only.get("after_seq") or only.get("first_day") for only in asked)
+        _same(lb)
 
 
 def test_a_day_that_arrives_after_the_next_one(record: Any) -> None:

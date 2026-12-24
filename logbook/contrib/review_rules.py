@@ -75,6 +75,7 @@ decided by a rule again (`detached`).
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import unicodedata
@@ -220,7 +221,8 @@ def write_default(root: Path) -> Path | None:
 # -- names ---------------------------------------------------------------------------------------------------
 
 
-def spellings(label: str) -> list[tuple[str, ...]]:
+@functools.lru_cache(maxsize=16384)  # the review holds a few thousand names against each other
+def spellings(label: str) -> tuple[tuple[str, ...], ...]:
     """The words of a name, case, accents and punctuation aside, in every umlaut spelling: `Jørgen
     Müller` is (`joergen`, `mueller`), (`jorgen`, `muller`) and the two mixed. A comma is a word of its
     own (`,`), so `surname-first` can tell `Berg, Liv` from `Berg Liv`."""
@@ -232,7 +234,7 @@ def spellings(label: str) -> list[tuple[str, ...]]:
     found: list[tuple[str, ...]] = [()]
     for opts in options:
         found = [(*prefix, o) for prefix in found for o in opts if o][:64]
-    return [w for w in dict.fromkeys(found) if w]
+    return tuple(w for w in dict.fromkeys(found) if w)
 
 
 def _word_spellings(word: str) -> list[str]:

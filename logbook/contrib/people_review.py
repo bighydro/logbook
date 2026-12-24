@@ -119,7 +119,7 @@ COLUMNS = (
     "samples",
 )
 SAMPLES = 3  # line ids kept per observed person, as evidence
-KEPT_FILE, KEPT_VERSION = "people-observed.json", 3  # each kind's observed people, beside the index
+KEPT_FILE, KEPT_VERSION = "people-observed.json", 4  # each kind's observed people, beside the index
 OVERLAY = (RETRACTION, "resolution")  # what changes who is who: every line read again
 ROW_ORDER = (
     "key_kind", "key_value", "entity", "labels", "refs", "sources", "kinds", "days", "first", "last", "count",
@@ -364,6 +364,23 @@ class Observed:
         self.tier = max(self.tier, other.tier)
         self.samples = [*self.samples, *other.samples][:SAMPLES]
 
+    def copy(self) -> Observed:
+        """This one, to add to: nothing added to the copy is added here."""
+        return Observed(
+            self.key,
+            Counter(self.labels),
+            dict(self.identifiers),
+            Counter(self.sources),
+            Counter(self.kinds),
+            set(self.days),
+            self.first,
+            self.last,
+            self.lines,
+            self.tier,
+            list(self.samples),
+            self.entity,
+        )
+
     @property
     def name(self) -> str:
         """The display name shown most, the first written when tied; the identifier when none."""
@@ -501,7 +518,7 @@ def build(lb: Logbook, idx: Index) -> list[Observed]:
             if key in found:
                 found[key].merge(o)
             else:
-                found[key] = Observed._from_row(_row_values(o._row()))
+                found[key] = o.copy()
     for o in found.values():
         o.entity = placed(o, identities, owner)
     return sorted(found.values(), key=lambda o: o.key)
@@ -514,10 +531,12 @@ def _folds(
     identities: Mapping[Ref, Identity],
     owner: present.Owner,
 ) -> list[dict[Ref, Observed]]:
-    """Each kind of `KINDS`'s observed people, in file order: read on from the kept ones when that
-    reads the same as every line (`kept.read_on`: no retraction or resolution since, which change who
-    is who, no line superseding another, none into an earlier month), else read from every line;
-    kept again (`KEPT_FILE`)."""
+    """Each kind of `KINDS`'s observed people, in file order: those of the month files through the
+    settled one (`kept.settled_file`, which a calendar's entries months ahead never move), then those of
+    the files after it. The first are kept (`KEPT_FILE`) and read on from where they stopped when that
+    reads the same as every line (`kept.read_on`: no retraction or resolution since, which change who is
+    who); a kind with a line since that supersedes another, or into an earlier month, is read again
+    from its every line (`kept.unread`). The second are few, and read each time."""
     days = day_start.of(lb.meta)  # a line's day under the record's day_start (RFC 0036)
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     path = kept.path(lb, KEPT_FILE)
@@ -525,41 +544,61 @@ def _folds(
     keys = review_rules.OwnerKeys.of(owner, {}, prefix)
     seq, head = idx.indexed()
     held = kept.load(path)
-    folds: list[dict[Ref, Observed]] | None = None
+    folds: dict[str, dict[Ref, Observed]] = {}
+    since, start = 0, ""
     ours = held is not None and held.get("version") == KEPT_VERSION and held.get("stamp") == stamp
-    if held is not None and ours:
-        files = {str(k): str(v) for k, v in (held.get("files") or {}).items()}
-        if set(files) == set(KINDS) and kept.read_on(idx, held, files, OVERLAY):
-            try:
-                folds = [
-                    {o.key: o for o in (Observed._from_row(_row_values(r)) for r in held["folds"][kind])}
-                    for kind in KINDS
-                ]
-            except (KeyError, TypeError, ValueError):
-                folds = None
-    since = int(held["seq"]) if folds is not None and held is not None else None
-    if folds is None:
-        folds = [{} for _kind in KINDS]
-    for kind, found in zip(KINDS, folds, strict=True):
+    if held is not None and ours and kept.read_on(idx, held, {}, OVERLAY):
+        since, start = int(held["seq"]), str(held["through"])
+        whole = kept.unread(idx, held, KINDS, start)
+        try:
+            folds = {
+                kind: {o.key: o for o in (Observed._from_row(_row_values(r)) for r in held["folds"][kind])}
+                for kind in KINDS
+                if kind not in whole
+            }
+        except (KeyError, TypeError, ValueError):
+            folds = {}
+    through = max(start, kept.settled_file(idx, KINDS))
+    found: list[dict[Ref, Observed]] = []
+    for kind in KINDS:
         superseded = idx.superseded(kind)
-        for line in idx.of_kind(kind, after_seq=since):
-            id_ = str(line.get("id"))
-            if int(line.get("seq") or 0) > seq or id_ in retracted or id_ in superseded:
-                continue
-            at = stays.instant(line.get("at"))
-            if at is None:
-                continue
-            day = days.day(at).isoformat()
-            source, tier = str(line.get("source") or ""), int(line.get("tier", 0))
-            for seen in counterparts(kind, line.get("payload") or {}):
-                if _is_owner(seen, owner, identities) or any(
-                    keys.holds_ref(ref, prefix) for ref in seen.refs
-                ):
+
+        def read(
+            into: dict[Ref, Observed],
+            files: tuple[str | None, str | None],
+            after: int | None = None,
+            kind: str = kind,
+            superseded: Mapping[str, int] = superseded,
+        ) -> None:
+            for line in idx.of_kind(kind, after_seq=after, files=files):
+                id_ = str(line.get("id"))
+                if int(line.get("seq") or 0) > seq or id_ in retracted or id_ in superseded:
                     continue
-                key = key_of(seen, prefix)
-                if key is None:
+                at = stays.instant(line.get("at"))
+                if at is None:
                     continue
-                found.setdefault(key, Observed(key)).add(seen, source, kind, day, id_, tier)
+                day = days.day(at).isoformat()
+                source, tier = str(line.get("source") or ""), int(line.get("tier", 0))
+                for seen in counterparts(kind, line.get("payload") or {}):
+                    if _is_owner(seen, owner, identities) or any(
+                        keys.holds_ref(ref, prefix) for ref in seen.refs
+                    ):
+                        continue
+                    key = key_of(seen, prefix)
+                    if key is None:
+                        continue
+                    into.setdefault(key, Observed(key)).add(seen, source, kind, day, id_, tier)
+
+        if kind in folds:
+            read(folds[kind], (start, kept.past(start)), since)
+            if through > start:
+                read(folds[kind], (kept.past(start), kept.past(through)), 0)
+        else:
+            folds[kind] = {}
+            read(folds[kind], (None, kept.past(through)))
+        after: dict[Ref, Observed] = {}
+        read(after, (kept.past(through), None), 0)
+        found += [folds[kind], after]
     kept.save(
         path,
         {
@@ -567,13 +606,11 @@ def _folds(
             "stamp": stamp,
             "seq": seq,
             "head": head,
-            "files": {kind: idx.last_file(kind) for kind in KINDS},
-            "folds": {
-                kind: [o._row() for o in found.values()] for kind, found in zip(KINDS, folds, strict=True)
-            },
+            "through": through,
+            "folds": {kind: [o._row() for o in folds[kind].values()] for kind in KINDS},
         },
     )
-    return folds
+    return found
 
 
 def _row_values(row: Mapping[str, Any]) -> tuple[Any, ...]:

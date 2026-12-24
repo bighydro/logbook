@@ -86,6 +86,71 @@ def test_a_day_at_a_time_the_observed_people_are_every_line_s(
         assert _same(lb, whole) == 0, "read on from where it stopped"
 
 
+def _ahead(n: int, day: str = "2026-11-03") -> dict[str, Any]:
+    """A calendar's entry months ahead of the record's other lines, as every live calendar holds."""
+    return {
+        "at": f"{day}T10:00:00Z",
+        "end": f"{day}T11:00:00Z",
+        "source": "ios-calendar",
+        "kind": "event",
+        "tier": 1,
+        "payload": {
+            "schema": "event/v1",
+            "raw_id": f"ahead-{n}",
+            "title": "Harbour board",
+            "all_day": False,
+            "attendees": [
+                {"ref": {"kind": "email", "value": "ola.nordmann@example.org"}, "name": "Ola Nordmann"}
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize("seed", (1, 2))
+def test_with_a_calendar_ahead_the_observed_people_are_read_on(
+    record: Any, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, rest = record(seed)
+    lb.append_many([_ahead(0), _ahead(1, "2026-07-20")])
+    _same(lb)
+    whole = Whole(monkeypatch)
+    for n, day in enumerate(rest):
+        lb.append_many(day)
+        lb.append(**_ahead(n + 2, "2026-08-09"))
+        assert _same(lb, whole) == 0, "read on from where it stopped"
+
+
+def test_a_day_of_last_month_that_arrives_in_the_first_days_of_this_one_is_read_on(
+    record: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, rest = record(1)
+    months = [local_date(str(day[-1]["at"]), demo.TZ)[:7] for day in rest]
+    turn = months.index("2026-07")
+    for day in rest[: turn - 1]:
+        lb.append_many(day)
+    late, *new = rest[turn - 1 : turn + 3]
+    for day in new:
+        lb.append_many(day)
+    _same(lb)
+    whole = Whole(monkeypatch)
+    lb.append_many(late)
+    assert _same(lb, whole) == 0
+
+
+def test_a_corrected_calendar_entry_reads_the_calendar_alone_again(
+    record: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, _rest = record(1)
+    lb.append(**_ahead(0))
+    _same(lb)
+    with lb.index() as idx:
+        old = next(iter(idx.of_kind("event")))
+    payload = {**old["payload"], "raw_id": "moved", "title": "Moved", "supersedes": old["id"]}
+    lb.append(at=old["at"], end=old.get("end"), source=old["source"], kind="event", tier=1, payload=payload)
+    whole = Whole(monkeypatch)
+    assert _same(lb, whole) == 0
+
+
 def _earlier_month(lb: Logbook) -> None:
     with lb.index() as idx:
         line = next(iter(idx.of_kind("message")))

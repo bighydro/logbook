@@ -1,8 +1,9 @@
 """The last real contacts of the whole record, kept between readings (`people_drift.real_contacts` over
-`people.read_whole`'s window, `people_drift._kept`): after every day appended, across a month's end, and
-with a day that arrives after the next one, it names the contact the reading of every line names, for
-every person; a resolution, a retraction, a corrected line or a backfill into a month already kept reads
-the whole record again. On the demo's 45 days from June into July (the Oslo persona, who does not exist)."""
+`people.read_whole`'s window, `people_drift._kept`): after every day appended, across a month's end,
+with a day that arrives after the next one and with a calendar's entries months ahead, it names the
+contact the reading of every line names, for every person; a resolution or a retraction reads the whole
+record again, a corrected line or a backfill into a month already kept its kind. On the demo's 45 days
+from June into July (the Oslo persona, who does not exist)."""
 
 from __future__ import annotations
 
@@ -89,6 +90,45 @@ def test_a_day_that_arrives_after_the_next_one(record: Any) -> None:
         lb.append_many(today)
         lb.append_many(late)
         _same(lb)
+
+
+def _ahead(n: int, day: str = "2026-11-03") -> dict[str, Any]:
+    """A calendar's entry months ahead of the record's other lines, as every live calendar holds."""
+    return {
+        "at": f"{day}T10:00:00Z",
+        "end": f"{day}T11:00:00Z",
+        "source": "ios-calendar",
+        "kind": "event",
+        "tier": 1,
+        "payload": {
+            "schema": "event/v1",
+            "raw_id": f"ahead-{n}",
+            "title": "Harbour board",
+            "all_day": False,
+            "attendees": [
+                {"ref": {"kind": "email", "value": "ola.nordmann@example.org"}, "name": "Ola Nordmann"}
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize("seed", (1, 2))
+def test_with_a_calendar_ahead_the_kept_months_are_still_kept(
+    record: Any, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lb, rest = record(seed)
+    lb.append_many([_ahead(0), _ahead(1, "2026-07-20")])
+    _same(lb)
+    count = Count(monkeypatch)
+    for n, day in enumerate(rest):
+        lb.append_many(day)
+        lb.append(**_ahead(n + 2, "2026-08-09"))
+        report = people.read_whole(lb)
+        assert report is not None
+        count.files.clear()
+        found = people_drift.real_contacts(lb, report)
+        assert count.files and all(f[0] for f in count.files), "no reading of the messages from the first"
+        assert found == people_drift._read(lb, report)
 
 
 def _backfill(lb: Logbook) -> None:

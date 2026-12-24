@@ -27,6 +27,7 @@ import json
 import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -196,6 +197,51 @@ def read_on(idx: Index, held: Mapping[str, Any], files: Mapping[str, str], overl
         if kind in appended and (appended[kind][0] < last or appended[kind][1]):
             return False
     return True
+
+
+SETTLED_DAYS = 7  # a line this late is still read on, whichever month its day is in (`settled_file`)
+
+
+def settled_file(idx: Index, kinds: Iterable[str], ahead: Iterable[str] = ("event",)) -> str:
+    """The month file a reading of `kinds` in file order may be kept through: the last one a line of
+    them is in up to `SETTLED_DAYS` before their newest line. The kinds of `ahead` are written before
+    their day comes (a calendar's entries months from now), so they never say which line is the newest
+    while another kind has one: kept through *their* last file, a reading would stand on a month to
+    come, and every line of today would be one into an earlier file, which reads the record again.
+    The files after it are few and are read each time. Empty when there is none."""
+    kinds, ahead = tuple(kinds), set(ahead)
+    newest = [at for kind in kinds if kind not in ahead and (at := _last_at(idx, kind))] or [
+        at for kind in kinds if (at := _last_at(idx, kind))
+    ]
+    if not newest:
+        return ""
+    before = (date.fromisoformat(max(newest)[:10]) - timedelta(days=SETTLED_DAYS)).isoformat()
+    files = [
+        idx.db.execute(
+            "SELECT file FROM lines WHERE kind = ? AND at < ? ORDER BY at DESC LIMIT 1", (kind, before)
+        ).fetchone()
+        for kind in kinds
+    ]
+    return max((str(f[0]) for f in files if f is not None), default="")
+
+
+def _last_at(idx: Index, kind: str) -> str:
+    found = idx.db.execute("SELECT at FROM lines WHERE kind = ? ORDER BY at DESC LIMIT 1", (kind,)).fetchone()
+    return "" if found is None else str(found[0])
+
+
+def past(file: str) -> str:
+    """The bound just past a month file, by the path's order (`Index.of_kind`'s `files`, whose second
+    bound is left out): `(None, past(f))` is every file through `f`, `(past(f), None)` every one after."""
+    return f"{file} "
+
+
+def unread(idx: Index, held: Mapping[str, Any], kinds: Iterable[str], through: str) -> set[str]:
+    """Which of `kinds`, each kept on its own in file order through the month file `through` (`held`,
+    `read_on`), are read whole again: a line of the kind came since for an earlier file, or one that
+    supersedes another. The other kinds read on."""
+    appended = idx.appended_files(int(held.get("seq") or 0))
+    return {k for k in kinds if k in appended and (appended[k][0] < through or appended[k][1])}
 
 
 def unchanged(idx: Index, held: Mapping[str, Any], first: str, last: str, overlay: Iterable[str]) -> bool:

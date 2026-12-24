@@ -73,6 +73,8 @@ from ..core.assets import IDENTIFIERS, Asset
 from ..core.chain import Line
 from ..core.export import parse_day
 from ..core.flights import Airports
+from ..core.index import Index
+from ..core.index import Place as IndexPlace
 from ..core.places import Place, distance_m
 from ..core.store import RETRACTION, Logbook, retractions, uuid7
 from . import trip_page, world_chart
@@ -100,7 +102,7 @@ READ_KINDS: tuple[str, ...] | None = (
     *JOURNEY_KINDS,
     PHOTO,
 )  # the lines a year's reading parses; the rest from the index
-KEPT_FILE, KEPT_VERSION = "world-years.json", 1  # the years before the window's last (`_Years`)
+KEPT_FILE, KEPT_VERSION = "world-years.json", 2  # the years before the window's last (`_Years`)
 TIER_SETS = {"1": (1,), "1,2": (1, 2), "1,2,3": (1, 2, 3)}
 DEFAULT_TIERS = (1, 2)
 PLACE_ID, ASSET_ID = "place:", "asset:"
@@ -402,12 +404,14 @@ class _Years:
     pages of the same gate and first day: a part read once is taken from there while no line has come
     for the days it reads (its own and the night after) and nothing has been retracted since, under the
     same code, settings and airports (`kept.stamp`); a chain written again under it (SPEC §3.1) keeps
-    nothing. Deleting the file loses nothing: the next page reads every part."""
+    nothing. Beside them the count of the window's lines (`tally`), which a line only adds to. Deleting
+    the file loses nothing: the next page reads every part."""
 
     def __init__(self, lb: Logbook, req: Request, stamp: str, seq: int, head: str) -> None:
         self.lb, self.req, self.stamp, self.seq, self.head = lb, req, stamp, seq, head
         self.parts: dict[str, Any] = {}
         self.touched: set[str] = set()
+        self.counted: dict[str, Any] | None = None  # the window's lines, counted through `counted["seq"]`
 
     @classmethod
     def load(cls, lb: Logbook, req: Request, airports: Airports) -> _Years | None:
@@ -439,6 +443,7 @@ class _Years:
             return years
         years.touched = {str(day) for _kind, day in rows}
         years.parts = dict(held.get("parts") or {})
+        years.counted = held.get("counted")
         return years
 
     def get(self, first: str, last: str) -> _Part | None:
@@ -461,6 +466,42 @@ class _Years:
         if spill < self.req.last:
             self.parts[f"{first}/{last}"] = {"reads": [first, spill], "part": part.to_json()}
 
+    def tally(
+        self, idx: Index, since: str, until: str
+    ) -> tuple[list[tuple[int, str, int]], list[IndexPlace]]:
+        """`Index.window_tally` of the window, through the seq read under: the kept count, with the lines
+        appended since, and those written before whose instant a later `until` has come to; every line of
+        the window when there is none, or one of another window."""
+        held, added = self.counted, []
+        if held is not None and held["since"] == since and str(held["until"]) <= until:
+            seq, before = int(held["seq"]), str(held["until"])
+            added.append(
+                ([(t, k, n) for t, k, n in held["lines"]], [IndexPlace(*row) for row in held["rest"]])
+            )
+            added.append(idx.window_tally(since, until, after_seq=seq, to_seq=self.seq))
+            if before < until:
+                # a stamp's own date is within two days of its local day, whatever its offset
+                day = (date.fromisoformat(before[:10]) - timedelta(days=2)).isoformat()
+                added.append(idx.window_tally(before, until, to_seq=seq, first_day=day))
+        else:
+            added.append(idx.window_tally(since, until, to_seq=self.seq))
+        lines: Counter[tuple[int, str]] = Counter()
+        rest: dict[int, IndexPlace] = {}
+        for counted, others in added:
+            for tier, kind, n in counted:
+                lines[(tier, kind)] += n
+            rest.update((place.seq, place) for place in others)
+        found = [(tier, kind, n) for (tier, kind), n in sorted(lines.items())]
+        places = [rest[seq] for seq in sorted(rest)]
+        self.counted = {
+            "since": since,
+            "until": until,
+            "seq": self.seq,
+            "lines": found,
+            "rest": [list(place) for place in places],
+        }
+        return found, places
+
     def save(self) -> None:
         """The parts at the seq read under; those of a part no longer in the window are left out."""
         wanted = {f"{first}/{last}" for first, last in self.req.chunks}
@@ -474,6 +515,7 @@ class _Years:
                 "seq": self.seq,
                 "head": self.head,
                 "parts": {k: v for k, v in self.parts.items() if k in wanted},
+                "counted": self.counted,
             },
         )
 
@@ -562,10 +604,10 @@ class _Builder:
                 if years is not None and closed:
                     years.put(first, last, part)
             self._add(part)
+        self._read_chapters()
+        self._count(years)
         if years is not None:
             years.save()
-        self._read_chapters()
-        self._count()
 
     def _take(self, rd: reading.Reading) -> _Part:
         """What one reading adds to the page (`_Part`): a function of the lines of its days and the
@@ -719,10 +761,11 @@ class _Builder:
             )
         self.chapters.sort(key=lambda c: (c["t0"], c["id"]))
 
-    def _count(self) -> None:
+    def _count(self, years: _Years | None) -> None:
         """Every line of the window, crossing or held back, from the index's columns."""
+        window = stays.instant_text(self.start), stays.instant_text(self.end)
         with self.lb.index() as idx:
-            counted, found = idx.window_tally(stays.instant_text(self.start), stays.instant_text(self.end))
+            counted, found = idx.window_tally(*window) if years is None else years.tally(idx, *window)
         seen = self.req.seen
         for tier, kind, n in counted:  # plainly inside the window
             if kind == RETRACTION or (seen is not None and tier not in seen):
