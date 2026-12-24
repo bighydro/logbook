@@ -1088,6 +1088,20 @@ def timeline_summary(data: Mapping[str, Any], photos: Mapping[str, str]) -> str:
     return DOT.join(parts)
 
 
+def clock_summary(rows: Sequence[Mapping[str, Any]]) -> str:
+    """`2 events · 1 note · 5 photos · 3 messages`: a day read by the clock (`day.by_the_clock`) in
+    counts, its flights and named lines first, then the photos and messages."""
+    counted: dict[str, int] = {}
+    for row in rows:
+        kind = "flight" if "flight" in row else str(row["item"]["kind"]) if "item" in row else None
+        if kind is not None:
+            counted[kind] = counted.get(kind, 0) + 1
+    for kind in ("photo", "message"):
+        if n := sum(len(row["lines"]) for row in rows if row.get("kind") == kind):
+            counted[kind] = n
+    return DOT.join(f"{n:,} mail" if kind == "mail" else _plural(n, kind) for kind, n in counted.items())
+
+
 # -- the morning's plan: the task tool, who you'll see, the week's proposal ------------------------------
 
 

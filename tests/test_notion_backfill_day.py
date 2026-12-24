@@ -56,8 +56,8 @@ def test_day_prints_a_backfilled_row_once(
     out = _run(capsys, "day", DAY)
     for title in (*TITLES.values(), SHELVES_TITLE):
         assert out.count(f"event  {title}\n") == 1, f"{title}: one row, not two\n{out}"
-    assert "  09:00  event  Engine noise\n" in out and "×" not in out, "one source, so no ×N sources"
-    assert "  13:00  event  Garden shelves\n" in out, "the row at its own line, the one the sync wrote"
+    assert "  09:00        event  Engine noise\n" in out and "×" not in out, "one source, so no ×N sources"
+    assert "  13:00        event  Garden shelves\n" in out, "the row at its own line, the one the sync wrote"
     assert "notion 11 lines" in out, "every line still counted under sources"
 
 

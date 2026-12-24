@@ -134,7 +134,8 @@ are as they always were.
    is listed, your goal, review and chapter rows among them.
 3. **Unplaced** — the day's events, transcripts, notes, mail and calls that fall inside no stay or
    move: what the calendar planned where the track has nothing, or what happened while the tracker
-   was silent.
+   was silent. A day no stay or move places at all [reads by the clock](#a-day-without-a-place)
+   instead, and has no such section.
    Then **Stories about this day** (RFC 0028, a draft): the `story/v1` lines standing whose
    `refers_to` covers the date — a told year, month, day or decade — each as `show` prints it
    (`📖 refers to 1961 — told by Ola Nordmann to Kari Nordmann`) with the teller's confidence and
@@ -482,6 +483,32 @@ once) in the record:
 The gap is a row, said so; the lunch is unplaced rather than attached to it, because the track
 says nothing about where the owner was; the all-day entry proposes its attendee at every stay and
 confirms Kari at none.
+
+## A day without a place
+
+A record that holds a calendar and photos and no location, as a first import often does, has no stay
+or move to hang the day on. The Day then says so and reads in the order of the clock:
+
+```
+2026-06-17  Wednesday · unsigned
+  night before  not recorded
+  night after   not recorded
+  country       unknown
+
+  timeline      no place known for the day; by the clock
+  09:00–09:30  event  Standup
+  12:00–13:00  event  Kiln review
+  12:10–12:40  messages 2
+  14:05–14:55  photos 3
+  15:02        photo  1
+  21:30        note   A long walk home
+```
+
+Events, transcripts, notes, mail and calls are named, a flight keeps its row, and photos and messages
+are counted, one row per hour of the clock that has any, from the first to the last in it. The Day page
+of `logbook serve` shows the same list, with each hour's photos under its row. Nothing is guessed: no
+row gets a place, and `--json` is unchanged, an empty `timeline` with the lines under `unplaced`. A day
+with a single stay or move, or a gap in the track, reads as every other Day does.
 
 ## Aboard an asset
 
