@@ -21,10 +21,11 @@ Make the key in Immich → Account settings → API keys, with only the permissi
 |---|---|
 | `asset.read` | `logbook sync immich` (the walk, `POST /api/search/metadata`) and `setup places review --ask-photos` (`GET /api/assets/{id}`) |
 | `asset.view` | `logbook import attachments immich-previews` (`GET /api/assets/{id}/thumbnail?size=preview`) |
+| `album.read` | `logbook import attachments immich-marks` (`GET /api/albums`), which writes only with a second key ([RFC 0051](../rfcs/0051-photo-review.md)) |
 | `asset.statistics` | optional: lets `sync` say `x of N` before the first walk |
 
-Never `asset.download` (the original) or anything that writes: nothing here asks for an original or
-changes your library.
+Never `asset.download` (the original) or anything that writes: nothing here asks for an original, and this
+key changes nothing in your library. Only `immich-marks --write` does, with a key of its own.
 
 ## Previews: seeing the photo on the Day page
 

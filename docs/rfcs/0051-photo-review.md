@@ -30,6 +30,20 @@ Signing the journey (RFC 0034 amendment 6) comes after, since the words are line
 10. **The page opens no socket** (RFC 0049 rule 5). A photo without pixels here is counted, with the command that fetches the stretch's previews.
 11. **The owner's page only.** Not through a tier gate, not in an export.
 
+## Amendment, 2026-12-24: the photo library
+
+The review ends in a curated photo library, not in ten photos. The marks are the library's own.
+
+12. **Two marks, each without the other.** A *favourite* in the library is a photo the owner would show to anyone. An *album* is one trip or one theme. The record holds the story, the words and the lessons, and no line for a mark made this way.
+13. **No limit.** Ten moments are suggested first and more for the asking, day by day. A day's own page shows every photo of it, the ones set aside at its foot.
+14. **Chosen once.** A mark made on the page waits (`state/photo-library.json`) until `import attachments immich-marks FIRST LAST --write` tells the library. A mark made in the library shows here once it is asked again. A mark that waits wins until it is told, then the library's word stands.
+15. **What is marked already is the start.** A star, a favourite and a photo in another album of the owner's are proposed for the trip's album and never put there by themselves.
+16. **Nothing is deleted.** The pass can set or take off a favourite, make an album and put photos in it. It has no request that deletes, and none that takes a photo out of an album: the owner does that in the library. It fills no shared album.
+17. **Its own key.** Writing needs a second key that holds `asset.update`, `album.create` and `albumAsset.create` and nothing else, and the pass refuses any other. `asset.update` allows more than a favourite and Immich has nothing narrower, so the pass sends `isFavorite` and no other field.
+18. **Logged.** Each change is written to `state/photo-library-log.jsonl` before it is asked for and after it is answered, with what the mark was.
+
+Without a shelf for the days (`--album NAME` makes one) the review is as above, and *Keep* is a star.
+
 ## Example (synthetic)
 
 ```json
