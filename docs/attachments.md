@@ -9,7 +9,8 @@ fails because a file is missing. It lists the missing ones and hashes the presen
 names, a sealed one with the identity ([When verify fails](recovery.md#the-files-the-lines-name)).
 
 Four commands tend it. Only `immich-previews` appends a line: one beside each photo it fetches a
-preview for.
+preview for. A fifth under the same name, `immich-marks`, leaves the store alone: it carries the photo
+review's marks to and from an album in your Immich ([the photo review](rfcs/0051-photo-review.md)).
 
 ```bash
 logbook import attachments import-backup <backup> --only whatsapp,imessage,photos            # fill it from the phone
