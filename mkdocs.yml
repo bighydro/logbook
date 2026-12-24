@@ -171,6 +171,7 @@ nav:
       - "Screen Time": adapters/screentime.md
       - "Immich: your photo server, and previews": adapters/immich.md
       - "Apple Photos: albums, favourites, faces": adapters/photos.md
+      - "A folder of photos": adapters/photo-folder.md
       - "Weather": adapters/weather.md
       - "Health: Apple Health, Withings, MyFitnessPal": adapters/health.md
       - "Apple Wallet: boarding passes and tickets": adapters/wallet.md

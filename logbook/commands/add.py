@@ -51,13 +51,14 @@ def _add_file(
     dry_run: bool = False,
     quiet: bool = False,
     shown: str | None = None,
+    met: bool = False,
 ) -> bool:
     """Append one file through the adapter that recognises it. False when nothing does, said unless
     `quiet` (a file met while walking a folder is counted, not named) and under `shown` (the path
-    as the walk prints it) when given."""
+    as the walk prints it) when given. `met`: the walk came upon `p`, the owner did not name it."""
     from ..contrib import adapters
 
-    adapter = adapters.find(p)
+    adapter = adapters.find(p, named_by_owner=not met)
     if adapter is not None:
         _append_with(lb, adapter, p, options, dry_run=dry_run)
         return True
@@ -109,7 +110,21 @@ def _add_folder(
         if not verbose:
             text += " (--verbose names them)"
     print(text)
+    _say_pictures(top, unread)
     return imported
+
+
+def _say_pictures(top: Path, unread: list[Path]) -> None:
+    """The way to read the pictures a walk left: a folder that holds other files too is not taken for
+    a folder of photos unasked (`photo_folder.sniff`)."""
+    from ..contrib.adapters import photo_folder
+
+    n = sum(photo_folder.is_media(f) for f in unread)
+    if n:
+        print(
+            f"  {n:,} of them {'are photos or videos' if n != 1 else 'is a photo or a video'}:"
+            f' `logbook add {photo_folder.NAME} "{top}"` reads the pictures in a folder like this one'
+        )
 
 
 def _walk(
@@ -126,8 +141,9 @@ def _walk(
 ) -> None:
     from ..contrib import adapters
 
-    adapter = adapters.find(folder)
-    if adapter is not None and _add_file(lb, folder, given, dry_run=dry_run):
+    met = folder != top
+    adapter = adapters.find(folder, named_by_owner=not met)
+    if adapter is not None and _add_file(lb, folder, given, dry_run=dry_run, met=met):
         imported.append(folder)
         read.append(folder)
     for entry in sorted(folder.iterdir()):
@@ -139,7 +155,7 @@ def _walk(
             _walk(lb, top, entry, depth + 1, given, dry_run, verbose, imported, read, unread)
         elif entry.is_file() and adapter is None:
             shown = entry.relative_to(top).as_posix()
-            if _add_file(lb, entry, given, dry_run=dry_run, quiet=not verbose, shown=shown):
+            if _add_file(lb, entry, given, dry_run=dry_run, quiet=not verbose, shown=shown, met=True):
                 imported.append(entry)
                 if folder not in read:
                     read.append(folder)
@@ -300,6 +316,10 @@ def _append_with(
     _report_skipped(counts)
     for text in report:
         print(f"  {text}")
+    if left[0] and hasattr(adapter, "LEFT_HINT"):
+        print(f"  {adapter.LEFT_HINT}")
+    # files the adapter passed over are in no line, so nothing above has counted them
+    left[0] += sum(counts.get(key, 0) for key in getattr(adapter, "LEFT_COUNTS", ()))
     if marked is not None:
         _keepers_of_import(lb, adapter.NAME, marked, counts)
     # an import that picked up where an earlier one stopped saw only the rest of the files the lines name
@@ -541,7 +561,8 @@ def add_arguments(sub: Subparsers) -> None:
         action="store_const",
         const=True,
         default=None,
-        help="mail, keep: store attachments under attachments/ (default: reference them by digest only)",
+        help="mail, keep, photo-folder: store attachments, or the pictures, under attachments/"
+        " (default: reference them by digest only)",
     )
     s.add_argument("--only-labels", metavar="A,B", help="mail: keep only messages with any of these labels")
     s.add_argument("--skip-labels", metavar="A,B", help="mail: drop messages with any of these labels")

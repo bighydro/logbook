@@ -197,6 +197,7 @@ BUILT_IN = (  # generated from pyproject.toml by scripts/adapter_registry.py; ne
     "apple_music",
     "screentime",
     "weather",
+    "photo_folder",
 )
 
 
@@ -290,9 +291,15 @@ def live_adapters() -> list[LiveAdapter]:
     return [a for a in all_adapters() if isinstance(a, LiveAdapter)]
 
 
-def find(path: Path) -> Adapter | None:
-    """The first registered file adapter that recognises `path`, or None."""
-    return next((a for a in file_adapters() if a.sniff(Path(path))), None)
+def find(path: Path, named_by_owner: bool = False) -> Adapter | None:
+    """The first registered file adapter that recognises `path`, or None. An adapter marked `GIVEN_ONLY`
+    (`photo-folder`: any folder of pictures) is asked only when the owner named this very path
+    (`named_by_owner`), never for one met while walking a folder: an export's own pictures are not it. It is
+    asked last, after every other adapter, a third party's too."""
+    known = file_adapters()
+    last = [a for a in known if getattr(a, "GIVEN_ONLY", False)]
+    asked = [a for a in known if a not in last] + (last if named_by_owner else [])
+    return next((a for a in asked if a.sniff(Path(path))), None)
 
 
 TAKEOUT = (
