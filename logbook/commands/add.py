@@ -9,7 +9,7 @@ import json
 import os
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -249,7 +249,7 @@ def _append_with(
     if _takes(adapter, "agents"):
         options["agents"] = _agents(lb, "add")
     if _takes(adapter, "bridged"):  # an export of chats Beeper may have brought already (`linkedin`)
-        options["bridged"] = _bridged(lb)
+        options["bridged"] = _bridged(lb, getattr(adapter, "HELD_SOURCES", ()))
     if _takes(adapter, "owner_emails"):
         owner_emails = lb.meta.get("owner_emails") or []
         options["owner_emails"] = owner_emails
@@ -429,10 +429,11 @@ def _resolved(lb: Logbook) -> dict[Ref, str]:
     return {ref: identity.entity for ref, identity in found.items() if identity.entity}
 
 
-def _bridged(lb: Logbook) -> Callable[[str, str, str], list[dict[str, Any]]]:
+def _bridged(lb: Logbook, sources: Sequence[str] = ()) -> Callable[[str, str, str], list[dict[str, Any]]]:
     """For a file adapter whose `run` takes `bridged`: the record's message lines of one network between
     two local days that Beeper brought, live (`beeper-<network>`) or from the phone's cache (`beeper`, the
-    network under `extra`), read through the index. A sealed line that does not open raises `Unreadable`:
+    network under `extra`), and those of the readers it names besides (`HELD_SOURCES`: a phone backup's
+    `whatsapp`), read through the index. A sealed line that does not open raises `Unreadable`:
     what it says cannot be compared, and the export would be written beside it."""
 
     def bridged(network: str, first: str, last: str) -> list[dict[str, Any]]:
@@ -441,12 +442,17 @@ def _bridged(lb: Logbook) -> Callable[[str, str, str], list[dict[str, Any]]]:
         with lb.index() as idx:
             live = idx.of_source("message", f"beeper-{network}", first, last)
             phone = idx.of_source("message", "beeper", first, last)
-        if any(is_sealed(line) for line in (*live, *phone)):
+            others = [ln for source in sources for ln in idx.of_source("message", source, first, last)]
+        if any(is_sealed(line) for line in (*live, *phone, *others)):
             raise adapters.Unreadable(
-                "the record's Beeper messages are sealed and its identity is not here, so a message it"
-                " already holds cannot be told: pass --identity-file; nothing read"
+                "the record's messages of this network are sealed and its identity is not here, so a message"
+                " it already holds cannot be told: pass --identity-file; nothing read"
             )
-        return [*live, *(ln for ln in phone if (ln["payload"].get("extra") or {}).get("network") == network)]
+        return [
+            *live,
+            *others,
+            *(ln for ln in phone if (ln["payload"].get("extra") or {}).get("network") == network),
+        ]
 
     return bridged
 
@@ -561,8 +567,14 @@ def add_arguments(sub: Subparsers) -> None:
         action="store_const",
         const=True,
         default=None,
-        help="mail, keep, photo-folder: store attachments, or the pictures, under attachments/"
-        " (default: reference them by digest only)",
+        help="mail, keep, photo-folder, whatsapp-export: store attachments, or the media, under"
+        " attachments/ (default: reference them by digest only)",
+    )
+    s.add_argument("--me", metavar="NAME", help="whatsapp-export: which of the chat's people is you")
+    s.add_argument(
+        "--date-order",
+        choices=("dmy", "mdy", "ymd"),
+        help="whatsapp-export: how the chat writes its dates, when the file fits more than one way",
     )
     s.add_argument("--only-labels", metavar="A,B", help="mail: keep only messages with any of these labels")
     s.add_argument("--skip-labels", metavar="A,B", help="mail: drop messages with any of these labels")
@@ -669,6 +681,8 @@ def _add(a: argparse.Namespace) -> None:
         "skip_labels": _csv(a.skip_labels),
         "restart": True if a.restart else None,
         "public": a.public,
+        "me": a.me,
+        "date_order": a.date_order,
         "asset": a.asset,
         "routes": Path(a.routes).expanduser() if a.routes else None,
         "explain_skips": True if a.explain_skips else None,

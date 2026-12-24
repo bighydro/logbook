@@ -197,6 +197,7 @@ BUILT_IN = (  # generated from pyproject.toml by scripts/adapter_registry.py; ne
     "apple_music",
     "screentime",
     "weather",
+    "whatsapp_export",
     "photo_folder",
 )
 
