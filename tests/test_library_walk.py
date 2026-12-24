@@ -62,6 +62,7 @@ DETAILS = (
     ("/journeys/A/B", serve.JOURNEY_PATH),
     ("/journeys/A/B/relive", serve.RELIVE_PATH),
     ("/journeys/A/B/sign", serve.SIGN_PAGE_PATH),
+    ("/journeys/A/B/photos", serve.PHOTOS_PAGE_PATH),
     ("/people/ID", serve.PERSON_PATH),
     ("/people/ID/journeys", serve.PERSON_JOURNEYS_PATH),
     ("/people/ID/book", serve.BOOK_PATH),
@@ -90,6 +91,8 @@ ROUTES = frozenset(
         "/journeys/A/B",
         "/journeys/A/B/sign",
         "/journeys/A/B/relive",
+        "/journeys/A/B/photos",
+        "/journeys/photos/of",
         "/videos/label",
         "/relive/cut",
         "/people",
@@ -332,6 +335,11 @@ def _acts(years: Logbook, manifest: Logbook, shelf_of_ideas: Logbook) -> list[Ac
         ),
         Act(site, serve.REVIEW_PATH, {"id": clusters[1], "page": "1", "name": "", "act": "reject"}),
         Act(site, serve.NAME_PATH, {"id": BERGEN_WINTER, "name": "The Bergen winter"}),
+        Act(  # a journey's photo review: what it taught
+            site,
+            serve.JOURNEY_PHOTOS_PATH,
+            {"back": f"/journeys/{first}/{last}/photos", "text": "Go in winter.", "act": "learn"},
+        ),
         Act(site, serve.PEOPLE_REVIEW_PATH, {"id": person.id, "year": "2025", "act": "merge"}),
         Act(site, serve.PEOPLE_REVIEW_PATH, {"id": person.id, "year": "2025", "act": "reject"}),
         Act(

@@ -429,6 +429,10 @@ AFTER_THE_TABLE = (
     "/people/0a1b/book",  # the friendship book: a page of its own, never an old address
     "/journeys/2022-01-03/2022-03-31/sign",  # a journey's signing page: never an old address
     "/journeys/sign",  # and its form
+    "/journeys/2022-01-03/2022-03-31/photos",  # a journey's photo review, its JSON, its form, other days
+    "/journeys/2022-01-03/2022-03-31/photos.json",
+    "/journeys/photos",
+    "/journeys/photos/of",
     "/places/0a1b",
     "/shelves",
     "/timeline",

@@ -106,6 +106,11 @@ def preview_of(lb: Logbook, line: Line) -> Line | None:
         return None if taken.fetchone() is not None else found
 
 
+def refers(line: Line) -> bool:
+    """Whether a photo line names pixels of its own in the store, the file itself not looked at."""
+    return next(_references(line), None) is not None
+
+
 def _references(line: Line) -> Iterator[Stored]:
     """The §1.1 references of a photo line to the store, in a type every browser draws."""
     if line.get("kind") != KIND:

@@ -171,7 +171,7 @@ def people_by_month(
             continue
         month = local_date(str(keeper["at"]), tz, start)[:7]  # under the record's day_start (RFC 0036)
         lane = str(payload.get("lane") or "")
-        for person, name in _on_photo(photo, identities):
+        for person, name in on_photo(photo, identities):
             key = (month, person, "" if person else name.casefold())
             row = rows.setdefault(
                 key,
@@ -194,7 +194,7 @@ def people_by_month(
     return sorted(rows.values(), key=lambda r: (r["month"], -r["keepers"], r["name"].casefold()))
 
 
-def _on_photo(photo: Line, identities: Mapping[Ref, Identity]) -> list[tuple[str | None, str]]:
+def on_photo(photo: Line, identities: Mapping[Ref, Identity]) -> list[tuple[str | None, str]]:
     """(person, name) for everyone a photo line names, each once: the ids under `people`, through
     the library's `provider_id`, then the names under `extra.faces`; a name that resolves to a
     person an id already named adds nothing, one that resolves to nobody is itself."""

@@ -97,6 +97,7 @@ nav:
       - "0037 Entities: orgs, ideas, places and assets (draft)": rfcs/0037-entities.md
       - "0038 Speakers: who spoke, and who they are (draft)": rfcs/0038-speakers.md
       - "0040 Videos: a recording file, its scenes, the owner's attribution (draft)": rfcs/0040-videos.md
+      - "0051 The photo review of a journey (draft)": rfcs/0051-photo-review.md
   - Letters:
       - "Why I built it (2026-10-12)": letters/2026-10-12-why-i-built-it.md
       - "The freeze (2026-10-04)": letters/2026-10-04-the-freeze.md

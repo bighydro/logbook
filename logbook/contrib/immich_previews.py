@@ -11,7 +11,8 @@ never rewritten. The Library reads the preview line as it reads every line, from
 opens a socket (`day_photos`).
 
 **Which photos.** The standing (not retracted, not superseded) `photo` lines of source `immich` whose
-library is `immich` and that carry an asset id, from the local day `--since` on when given. A photo whose
+library is `immich` and that carry an asset id, from the local day `--since` on and to the local day
+`--until` when given (one trip's). A photo whose
 pixels the store holds already, by a reference of its own or by a preview standing beside it whose file is
 there, is **already stored**. One whose preview the owner retracted is **retracted** and never fetched
 again (RFC 0049 rule 3). A sealed line this machine cannot open is **sealed** and passed over. The rest are
@@ -99,7 +100,7 @@ class Tally:
         }
 
 
-def candidates(lb: Logbook, since: str | None, tally: Tally) -> list[Photo]:
+def candidates(lb: Logbook, since: str | None, tally: Tally, until: str | None = None) -> list[Photo]:
     """The Immich photo lines without pixels in the store, oldest first; every other one counted in
     `tally`. Through the index: the photo lines, the retractions, the superseded, and each photo's
     preview by its `(source, raw_id)`, a batch at a time."""
@@ -108,7 +109,7 @@ def candidates(lb: Logbook, since: str | None, tally: Tally) -> list[Photo]:
         superseded = idx.superseded(day_photos.KIND)
         found = [
             line
-            for line in idx.by_kind(day_photos.KIND, since, None)
+            for line in idx.by_kind(day_photos.KIND, since, until)
             if line.get("source") == immich.NAME
             and str(line["id"]) not in retracted
             and str(line["id"]) not in superseded
@@ -156,10 +157,11 @@ def run(
     since: str | None = None,
     dry_run: bool = False,
     say: Callable[[str], None] = lambda text: None,
+    until: str | None = None,
 ) -> Tally:
     """The pass (the module docstring): counts in a `Tally`. `config` may be None on a dry run."""
     tally = Tally()
-    todo = candidates(lb, since, tally)
+    todo = candidates(lb, since, tally, until)
     if dry_run or not todo:
         return tally
     assert config is not None

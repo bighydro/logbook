@@ -121,6 +121,7 @@ HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
 # pixels from the attachment store (cheap, and not a page); the labelling game, whose queue an answer moves,
 # and a video's file; a cut, whose tiers are the asker's (`relive_cut.gate`)
 LIVE_PREFIXES = ("/photo/", "/videos/", "/relive/cut")
+LIVE_REVIEW = re.compile(r"^/journeys/[0-9-]{10}/[0-9-]{10}/photos(?:\.json)?$")  # an answer moves it
 LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
 NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins
@@ -698,8 +699,8 @@ def _link_lock(lock: Path, data: bytes) -> None:
 def live(path: str, today: str) -> bool:
     """Whether the server renders `path` always, never from the build: today's Day (its shape moves
     with the clock), `/today` (a redirect to it), the gear and its build page (they say how the build
-    stands now) and a photo's pixels."""
-    if path in LIVE_PAGES or path.startswith(LIVE_PREFIXES):
+    stands now), a photo's pixels and a journey's photo review."""
+    if path in LIVE_PAGES or path.startswith(LIVE_PREFIXES) or LIVE_REVIEW.match(path):
         return True
     return path == f"/day/{today}"
 
@@ -710,6 +711,7 @@ FORM_PAGES = {
     "/places/review": ("/places",),
     "/journeys/name": ("/journeys",),
     "/journeys/sign": ("/journeys",),
+    "/journeys/photos": ("/journeys",),
     "/people/review": ("/people",),
     "/manifest/review": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),
     "/manifest/status": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),

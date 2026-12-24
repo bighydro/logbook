@@ -14,7 +14,7 @@ preview for.
 ```bash
 logbook import attachments import-backup <backup> --only whatsapp,imessage,photos            # fill it from the phone
 logbook import attachments import-backup <backup> --only photos --since 2026-01-01 --dry-run  # what it would store
-logbook import attachments immich-previews [--since 2026-01-01] [--dry-run]                  # Immich photos' previews
+logbook import attachments immich-previews [--since 2026-01-01] [--until 2026-01-31] [--dry-run]  # Immich photos' previews
 logbook import attachments status                                                           # referenced, present, missing
 logbook import attachments verify                                                           # every file against its name
 ```
@@ -132,7 +132,7 @@ never fetches, showed every Immich photo as a file name. This pass, run where th
 asks the owner's own Immich for one **preview** of each Immich photo line whose pixels the store lacks
 (`GET /api/assets/{id}/thumbnail?size=preview`, Immich's downscaled JPEG; never the original), under the
 key `sync immich` uses, which needs `asset.view` as well as `asset.read`; one request at a time, at most
-four a second. For each:
+four a second. `--since` and `--until` keep it to some days, one trip's for example. For each:
 
 - the bytes are stored under their digest, write-once, sealed when the photo's tier is (RFC 0029 §7),
   **before** anything names them;

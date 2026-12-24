@@ -49,6 +49,12 @@ by this rule and never by guessing:
   original file name, the EXIF capture time) and every library keeps them; one second absorbs the
   libraries' rounding (Immich drops sub-seconds, Photos keeps them). Width, height and `content_hash`,
   when both lines have them, MUST agree or the lines are not folded.
+- *Amended 2026-12-23 (a reader's rule; no line changes).* Between two **different** libraries the
+  extension, the width and the height MAY differ: a library turns a photo's pixels, or keeps a converted
+  or smaller copy, and reports that file's own size. The names are then compared without their extension,
+  and `media` and `content_hash`, when both lines have them, MUST agree. Within one library the rule above
+  stands as written. The photo review of a journey ([RFC 0051](../docs/rfcs/0051-photo-review.md)) is the
+  first reader that folds so.
 - The fold is a **union**: a favourite in either library is a favourite; `albums` is the union of
   both lists; `people` stays per library (person ids are the library's, `p_17` means nothing to another
   library) under the line's own `source`; a `provenance` the libraries disagree on is shown from the
