@@ -1686,8 +1686,10 @@ class Index:
         self.db.execute("DELETE FROM batch")
         self.db.executemany("INSERT INTO batch VALUES (?, ?, ?)", (self._forms(*key) for key in keys))
         found = self.db.execute(
-            "SELECT b.source, b.raw_id, l.file, l.offset FROM lines l"
-            " JOIN batch b ON b.source = l.source AND (l.raw_id = b.raw_id OR l.raw_id = b.blinded)"
+            # CROSS JOIN: the batch is the outer loop, each key a search of (source, raw_id). Left to choose,
+            # SQLite walks every line in seq order and the whole batch under each
+            "SELECT b.source, b.raw_id, l.file, l.offset FROM batch b"
+            " CROSS JOIN lines l ON l.source = b.source AND (l.raw_id = b.raw_id OR l.raw_id = b.blinded)"
             " ORDER BY l.seq"
         ).fetchall()
         self.db.execute("DELETE FROM batch")

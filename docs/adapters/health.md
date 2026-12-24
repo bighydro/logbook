@@ -8,6 +8,7 @@ stats --health`, `rollup health` and the Day sum the lines up.
 
 ```bash
 logbook import backup ~/backup --only health,withings,myfitnesspal   # the apps' own stores, from an iPhone backup
+logbook add ~/Downloads/export.zip                             # the Health app's own export, no backup needed
 logbook add withings ~/Downloads/data_KN_1718000000             # the Withings data export, the folder as unzipped
 logbook add withings ~/Downloads/data_KN_1718000000/weight.csv  # or one of its files
 logbook add myfitnesspal ~/Downloads/Nutrition-Summary-2026-06-08-to-2026-06-14.csv
@@ -16,7 +17,7 @@ logbook add withings ~/Downloads/data_KN_1718000000 --dry-run   # what would be 
 
 | Source | What it reads | What it writes |
 |---|---|---|
-| `apple-health` | `healthdb_secure.sqlite` from an encrypted iPhone backup | steps, distance, energy and flights in quarter-hour buckets per device; heart rate capped at one reading a minute; resting heart rate, HRV, weight; sleep stages and workouts as spans |
+| `apple-health` | `healthdb_secure.sqlite` from an encrypted iPhone backup, **or the Health app's own export** (below) | steps, distance, energy and flights in quarter-hour buckets per device; heart rate capped at one reading a minute; resting heart rate, HRV, weight; sleep stages and workouts as spans |
 | `withings` | the app's per-profile stores from a backup, **or the account's data export** (below) | weight and body composition, one line per quantity; heart rate; from the export also sleep, steps, distance, calories and workouts |
 | `myfitnesspal` | the app's `maindb.sqlite` from a backup, **or the account's CSV export** (below) | logged foods or meals as `energy_intake` in kcal; from the store also weights and exercise |
 | `google-takeout-fit` | the `Fit/` folder of a Google Takeout ([page](takeout-fit.md)) | steps and distance in quarter-hour buckets per device, or per day where only the daily sheet has them; heart rate capped at one reading a minute; weight and body fat; sleep stages and workouts as spans; `source` is `google-takeout` |
@@ -26,6 +27,38 @@ have the tables. Google Fit comes only as a Takeout folder and has its own page;
 and a watch feeding Apple Health count the same quarter hour twice, and the record keeps both lines,
 each under its source and device (rule 5), for a reader to choose between. This page is about the exports, which hold the whole history where a phone keeps
 weeks, and about what happens when a later export changes a number.
+
+## The Health app's export
+
+On the iPhone: *Health → your picture, top right → Export All Health Data*. The phone makes a zip,
+which can take some minutes, and offers to send it: AirDrop it or save it to Files. `logbook add <zip>`
+recognises it, as it does the unzipped folder or the XML in it, whatever the phone's language calls them.
+
+| In the export | Lines |
+|---|---|
+| steps, walking and running distance, active and resting energy, flights | quarter-hour buckets per device, as from a backup |
+| heart rate | the first reading of each minute per device; the rest counted |
+| resting heart rate, HRV, weight, body fat, BMI, VO2 max | one line each |
+| sleep | one span per stage |
+| workouts | one span each, with the activity, energy and distance under `extra` |
+| every other type | counted, `of a kind not read yet` |
+| workout routes, electrocardiograms | counted, not read |
+| birth date, sex, blood type; the rings' daily totals; `export_cda.xml` | not read |
+
+- **Units.** The export uses the units the phone shows. Pounds, miles and kilojoules become the profile's
+  kilograms, metres and kilocalories; for a sample that is a line of its own, the value as exported is
+  under `extra.original`.
+- **The last quarter hour.** One that was not over when the export was made is left for the next export,
+  since a bucket is written once.
+- **A later export** adds what is new. A sample deleted in Health since then stays in the record.
+- **Beside a backup.** A record that has Health from an iPhone backup and then from an export, or the
+  other way round, holds each sample once: the same type, time, value and device is left out and counted.
+- **Keep the export** when `add` says so: it has more than the lines, such as the workout routes.
+- **Time zones.** The export writes every time with the phone's offset on the day of the export. The
+  instant is right; `tz` is the sample's own zone where Health kept one, else the record's.
+
+An export of ten years can be some gigabytes unzipped. It is read as a stream, but the lines are gathered
+before the first is written; a file that is cut off is refused with nothing written.
 
 ## The Withings data export
 

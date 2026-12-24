@@ -250,6 +250,8 @@ def _append_with(
         options["agents"] = _agents(lb, "add")
     if _takes(adapter, "bridged"):  # an export of chats Beeper may have brought already (`linkedin`)
         options["bridged"] = _bridged(lb, getattr(adapter, "HELD_SOURCES", ()))
+    if _takes(adapter, "samples_held"):  # samples a phone backup may have brought (`apple-health`)
+        options["samples_held"] = _samples_held(lb, adapter.NAME)
     if _takes(adapter, "owner_emails"):
         owner_emails = lb.meta.get("owner_emails") or []
         options["owner_emails"] = owner_emails
@@ -457,6 +459,26 @@ def _bridged(lb: Logbook, sources: Sequence[str] = ()) -> Callable[[str, str, st
     return bridged
 
 
+def _samples_held(lb: Logbook, source: str) -> Callable[[str, str], list[dict[str, Any]]]:
+    """For a file adapter whose `run` takes `samples_held`: the record's health lines of its own source
+    between two local days, through the index. Sealed ones that do not open raise `Unreadable`, as in
+    `_bridged`."""
+
+    def held(first: str, last: str) -> list[dict[str, Any]]:
+        from ..contrib import adapters
+
+        with lb.index() as idx:
+            lines = idx.of_source("health", source, first, last)
+        if any(is_sealed(line) for line in lines):
+            raise adapters.Unreadable(
+                "the record's health lines are sealed and its identity is not here, so a sample it already"
+                " holds cannot be told: pass --identity-file"
+            )
+        return lines
+
+    return held
+
+
 def _counted(drafts: Iterable[dict[str, Any]], tally: list[int]) -> Iterator[dict[str, Any]]:
     """`drafts` as they pass, counting them in `tally[0]`: the lines offered to the record."""
     for draft in drafts:
@@ -513,7 +535,7 @@ def _jsonl(p: Path) -> Iterator[dict[str, Any]]:
                 yield json.loads(line)
 
 
-PATH_SUFFIXES = (".json", ".jsonl", ".geojson", ".zip", ".csv", ".txt")
+PATH_SUFFIXES = (".json", ".jsonl", ".geojson", ".zip", ".csv", ".txt", ".xml")
 
 
 def looks_like_path(arg: str) -> bool:
