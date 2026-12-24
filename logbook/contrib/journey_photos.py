@@ -1,10 +1,10 @@
 """The photo review of a journey: `/journeys/FIRST/LAST/photos`, its JSON twin at `photos.json`.
 
 A trip's hundreds of photos become a story in five steps, two of them the owner's: the photos are
-gathered, sorted into moments, and about `MOST` of them suggested; the owner **chooses** (*Keep*, *Not
-this one*) and **tells** (a sentence on a photo, what the trip taught them). FIRST and LAST are a
-journey's bounds or any two days, so a trip the record runs together with the next one, or a year away,
-is reviewed a stretch at a time.
+gathered, sorted into moments, and `MOST` of them suggested first, more for the asking; the owner
+**chooses** (*Keep*, *Not this one*) and **tells** (a sentence on a photo, what the trip taught them).
+FIRST and LAST are a journey's bounds or any two days, so a trip the record runs together with the next
+one, or a year away, is reviewed a stretch at a time.
 
 **One photo, once.** The same photo reaches the record from more than one library: lines with the same
 file name and instants at most a second apart are one photo (RFC 0002's merge rule, as amended). Two
@@ -26,6 +26,16 @@ so `OPEN` others of the moment, from other bursts first, stand beside each sugge
 machine can draw is suggested. *Not this one* offers another of the moment; after `ASKED` of them the
 moment gives way.
 
+**No limit.** The suggestions go on for as long as a moment has a photo to offer, and each day's own page
+(`?day=`) shows every photo of it, moment by moment, the ones set aside at its foot.
+
+**With an album** (`photo_library`, a shelf for these days) the marks are the photo library's own, two of
+them and each without the other: *In the album*, this trip's, and *Favourite*, one to show to anyone. The
+page shows them as the library last said, with the owner's marks not told yet, and opens no socket:
+`immich_marks` tells it. A photo starred, a favourite, or in another of the owner's albums is where the
+choice starts (*Already marked*), and stands first in its moment. The story is the album. Without a shelf
+*Keep* is all there is, as below.
+
 **What is written.** *Keep* is the photo's star (`stars.star`, a `memory` keeper), *Take it out* the
 star taken back, and *Not this one* the photo review's bookkeeping (`day_photos.pass_over`). The owner's words
 are `note/v1` lines through `notes.write` (tier 2, `manual`), never the star's note, which travels at the
@@ -40,7 +50,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from html import escape
@@ -51,7 +61,7 @@ from urllib.parse import quote
 from ..core import day_start, keepers, notes, previews, resolve, stars, stays
 from ..core.chain import Line, is_sealed
 from ..core.store import RETRACTION, HeadMoved, Logbook, now_utc, retractions
-from . import day_photos, journey_sign, journeys, progress
+from . import day_photos, journey_sign, journeys, photo_library, progress
 
 if TYPE_CHECKING:
     from .serve import Site
@@ -63,11 +73,14 @@ PATH = re.compile(r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[
 TWIN = re.compile(r"^/journeys/([0-9]{4}-[0-9]{2}-[0-9]{2})/([0-9]{4}-[0-9]{2}-[0-9]{2})/photos\.json$")
 # where a star on the page returns
 BACK = re.compile(
-    r"^/journeys/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}/photos\?most=[0-9]{1,2}\Z"
+    r"^/journeys/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}/photos"
+    r"\?(?:most=[0-9]{1,4}|day=[0-9]{4}-[0-9]{2}-[0-9]{2})\Z"
 )
 CHOOSE, STORY, LESSONS = "choose", "story", "learned"  # the page's anchors
 TELL, LEARN, OUT = "tell", "learn", "out"  # the acts its form names
-MOST, MORE = 10, (10, 20, 40)  # photos a review ends with, and what the page may be asked for
+MARK, UNMARK = "mark:", "unmark:"  # and, before a mark of `photo_library.MARKS`, the library's
+MOST, STEP, MOST_ASKED = 10, 20, 9990  # moments suggested first, added by *Show me more*, and at most
+LIBRARY = "immich"  # the photo library whose ids a shelf names
 MOST_DAYS = 1100  # a stretch at most: three years
 PAUSE = timedelta(minutes=30)
 STEP_KM = 1.0
@@ -90,6 +103,7 @@ form.tell textarea{display:block;width:100%;max-width:34rem;box-sizing:border-bo
 ul.beside{list-style:none;display:flex;flex-wrap:wrap;gap:.8rem;padding:0;margin:.6rem 0}
 ul.beside li{width:8rem}
 ul.beside img{width:8rem;border-radius:12px;margin:0 0 .3rem}
+ul.beside form{margin:0 0 .3rem}
 """
 
 
@@ -152,6 +166,15 @@ class Shot:
     @property
     def favourite(self) -> bool:
         return any(keepers.MEMORY in keepers.marks(line) for line in self.lines)
+
+    @property
+    def asset(self) -> str | None:
+        """Its id in the photo library a shelf names."""
+        for line in self.lines:
+            payload = line.get("payload") or {}
+            if payload.get("library") == LIBRARY and isinstance(payload.get("asset_id"), str):
+                return str(payload["asset_id"])
+        return None
 
     @property
     def aside(self) -> str | None:
@@ -285,12 +308,20 @@ def beside_of(moment: Sequence[Shot], shot: Shot) -> list[Shot]:
     return list(ordered.values())[:BESIDE]
 
 
-def by_choice(moment: Sequence[Shot]) -> list[Shot]:
-    """A moment's photos, the one to suggest first in front."""
+def by_choice(moment: Sequence[Shot], liked: Collection[str] = ()) -> list[Shot]:
+    """A moment's photos, the one to suggest first in front: one of `liked` (the owner marked it before),
+    then by the module docstring's rule."""
     middle = (len(moment) - 1) / 2
     places = {shot.id: abs(n - middle) for n, shot in enumerate(moment)}
     return sorted(
-        moment, key=lambda s: (not s.favourite, not s.camera, not s.first("people", "faces"), places[s.id])
+        moment,
+        key=lambda s: (
+            s.id not in liked,
+            not s.favourite,
+            not s.camera,
+            not s.first("people", "faces"),
+            places[s.id],
+        ),
     )
 
 
@@ -308,10 +339,13 @@ def stretch(first: str, last: str) -> tuple[str, str]:
     return a.isoformat(), z.isoformat()
 
 
-def read(lb: Logbook, first: str, last: str, most: int = MOST, airports: Any = None) -> dict[str, Any]:
+def read(
+    lb: Logbook, first: str, last: str, most: int = MOST, airports: Any = None, day: str | None = None
+) -> dict[str, Any]:
     """The review of the days FIRST to LAST as one JSON-ready object. When they are the bounds of a
-    journey the record derives, it is that journey's, with its name and its return day. Nothing is
-    written. `ReviewError` for days that are no stretch."""
+    journey the record derives, it is that journey's, with its name and its return day. With `day`, that
+    day's photos too, every one, under `day`. Nothing is written. `ReviewError` for days that are no
+    stretch."""
     first, last = stretch(first, last)
     days = day_start.of(lb.meta)
     ref = f"trip:{first}:{last}"
@@ -335,6 +369,7 @@ def read(lb: Logbook, first: str, last: str, most: int = MOST, airports: Any = N
     every = shots(photos, days, pictured)
     passed = day_photos.passed(lb.root)
     told = _told(written, retracted)
+    shelf = photo_library.shelf_of(lb.root, first, last)
     owner = str(lb.meta.get("owner_id") or "")
 
     def drawn(shot: Shot) -> bool:
@@ -355,22 +390,45 @@ def read(lb: Logbook, first: str, last: str, most: int = MOST, airports: Any = N
             "place": _place(place),
             "people": _people(shot, identities, owner),
             "words": words,
+            "marks": _marks(shot, shelf),
         }
 
-    kept = [s for s in every if s.on(starred)]
-    aside = [s for s in every if s.aside is not None and not s.on(starred)]
-    left = [s for s in every if s.aside is None or s.on(starred)]
+    def has(shot: Shot, mark: str) -> bool:
+        return shelf is not None and shot.asset is not None and shelf.has(shot.asset, mark)
+
+    def chosen(shot: Shot) -> bool:
+        if shelf is None:
+            return shot.on(starred)
+        return has(shot, photo_library.ALBUM) or has(shot, photo_library.FAVOURITE)
+
+    # the owner marked it before, here or in the library, and it is not in this album
+    before = [
+        s
+        for s in every
+        if shelf is not None
+        and s.asset is not None
+        and not has(s, photo_library.ALBUM)
+        and (s.on(starred) or has(s, photo_library.FAVOURITE) or s.asset in shelf.elsewhere)
+        and not s.on(passed)
+    ]
+    liked = {s.id for s in before}
+    kept = [s for s in every if (s.on(starred) if shelf is None else has(s, photo_library.ALBUM))]
+    aside = [s for s in every if s.aside is not None and not chosen(s) and s.id not in liked]
+    set_aside = {s.id for s in aside}
+    left = [s for s in every if s.id not in set_aside]
     cut = moments(left)
     suggested: list[tuple[Shot, dict[str, Any]]] = []
+    more = False  # whether another moment has a photo to suggest
     for n in ranked(cut, first):
-        if len(suggested) >= most - len(kept):
-            break
         moment = cut[n]
-        if any(s.on(starred) for s in moment) or sum(s.on(passed) for s in moment) >= ASKED:
+        if any(chosen(s) or s.id in liked for s in moment) or sum(s.on(passed) for s in moment) >= ASKED:
             continue
         shot = next((s for s in by_choice(moment) if not s.on(passed) and drawn(s)), None)
         if shot is None:
             continue
+        if len(suggested) >= most:
+            more = True
+            break
         others = [s for s in beside_of([s for s in moment if not s.on(passed)], shot) if drawn(s)]
         suggested.append((shot, {**row(shot), "of": len(moment), "beside": [row(s) for s in others]}))
     suggested.sort(key=lambda pair: pair[0].instant)
@@ -392,9 +450,61 @@ def read(lb: Logbook, first: str, last: str, most: int = MOST, airports: Any = N
             "moments": len(cut),
             "without_picture": sum(not s.on(pictured) for s in left),
         },
+        "album": None if shelf is None else _album(shelf),
+        "days": _days(every, set_aside, chosen),
+        "before": [row(s) for s in before],
         "suggested": [found for _shot, found in suggested],
+        "more": more,
+        "day": None if day is None else _day(day, cut, aside, row),
         "kept": [row(s) for s in kept],
         "lessons": _lessons(written, retracted, first, until),
+    }
+
+
+def _marks(shot: Shot, shelf: photo_library.Shelf | None) -> dict[str, Any] | None:
+    """The library's marks on the photo and which of them wait to be told; None without a shelf, or for
+    a photo the library does not hold."""
+    asset = shot.asset
+    if shelf is None or asset is None:
+        return None
+    held = next(str(x["id"]) for x in shot.lines if (x.get("payload") or {}).get("asset_id") == asset)
+    return {
+        "line": held,
+        **{mark: shelf.has(asset, mark) for mark in photo_library.MARKS},
+        "waits": [mark for mark in photo_library.MARKS if shelf.waits(asset, mark)],
+    }
+
+
+def _album(shelf: photo_library.Shelf) -> dict[str, Any]:
+    return {
+        "name": shelf.album,
+        "from": shelf.first,
+        "to": shelf.last,
+        "read_at": shelf.read_at,
+        "waiting": shelf.waiting,
+    }
+
+
+def _days(
+    every: Iterable[Shot], set_aside: Collection[str], chosen: Callable[[Shot], bool]
+) -> list[dict[str, Any]]:
+    """Each day with photos: how many there are to choose from, set aside, and chosen."""
+    out: dict[str, dict[str, Any]] = {}
+    for shot in every:
+        found = out.setdefault(shot.day, {"day": shot.day, "photos": 0, "aside": 0, "chosen": 0})
+        found["aside" if shot.id in set_aside else "photos"] += 1
+        found["chosen"] += chosen(shot)
+    return list(out.values())
+
+
+def _day(
+    day: str, cut: Iterable[Sequence[Shot]], aside: Iterable[Shot], row: Callable[[Shot], dict[str, Any]]
+) -> dict[str, Any]:
+    """Every photo of `day`, by moment, and the ones set aside."""
+    return {
+        "day": day,
+        "moments": [[row(s) for s in moment] for moment in cut if moment[0].day == day],
+        "aside": [{**row(s), "why": s.aside} for s in aside if s.day == day],
     }
 
 
@@ -585,9 +695,21 @@ def offered(site: Site) -> bool:
 
 
 def asked_most(params: Mapping[str, str]) -> int:
-    """`?most=`, one of `MORE`; `MOST` for anything else."""
+    """`?most=`, a number from `MOST` to `MOST_ASKED`; `MOST` for anything else."""
     found = params.get("most", "")
-    return int(found) if found in {str(n) for n in MORE} else MOST
+    if not re.fullmatch(r"[1-9][0-9]{0,3}", found):
+        return MOST
+    return min(max(int(found), MOST), MOST_ASKED)
+
+
+def asked_day(params: Mapping[str, str], first: str, last: str) -> str | None:
+    """`?day=`, None when it is absent; `ReviewError` for one that is not of the review's days."""
+    found = params.get("day")
+    if found is None:
+        return None
+    if stretch(found, found)[0] != found or not first <= found <= last:
+        raise ReviewError(f"{found} is not one of these days")
+    return found
 
 
 def link(site: Site, first: str, last: str) -> str:
@@ -598,16 +720,19 @@ def link(site: Site, first: str, last: str) -> str:
 
 
 def twin(site: Site, first: str, last: str, params: Mapping[str, str]) -> bytes:
-    data = read(site.lb, first, last, asked_most(params), site.airports)
+    data = read(site.lb, first, last, asked_most(params), site.airports, asked_day(params, first, last))
     return json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
 
 
 def page(site: Site, first: str, last: str, params: Mapping[str, str]) -> str:
     """The review's page; `ReviewError` for days that are no stretch."""
-    data = read(site.lb, first, last, asked_most(params), site.airports)
+    day = asked_day(params, first, last)
+    data = read(site.lb, first, last, asked_most(params), site.airports, day)
     first, last, counts = data["from"], data["to"], data["counts"]
     here = f"/journeys/{first}/{last}/photos"
     title = escape(data["name"]["text"]) if data["name"] else f"{first} \u2013 {last}"
+    if day is not None:
+        return _day_page(site, data, here, title)
     out = [f"<h1>{title} <small>its photos</small></h1>\n"]
     if data["journey"]:
         out.append(f'<p class="pager">{site.link("← the journey", f"/journeys/{first}/{last}")}</p>\n')
@@ -615,7 +740,9 @@ def page(site: Site, first: str, last: str, params: Mapping[str, str]) -> str:
         out.append("<p>The record holds no photo of these days.</p>\n")
     else:
         out.append(f'<p class="mute">{escape(_counted(counts))}</p>\n')
+    out.append(_library(data))
     out.append(_pictures(data))
+    out.append(_before(site, data, here))
     out.append(_choose(site, data, here))
     out.append(_story(site, data, here))
     out.append(_learned(data, here))
@@ -664,36 +791,148 @@ def _pictures(data: Mapping[str, Any]) -> str:
     )
 
 
+def _library(data: Mapping[str, Any]) -> str:
+    """The album the marks fill, when the library was asked, and the marks it has not been told."""
+    album = data["album"]
+    if album is None:
+        return ""
+    read_at = f", as Immich said on {escape(album['read_at'][:16].replace('T', ' at '))} UTC"
+    out = (
+        f"<p>These photos fill the album <b>{escape(album['name'])}</b>{read_at if album['read_at'] else ''}."
+    )
+    if album["waiting"]:
+        n = album["waiting"]
+        out += (
+            f" {_plural(n, 'mark')} of yours {'waits' if n == 1 else 'wait'} to go to Immich. This shows"
+            " what would change there, and with <code>--write</code> it changes:</p>\n<p><code>logbook import"
+            f" attachments immich-marks {album['from']} {album['to']}</code>"
+        )
+    return out + "</p>\n"
+
+
+def _before(site: Site, data: Mapping[str, Any], here: str) -> str:
+    """The photos the owner marked before, to put in the album one by one or all at once."""
+    found = data["before"]
+    if not found:
+        return ""
+    lines = ",".join(p["marks"]["line"] for p in found)
+    whole = _mark(
+        lines,
+        f"{here}?most={data['most']}",
+        MARK + photo_library.ALBUM,
+        f"Add all {len(found):,} to the album",
+    )
+    return (
+        '<h2 id="before">Already marked</h2>\n'
+        "<p>Photos you kept, made a favourite or put in another album, and that are not in this one.</p>\n"
+        f"{whole if len(found) > 1 else ''}\n{_grid(site, found, f'{here}?most={data["most"]}')}"
+    )
+
+
 def _choose(site: Site, data: Mapping[str, Any], here: str) -> str:
     out = [f'<h2 id="{CHOOSE}">Choose</h2>\n']
-    kept, most = len(data["kept"]), int(data["most"])
+    kept, back = len(data["kept"]), f"{here}?most={data['most']}"
+    where = "kept" if data["album"] is None else "in the album"
+    by_day: dict[str, list[Mapping[str, Any]]] = {}
+    for p in data["suggested"]:
+        by_day.setdefault(p["day"], []).append(p)
     if data["suggested"]:
-        out.append(f"<p>{kept:,} kept. Here is one photo from each moment that could join.</p>\n")
-        out.append('<ol class="photos">\n')
-        for p in data["suggested"]:
-            others = [
-                f"<li>{_image(site, o)}{_star(o, here, most, 'star', 'Keep')}</li>" for o in p["beside"]
-            ]
-            more = f'<ul class="beside">{"".join(others[:OPEN])}</ul>\n' if others else ""
-            if others[OPEN:]:
-                more += (
-                    "<details><summary>More from this moment</summary>"
-                    f'<ul class="beside">{"".join(others[OPEN:])}</ul></details>\n'
-                )
+        out.append(f"<p>{kept:,} {where}. Here is one photo from each moment that could join.</p>\n")
+    elif data["counts"]["photos"]:
+        out.append(f"<p>{kept:,} {where}. No other moment has a photo to suggest.</p>\n")
+    of = {d["day"]: d for d in data["days"]}
+    for day, found in by_day.items():
+        out.append(f'<h3>{day} {date.fromisoformat(day).strftime("%A")}</h3>\n<ol class="photos">\n')
+        for p in found:
+            more = _grid(site, p["beside"][:OPEN], back)
+            if p["beside"][OPEN:]:
+                rest = _grid(site, p["beside"][OPEN:], back)
+                more += f"<details><summary>More from this moment</summary>{rest}</details>\n"
             out.append(
                 f"<li>{_image(site, p)}\n{_facts(site, p)}"
-                f'<div class="acts">{_star(p, here, most, "star", "Keep")}'
-                f"{_star(p, here, most, 'pass', 'Not this one')}</div>\n{more}</li>\n"
+                f'<div class="acts">{_acts(p, back)}'
+                f"{_star(p, back, 'pass', 'Not this one')}</div>\n{more}</li>\n"
             )
         out.append("</ol>\n")
-    elif kept >= most:
-        out.append(f"<p>{kept:,} kept: enough for a story.</p>\n")
-    else:
-        out.append(f"<p>{kept:,} kept. No other moment has a photo to suggest.</p>\n")
-    further = next((n for n in MORE if n > max(most, kept)), None)
-    if further is not None and data["counts"]["moments"] > kept:
-        out.append(f"<p>{site.link(f'Suggest up to {further}', f'{here}?most={further}#{CHOOSE}')}</p>\n")
+        every = of[day]["photos"] + of[day]["aside"]
+        out.append(f"<p>{site.link(f'Every photo of this day ({every:,})', f'{here}?day={day}')}</p>\n")
+    if data["more"]:
+        further = min(int(data["most"]) + STEP, MOST_ASKED)
+        out.append(f"<p>{site.link('Show me more', f'{here}?most={further}#{CHOOSE}')}</p>\n")
+    if data["days"]:
+        out.append("<details><summary>Every day of these</summary>\n<ul>\n")
+        for d in data["days"]:
+            aside = f", {d['aside']:,} set aside" if d["aside"] else ""
+            out.append(
+                f"<li>{site.link(d['day'], f'{here}?day={d["day"]}')}"
+                f" {_plural(d['photos'], 'photo')}, {d['chosen']:,} chosen{aside}</li>\n"
+            )
+        out.append("</ul></details>\n")
     return "".join(out)
+
+
+def _day_page(site: Site, data: Mapping[str, Any], here: str, title: str) -> str:
+    """Every photo of one day, moment by moment, each with its marks; the ones set aside at the foot."""
+    found = data["day"]
+    day = found["day"]
+    back = f"{here}?day={day}"
+    zone = day_start.of(site.lb.meta).zone
+    shown = [d["day"] for d in data["days"]]
+    ways = [site.link("← the review", here)]
+    ways += [site.link(f"← {d}", f"{here}?day={d}") for d in [d for d in shown if d < day][-1:]]
+    ways += [site.link(f"{d} →", f"{here}?day={d}") for d in [d for d in shown if d > day][:1]]
+    out = [
+        f"<h1>{day} <small>{title}: every photo</small></h1>\n",
+        f'<p class="pager">{" ".join(ways)}</p>\n',
+        _library(data),
+    ]
+    if not found["moments"] and not found["aside"]:
+        out.append("<p>The record holds no photo of this day.</p>\n")
+    for moment in found["moments"]:
+        clock = datetime.fromisoformat(moment[0]["at"]).astimezone(zone).strftime("%H:%M")
+        out.append(f"<h2>{clock} <small>{_plural(len(moment), 'photo')}</small></h2>\n")
+        out.append(_grid(site, moment, back))
+    if found["aside"]:
+        out.append(f"<details><summary>Set aside: {len(found['aside']):,}</summary>\n")
+        out.append("<p>Nothing is deleted: these are only not suggested.</p>\n")
+        out.append(f"{_grid(site, found['aside'], back)}</details>\n")
+    return site.document(f"photos {day}", "".join(out), style=STYLE, writes=WRITES)
+
+
+def _grid(site: Site, found: Iterable[Mapping[str, Any]], back: str) -> str:
+    cells = [f'<li id="m-{escape(p["id"])}">{_image(site, p)}{_acts(p, back)}</li>' for p in found]
+    return f'<ul class="beside">{"".join(cells)}</ul>\n' if cells else ""
+
+
+def _acts(p: Mapping[str, Any], back: str) -> str:
+    """What the owner can do with a photo: the library's two marks, or *Keep* where there is no album."""
+    marks = p["marks"]
+    if marks is None:
+        return _star(p, back, "star", "Keep") if not p["starred"] else '<p class="mute">Kept</p>'
+    return _album_act(marks, back) + _favourite_act(marks, back)
+
+
+def _album_act(marks: Mapping[str, Any], back: str) -> str:
+    if not marks[photo_library.ALBUM]:
+        return _mark(marks["line"], back, MARK + photo_library.ALBUM, "Add to album")
+    if photo_library.ALBUM in marks["waits"]:
+        return _mark(marks["line"], back, UNMARK + photo_library.ALBUM, "✓ In the album", on=True)
+    return '<p class="mute">✓ In the album</p>'  # taken out in Immich: the write key can't
+
+
+def _favourite_act(marks: Mapping[str, Any], back: str) -> str:
+    on = marks[photo_library.FAVOURITE]
+    act = (UNMARK if on else MARK) + photo_library.FAVOURITE
+    return _mark(marks["line"], back, act, "♥ Favourite" if on else "Favourite", on=on)
+
+
+def _mark(lines: str, back: str, act: str, label: str, on: bool = False) -> str:
+    return (
+        f'<form class="act" method="post" action="{POST}">'
+        f'<input type="hidden" name="back" value="{back}">'
+        f'<input type="hidden" name="photo" value="{escape(lines)}">'
+        f'<button name="act" value="{act}" aria-pressed="{str(on).lower()}">{label}</button></form>'
+    )
 
 
 def _story(site: Site, data: Mapping[str, Any], here: str) -> str:
@@ -706,9 +945,14 @@ def _story(site: Site, data: Mapping[str, Any], here: str) -> str:
         out.append(
             f'<li id="p-{escape(p["id"])}">{_image(site, p)}\n{_facts(site, p)}'
             f"{_form(TELL, here, words, 'What was happening? Who was there?', photo=photo, id=p['id'])}"
-            f"{_out(p, here)}</li>\n"
+            f'<div class="acts">{_acts(p, here) if p["marks"] else _out(p, here)}</div></li>\n'
         )
-    return "".join(out) + "</ol>\n"
+    out.append("</ol>\n")
+    if data["album"] is not None:
+        out.append(
+            '<p class="mute">To take a photo out of the album, do it in Immich; this page follows.</p>\n'
+        )
+    return "".join(out)
 
 
 def _learned(data: Mapping[str, Any], here: str) -> str:
@@ -754,13 +998,13 @@ def _facts(site: Site, p: Mapping[str, Any]) -> str:
     return out
 
 
-def _star(p: Mapping[str, Any], here: str, most: int, act: str, label: str) -> str:
+def _star(p: Mapping[str, Any], back: str, act: str, label: str) -> str:
     """One act on a photo through the Day's own form (`/star`), returning here."""
     return (
         '<form class="act" method="post" action="/star">'
         f'<input type="hidden" name="day" value="{p["day"]}">'
         f'<input type="hidden" name="line" value="{escape(str(p["id"]))}">'
-        f'<input type="hidden" name="back" value="{here}?most={most}">'
+        f'<input type="hidden" name="back" value="{back}">'
         f'<button name="act" value="{act}">{label}</button></form>'
     )
 
@@ -788,8 +1032,10 @@ def _form(act: str, here: str, text: str, hint: str, **hidden: str) -> str:
 def write(site: Site, form: Mapping[str, str]) -> str:
     """The page's form, under the server's hold of the writer lock: words on a photo, or a lesson.
     The page to go back to. `Gone` when the page is older than the record, `ReviewError` for the rest."""
-    back = PATH.match(form.get("back", ""))
     act = form.get("act")
+    if (act or "").startswith((MARK, UNMARK)):
+        return _write_mark(site, form)
+    back = PATH.match(form.get("back", ""))
     if back is None or act not in (TELL, LEARN, OUT) or not offered(site):
         raise ReviewError(
             "the form names its page (back) and the act, tell, learn or out; nothing was written"
@@ -812,3 +1058,36 @@ def write(site: Site, form: Mapping[str, str]) -> str:
     today = day_start.of(site.lb.meta).today(site.now()).isoformat()
     learn(site.lb, first, last, form.get("text", ""), form.get("line") or None, today)
     return f"{here}#{LESSONS}"
+
+
+def _write_mark(site: Site, form: Mapping[str, str]) -> str:
+    """One mark on the photos the form names, kept for the library (`photo_library.wish`)."""
+    asked, _, mark = form["act"].partition(":")
+    whole = form.get("back", "")
+    back = PATH.match(whole.partition("?")[0])
+    fits = BACK.match(whole) or PATH.match(whole)
+    if back is None or not fits or mark not in photo_library.MARKS or not offered(site):
+        raise ReviewError("the form names its page (back) and a mark; nothing was written")
+    first, last = stretch(back.group(1), back.group(2))
+    wanted = f"{asked}:" == MARK
+    if not wanted and mark == photo_library.ALBUM:
+        shelf = photo_library.shelf_of(site.lb.root, first, last)
+    else:
+        shelf = None
+    assets = []
+    with site.lb.index() as idx:
+        gone = {*retractions(idx.retractions()), *idx.superseded(day_photos.KIND)}
+        for photo in form.get("photo", "").split(","):
+            line = idx.by_id(photo)
+            payload = (line or {}).get("payload") or {}
+            if line is None or photo in gone or payload.get("library") != LIBRARY:
+                raise Gone("a photo of that page no longer stands in the record")
+            asset = str(payload.get("asset_id") or "")
+            if shelf is not None and shelf.said(asset, mark):
+                raise Gone("Immich has that photo in the album by now; take it out there")
+            assets.append(asset)
+    if not photo_library.wish(site.lb, first, last, assets, mark, wanted):
+        raise Gone("these days fill no album")
+    if BACK.match(whole) is None:
+        return f"{whole}#{STORY}"
+    return f"{whole}#m-{quote(photo, safe='')}" if "?day=" in whole else f"{whole}#{CHOOSE}"

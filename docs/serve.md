@@ -1192,9 +1192,10 @@ show progress` counts them. Two numbers, never a percentage or a streak.
 and LAST may be any two days, up to three years apart, so a trip that runs into the next one is reviewed
 a part at a time (*Other days*, at the foot).
 
-1. **Choose.** The page suggests one photo from each of about ten moments, spread over the days, with
-   three others of the same moment beside it and the rest folded. *Keep* stars a photo. *Not this one*
-   offers another; after two, the moment gives way to the next. `?most=20` or `40` suggests more.
+1. **Choose.** The page suggests one photo from each of ten moments, day by day, with three others of the
+   same moment beside it and the rest folded. *Show me more* goes on for as long as there is a moment, and
+   *Every photo of this day* shows them all. *Keep* stars a photo. *Not this one* offers another; after
+   two, the moment gives way to the next.
 2. **Tell.** Under each photo you kept, a field for your words, and *Take it out*.
 3. **What you learned.** One field, one lesson at a time. Save an empty field to take one back.
 
@@ -1202,6 +1203,20 @@ The suggestion is a rule and no model. It counts a burst as one picture and leav
 and received files, and it can't tell a good photo from a dull one: that is what the others beside it are
 for. A photo that came from two libraries is shown once. A name under a photo is the library's guess from
 a face, and says so. The rules are in [RFC 0051](rfcs/0051-photo-review.md).
+
+**With Immich**, the review fills an album there. Name it once:
+
+```sh
+logbook import attachments immich-marks 2022-01-03 2022-03-31 --album "Bergen in winter"
+```
+
+The page then has two buttons in place of *Keep*: *Add to album* and *Favourite*, each without the other.
+Photos you starred, made a favourite or put in another album stand first, under *Already marked*. Your
+marks wait on this machine. The same command without `--album` says what they would change in Immich, and
+with `--write` it changes it; `--limit 5` tries it on five photos. What you change in Immich shows here
+after the next run. The key for `--write` is `LOGBOOK_IMMICH_WRITE_KEY`, with exactly the rights
+`asset.update`, `album.create` and `albumAsset.create`. Nothing is ever deleted, and an album is emptied in
+Immich only.
 
 A star is your keeper line, as on the Day. Your words and lessons are `note/v1` lines, tier 2, labels
 `caption` and `lesson`, on the days they are about; so tell first and

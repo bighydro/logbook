@@ -121,7 +121,7 @@ HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
 # pixels from the attachment store (cheap, and not a page); the labelling game, whose queue an answer moves,
 # and a video's file; a cut, whose tiers are the asker's (`relive_cut.gate`)
 LIVE_PREFIXES = ("/photo/", "/videos/", "/relive/cut")
-LIVE_REVIEW = re.compile(r"^/journeys/[0-9-]{10}/[0-9-]{10}/photos(?:\.json)?$")  # an answer moves it
+LIVE_REVIEW = re.compile(r"^/journeys/[0-9-]{10}/[0-9-]{10}/photos(?:\.json)?(?:\?|$)")  # an answer moves it
 LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
 NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins

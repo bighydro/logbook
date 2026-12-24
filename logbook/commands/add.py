@@ -1464,6 +1464,25 @@ def attach_arguments(sub: Subparsers) -> None:
     v.add_argument("--json", action="store_true", help="the counts as JSON")
     v.set_defaults(fn=cmd_attach)
     v = verbs.add_parser(
+        "immich-marks",
+        help="the favourites and the album of a stretch of days, between the photo review and your Immich"
+        " (RFC 0051): asks, and says what your marks would change there; --write changes it, nothing is"
+        " ever deleted",
+    )
+    v.add_argument("first", metavar="FIRST", help="the first local day, YYYY-MM-DD")
+    v.add_argument("last", metavar="LAST", help="the last local day, itself included")
+    v.add_argument(
+        "--album", metavar="NAME", help="the album these days fill, named once: an old or a new one"
+    )
+    v.add_argument("--limit", metavar="N", type=int, help="tell Immich of at most N photos this time")
+    v.add_argument(
+        "--write",
+        action="store_true",
+        help="make the changes, with the key in LOGBOOK_IMMICH_WRITE_KEY; without it Immich is only read",
+    )
+    v.add_argument("--json", action="store_true", help="the counts as JSON")
+    v.set_defaults(fn=cmd_attach)
+    v = verbs.add_parser(
         "status", help="per source: attachments referenced, present and missing; the store's size"
     )
     v.add_argument("--json", action="store_true", help="the report as JSON")
@@ -1500,6 +1519,9 @@ def cmd_attach(a: argparse.Namespace) -> None:
         return
     if a.verb == "immich-previews":
         _immich_previews(lb, a)
+        return
+    if a.verb == "immich-marks":
+        _immich_marks(lb, a)
         return
     command = "attach import-backup"
     since: str | None = None
@@ -1589,6 +1611,43 @@ def _immich_previews(lb: Logbook, a: argparse.Namespace) -> None:
     if tally.stopped is not None:
         if a.json:
             print(f"{command}: stopped: {tally.stopped}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _immich_marks(lb: Logbook, a: argparse.Namespace) -> None:
+    """`import attachments immich-marks FIRST LAST [--album NAME] [--limit N] [--write] [--json]`
+    (`contrib/immich_marks.py`): exits 2 for bad days or a missing key, 1 when the pass stopped or Immich
+    does not show a mark it was asked for."""
+    from ..contrib import immich_marks, journey_photos
+    from ..contrib.adapters import immich
+
+    command = "import attachments immich-marks"
+    try:
+        first, last = journey_photos.stretch(a.first, a.last)
+        if a.limit is not None and a.limit < 1:
+            raise ValueError("--limit takes a number of photos, 1 or more")
+    except ValueError as e:
+        print(f"{command}: {e}", file=sys.stderr)
+        sys.exit(2)
+    if _say_disabled(lb, immich.NAME):
+        return
+    config = immich.configure(os.environ)
+    write_key = os.environ.get(immich_marks.WRITE_ENV, "").strip() or None
+    if config is None or (a.write and write_key is None):
+        names = [*immich.ENV, *([immich_marks.WRITE_ENV] if a.write else [])]
+        print(f"{command}: set {', '.join(names)}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        report = immich_marks.run(lb, config, first, last, a.album, write_key if a.write else None, a.limit)
+    except immich_marks.Stop as e:
+        print(f"{command}: stopped: {e}", file=sys.stderr)
+        sys.exit(1)
+    if a.json:
+        print(json.dumps(report.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        for text in immich_marks.rows(report):
+            print(text)
+    if report.missed:
         sys.exit(1)
 
 

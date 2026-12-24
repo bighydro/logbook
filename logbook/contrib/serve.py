@@ -222,6 +222,7 @@ from . import (
     life_chapters,
     orgs,
     phone,
+    photo_library,
     places_review,
     reflect,
     relive,
@@ -409,6 +410,7 @@ AUDIO_BYTES = 64 * 1024 * 1024  # the most a recording may carry: half an hour o
 STATE_FILES = (
     places_review.STATE_FILE,
     day_photos.STATE_FILE,
+    photo_library.STATE_FILE,  # the marks a journey's photo review shows
     *week_page.HOLD_FILES,  # Hold's reports, whose counts the week page reads
     spend.LOG_FILE,  # Today says when the morning's dream was refused
 )  # record-relative bookkeeping the pages read, in the tag
@@ -1731,7 +1733,8 @@ class Site:
         if RELIVE_BACK.match(form.get("back", "")) is not None:  # a star from a journey's relive page
             return Response(303, b"", location=form["back"])
         if journey_photos.BACK.match(form.get("back", "")) is not None:  # from a journey's photo review
-            return Response(303, b"", location=f"{form['back']}#{journey_photos.CHOOSE}")
+            anchor = f"m-{line}" if "?day=" in form["back"] else journey_photos.CHOOSE
+            return Response(303, b"", location=f"{form['back']}#{anchor}")
         anchor = PHOTOS if form.get("from") == PHOTOS else _row_id(line)
         back = f"/day/{day}" + ("?open=1" if form.get("open") == "1" else "") + f"#{anchor}"
         return Response(303, b"", location=back)
@@ -1803,9 +1806,9 @@ class Site:
             return self._error(400, str(e))
 
     def _write_journey_photos(self, form: Mapping[str, str]) -> Response:
-        """A journey's photo review (`journey_photos`): the owner's words on a photo, a lesson, or a
-        photo taken out of the story. A page older than the record is a 409, anything else refused a
-        400, and nothing is written. Done, a 303 to the page at what was written."""
+        """A journey's photo review (`journey_photos`): the owner's words on a photo, a lesson, a mark
+        for the photo library, or a photo taken out of the story. A page older than the record is a 409,
+        anything else refused a 400, and nothing is written. Done, a 303 to the page at what was written."""
         self.current()
         try:
             return Response(303, b"", location=journey_photos.write(self, form))
