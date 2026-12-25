@@ -50,6 +50,7 @@ LISTINGS: dict[str, tuple[str, ...]] = {
     "priority-json": ("people", "--priority", "--json"),
 }
 _building = False  # while `build` reads the listings through the commands, they read the record
+_read_once: dict[str, Any] | None = None  # what those commands read, while `build` renders them (`once`)
 
 
 @dataclass(frozen=True)
@@ -105,25 +106,37 @@ def served(lb: Logbook, name: str, now: datetime | None = None) -> str | None:
     return text if isinstance(text, str) else None
 
 
+def once[T](name: str, read: Callable[[], T]) -> T:
+    """What `read` gives, read once while `build` renders the listings: a command's text and its JSON
+    are two prints of one reading. Outside a build, read each time."""
+    if _read_once is None:
+        return read()
+    if name not in _read_once:
+        _read_once[name] = read()
+    found: T = _read_once[name]
+    return found
+
+
 Render = Callable[[Sequence[str]], "str | None"]  # a command's arguments → what it prints, None on a refusal
 
 
 def build(lb: Logbook, render: Render, now: datetime | None = None) -> int:
     """Every listing of `LISTINGS` read through its command (`render`, which the command layer gives:
     `logbook.commands.people.render_listing`) at the record's head, and kept with the stamp; a command
-    that refuses is not kept. How many were kept."""
-    global _building
+    that refuses is not kept. What a command reads is read once for its text and its JSON (`once`). How
+    many were kept."""
+    global _building, _read_once
     root = Logbook(lb.root)  # the record as it stands, after anything the close wrote
     day = today_of(root, now)
     listings: dict[str, str] = {}
-    _building = True
+    _building, _read_once = True, {}
     try:
         for name, argv in LISTINGS.items():
             text = render(argv)
             if text is not None:
                 listings[name] = text
     finally:
-        _building = False
+        _building, _read_once = False, None
     kept.save(
         kept.path(root, KEPT_FILE),
         {

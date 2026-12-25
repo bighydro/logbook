@@ -108,6 +108,32 @@ def test_the_commands_answer_from_the_close_byte_for_byte_while_the_head_and_the
     capsys.readouterr()
 
 
+def test_the_close_reads_each_listing_s_record_once_for_the_text_and_the_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The merge proposals and the ranking are worked out once, and printed twice: the text and the JSON."""
+    lb = rules_record(tmp_path, monkeypatch)
+    live = _live(capsys, lb)
+    read: list[str] = []
+
+    def counted(name: str, real: Any) -> Any:
+        def call(*a: Any, **k: Any) -> Any:
+            read.append(name)
+            return real(*a, **k)
+
+        return call
+
+    monkeypatch.setattr(people_merge, "read", counted("merge", people_merge.read))
+    monkeypatch.setattr(people_review, "priority", counted("priority", people_review.priority))
+    assert people_ahead.build(lb, render_listing, LATER) == len(people_ahead.LISTINGS)
+    assert sorted(read) == ["merge", "priority"]
+    for name in people_ahead.LISTINGS:
+        assert people_ahead.served(lb, name, LATER) == live[name], name
+    read.clear()
+    _live(capsys, lb)
+    assert sorted(read) == ["merge", "merge", "priority", "priority"], "nothing is held once it is built"
+
+
 def test_a_line_appended_since_or_a_new_day_reads_the_record_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

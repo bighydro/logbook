@@ -38,7 +38,7 @@ from duplicates import (
 
 from logbook import cli
 from logbook.contrib import people_merge
-from logbook.core import resolve
+from logbook.core import people, resolve
 from logbook.core.store import Logbook
 
 
@@ -146,6 +146,71 @@ def test_similar_names() -> None:
     assert not similar("Kari", "Kari Nordmann"), "a first name alone names anyone"
     assert not similar("Kari Nordmann", "Kari Nordmann Berg")
     assert not similar("", "Kari Nordmann")
+
+
+def test_the_proposals_stand_on_the_reading_the_other_readers_keep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole record is read once for the review and the merge: the second takes the kept reading."""
+    lb = duplicate_record(tmp_path, monkeypatch)
+    people.read_whole(lb)
+    fresh = people_merge.read(lb).to_json()
+
+    def refused(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("read the whole record again")
+
+    monkeypatch.setattr(people, "read", refused)
+    monkeypatch.setattr(people, "_whole", refused)
+    assert people_merge.read(lb).to_json() == fresh and fresh["proposals"]
+
+
+def _heard(labels: list[str]) -> dict[str, people_merge.Candidate]:
+    channels = ("mail", "calendar", "transcripts")
+    return {
+        f"e{n}": people_merge.Candidate(
+            f"e{n}",
+            label,
+            refs=[("email", f"p{n}@example.org")],
+            lines={("email", f"p{n}@example.org"): {"seq": n + 1}},
+            channels={channels[n % 3]: 1, channels[n % 2]: 1} if n % 7 else {},
+        )
+        for n, label in enumerate(labels)
+    }
+
+
+def test_the_names_that_meet_are_those_of_every_pair_in_the_same_order() -> None:
+    """Only people with a word of their name in common are compared; what is found is what comparing
+    everyone with everyone finds, pair by pair."""
+    first = ["Kari", "K.", "Jørgen", "Joergen", "Jorgen", "Liv", "Müller", "Mueller", "Å", "Ola"]
+    last = ["Nordmann", "Åsen", "Aasen", "Asen", "Müller", "Berg", "N.", "Kari", ""]
+    labels = [f"{a} {b}" for a in first for b in last] + [f"{b}, {a}" for a in first[:5] for b in last[:4]]
+    labels += ["Kari Liv Berg", "K. Liv Berg", "Berg Liv Kari", "", "Kari Kari", "Kari Kari Berg"]
+    people_ = _heard(labels)
+    found = [(m.entities, m.value, m.channels) for m in people_merge._by_name(people_)]
+    order = list(people_.values())
+    every = [
+        (a.entity, b.entity)
+        for n, a in enumerate(order)
+        for b in order[n + 1 :]
+        if set(a.channels) & set(b.channels) and people_merge.similar_names(a.label, b.label)
+    ]
+    assert len(every) > 100
+    assert [entities for entities, _value, _channels in found] == every
+
+
+def test_people_with_no_word_in_common_are_never_compared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Four hundred people of four hundred names: comparing each with each was 80,000 comparisons."""
+    compared: list[int] = []
+    real = people_merge._similar
+
+    def counted(a: list[str], b: list[str]) -> bool:
+        compared.append(1)
+        return real(a, b)
+
+    monkeypatch.setattr(people_merge, "_similar", counted)
+    people_ = _heard([f"Person{n} Family{n}" for n in range(400)] + ["Person9 Family9"])
+    assert [m.entities for m in people_merge._by_name(people_)] == [("e9", "e400")]
+    assert len(compared) < 10
 
 
 # -- applying ------------------------------------------------------------------------------------------------

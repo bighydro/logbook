@@ -51,12 +51,13 @@ import hashlib
 import os
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..core import people, reading, resolve
+from ..core import people, resolve
 from ..core.chain import Line
 from ..core.resolve import Identity, Ref
 from ..core.store import Logbook, now_utc
@@ -244,17 +245,16 @@ class Report:
 
 def read(lb: Logbook) -> Report:
     """The proposals of the record at its head. Reads the resolution and retraction lines through
-    the index and the channels through the `people` reader over the whole record; writes nothing.
-    Raises what `people.read` raises."""
+    the index and the channels through the `people` reader over the whole record (`people.read_whole`); writes
+    nothing to it. Raises what `people.read` raises."""
     with lb.index() as idx:
         lines = [*idx.retractions(), *idx.resolutions()]
     standing = resolve.standing(lines)
     identities = resolve.identities_from(lines)
-    window = reading.record_days(lb)
     owner: frozenset[str] = frozenset()
     channels: dict[str, dict[str, int]] = {}
-    if window is not None:
-        report = people.read(lb, *window)
+    report = people.read_whole(lb)  # the whole window, kept between readings
+    if report is not None:
         owner = report.owner.entities
         channels = {
             entity: {name: c.lines for name, c in person.channels.items() if c.lines}
@@ -409,14 +409,25 @@ def _email_key(ref: Ref) -> tuple[str, str] | None:
 
 
 def _by_name(candidates: Mapping[str, Candidate]) -> Iterator[Match]:
-    """Two candidates with the same name, both heard on one channel at least."""
-    ordered = sorted(candidates.values(), key=lambda c: c.first_seq)
+    """Two candidates with the same name, both heard on one channel at least. Two names that are one
+    have as many words and a word in common (`_similar`), so each candidate is compared only with
+    those that do: everyone with everyone took minutes on a record of thousands of people."""
+    ordered = sorted((c for c in candidates.values() if c.channels), key=lambda c: c.first_seq)
+    names = [[words for words in spelled(c.label) if len(words) >= 2] for c in ordered]
+    holders: dict[tuple[int, str], list[int]] = {}  # (how many words, one of them) → who, in order
+    for n, spellings in enumerate(names):
+        for key in {(len(words), word) for words in spellings for word in words}:
+            holders.setdefault(key, []).append(n)
     for n, a in enumerate(ordered):
-        if not a.channels:
-            continue
-        for b in ordered[n + 1 :]:
+        near = {
+            other
+            for key in {(len(words), word) for words in names[n] for word in words}
+            for other in holders[key][bisect_right(holders[key], n) :]
+        }
+        for other in sorted(near):
+            b = ordered[other]
             shared = tuple(sorted(set(a.channels) & set(b.channels), key=people.CHANNELS.index))
-            if shared and similar_names(a.label, b.label):
+            if shared and any(_similar(x, y) for x in names[n] for y in names[other]):
                 yield Match(
                     "name", f"{a.label} ~ {b.label}", (a.entity, b.entity), (a.refs[0], b.refs[0]), shared
                 )
