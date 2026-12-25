@@ -404,7 +404,7 @@ def _people_merge(lb: Logbook, a: argparse.Namespace) -> None:
     if people_ahead.answer(lb, "merge", a, ("apply", "pair", "export_review", "apply_review")):
         return  # the proposals as the close read them, at this head (`people_ahead`)
     try:
-        report = people_merge.read(lb)
+        report = people_ahead.once("merge", lambda: people_merge.read(lb))
         if a.pair:
             _say_merged([people_merge.pair(lb, report, a.pair[0], a.pair[1], a.dry_run)], a.json)
             return
@@ -993,7 +993,7 @@ def _people_priority(lb: Logbook, a: argparse.Namespace) -> None:
     if people_ahead.answer(lb, "priority", a, ("year",)):
         return  # the ranking as the close read it, at this head and today (`people_ahead`)
     try:
-        ranked = people_review.priority(lb, a.year)
+        ranked = people_ahead.once("priority", lambda: people_review.priority(lb, a.year))
     except (ValueError, stays.SettingsError, policy.PolicyError) as e:
         print(f"people: {e}", file=sys.stderr)
         sys.exit(2)
