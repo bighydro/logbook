@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.5.0 — 2026-12-25
+
+### Added
+- A day with no location reads by the clock: `logbook day` and the Day page list its events, notes,
+  calls, mail and flights in order, with its photos and messages counted per hour, where they said
+  `nothing logged` ([docs/day.md](docs/day.md#a-day-without-a-place)). `--json` is unchanged.
+- `logbook add <folder>` reads a plain folder of photos and videos, with no account and no export: one
+  `photo/v1` line per file, timed and placed by what the camera wrote inside it, and `--attachments`
+  keeps a copy the Day page can draw ([docs/adapters/photo-folder.md](docs/adapters/photo-folder.md)).
+  A folder that holds other files too is read with `logbook add photo-folder <folder>`.
+- The photo review of a journey: `/journeys/FIRST/LAST/photos` suggests about ten photos of a trip, or of
+  any two days, and you keep, swap and caption them and write down what you learned (RFC 0051).
+- `import attachments immich-previews --until DAY` ends the pass at a day, so one trip's pictures can be
+  fetched alone.
+- The photo review has no limit: *Show me more* goes on by day and moment, and a day's page shows every
+  photo of it.
+- `import attachments immich-marks FIRST LAST` ties the review to an album in your Immich: *In the album* and
+  *Favourite* on the page go there with `--write`, and what you mark there shows in the review. It never
+  deletes, and its write key may hold three rights and no more (RFC 0051, amended).
+- `logbook add "WhatsApp Chat - ….zip"` reads what WhatsApp's own *Export chat* gives, from an iPhone or an
+  Android phone, with or without media, and no backup: one `message/v1` line per message. `--me` says
+  which one is you in a group, `--date-order` how a short chat writes its dates; a message Beeper or a
+  phone backup brought already is left out ([docs/adapters/whatsapp-export.md](docs/adapters/whatsapp-export.md)).
+
+### Fixed
+- The Library's People, Places and Gaps pages are ready sooner after a sync. A calendar entry months ahead no longer
+  makes People read every message again each time, and a photo or message that arrives days late no longer makes
+  Places and Gaps read the whole record again. On an invented record of a million lines: People from 65 s to 4 s,
+  Places from 17 s to 3 s, Gaps from 7 s to under 0.1 s. What the pages say is unchanged.
+- The 06:00 close's people step, and `people merge`, are ready sooner: the merge proposals stand on the reading of
+  the record that `people review` keeps, compare only people whose names have a word in common, and are worked
+  out once in the close for both the text and the JSON, as the ranking is. What they say is unchanged. On an
+  invented record of a million lines the step takes 7 s once the review has read the record, not 77 s.
+- The Library no longer builds every page again after a sync or the 06:00 close. Once you had said no to a
+  place, each build wrote the list of those noes again and took that for a changed setting, and so did
+  the cost of each summary: every built page was refused until the next build was done, and that build was
+  of every page. Now a page is built again when what it reads changed.
+
 ## 1.4.1 — 2026-12-23
 
 ### Fixed
