@@ -376,6 +376,12 @@ When it is built:
   stamp, and while it runs, at the first request that finds the stamp changed. Between a build cut off
   and the end of the one that goes on from it, the pages of the new stamp are served and the rest are
   rendered. A `pages.json` written before pages named their stamp is not read: the server builds anew.
+- **What a sync or the close writes is no other stamp.** The stamp is of what the settings say, not of when
+  they were written, and of nothing a sync, the 06:00 close or a build itself writes: the cache of the places
+  you said no to is written again at each new head, and counts only when a no is added or taken back. A
+  file of `state/` that one page alone reads is that page's: the cost of a model's run
+  (`state/spend.jsonl`) has Today rendered again, a photo passed over the Days, a census of Hold the
+  weeks, and every other page is served as built.
 - **Apart from the server.** The server's rebuild (after an act, or once a sync moved the head) renders
   its pages in processes of their own, as many as `logbook serve --build` uses (`LOGBOOK_BUILD_WORKERS`),
   never in the server's: the server only writes the files they render, so a rebuild never slows a page

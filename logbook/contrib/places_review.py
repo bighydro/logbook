@@ -1380,6 +1380,22 @@ def rejections(lb: Logbook) -> list[Rejection]:
     return _rejected(lb.root)
 
 
+def said_no(root: Path) -> str:
+    """What the cache says, whichever head it was brought to (`rejections` writes it again at each): the
+    same words while the owner rejects nothing more; the file's bytes when it is not what it should be."""
+    try:
+        raw = state_path(root).read_bytes()
+    except OSError:
+        return "-"
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return hashlib.sha256(raw).hexdigest()
+    return json.dumps({k: v for k, v in data.items() if k != "head"}, sort_keys=True)
+
+
 def _rejected(root: Path) -> list[Rejection]:
     """The pairs the cache holds (`rejections` keeps it current; `places_photos` reads it after it)."""
     found = []

@@ -21,7 +21,7 @@ from persona import persona_record
 from timing import wait_until, within
 
 from logbook import cli
-from logbook.contrib import library_build, serve
+from logbook.contrib import day_photos, entities, library_build, photo_library, places_review, serve, spend
 from logbook.core import index as index_module
 from logbook.core.store import Logbook
 
@@ -1387,3 +1387,128 @@ def test_a_page_whose_file_is_not_what_the_manifest_names_is_never_served_and_is
     library_build.build(lb, serve.Site(lb, now=lambda: JUNE), again)
     found = again.page(target)
     assert found is not None and b"another build's page" not in found[1]
+
+
+# -- what a sync and the 06:00 close write beside the chain ------------------------------------------------
+
+
+def _reject_a_place(lb: Logbook) -> None:
+    """The owner said no to a name once: the review keeps its cache of the noes from then on, written
+    again at each head it is read at (`places_review.rejections`)."""
+    lb.append(
+        at="2026-06-19T09:00:00Z",
+        source="review",
+        kind="entity-review",
+        tier=2,
+        payload=entities.review_payload(
+            entities.PLACE,
+            ("centre", places_review.centre(59.95, 10.6)),
+            label="The kiosk",
+            evidence=[],
+            head=str(lb.meta["head"]),
+            raw_id="review:different:place:kiosk",
+            extra={},
+        ),
+    )
+    places_review.rejections(lb)
+    assert places_review.state_path(lb.root).exists()
+
+
+def _spend_line(lb: Logbook, at: str = "2026-06-21T04:10:00Z") -> None:
+    spend.append_log(lb.root, {"at": at, "command": "dream", "calls": 1, "cost_usd": 0.01})
+
+
+def test_a_build_never_changes_the_stamp_it_is_built_under(lb: Logbook) -> None:
+    """The Places page brings the cache of the owner's noes to the head it reads: a sync, then a build,
+    and the file is another. What it says is the same, so no page is of another stamp: the pages are
+    served, and the build after the next sync renders what changed, not every page."""
+    _reject_a_place(lb)
+    library, site, _first = _built(lb)
+    stamp = library.built()["settled"]
+    for day in ("2026-06-15", "2026-06-16"):
+        before = places_review.state_path(lb.root).read_bytes()
+        _note(lb, f"{day}T10:00:00Z", "The boat is back in the water.")
+        library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+        assert places_review.state_path(lb.root).read_bytes() != before, "the build brought the cache on"
+        assert library.built()["full"] is False, "what the note touched, not every page"
+        assert library_build.settled(lb, site) == library.built()["settled"] == stamp
+        assert _served(lb, library).quick("/people") is not None
+    _reject = {"rejected": [{"lat": 59.9, "lon": 10.7, "name": "The pier"}]}
+    places_review.state_path(lb.root).write_text(json.dumps(_reject), encoding="utf-8")
+    assert library_build.settled(lb, site) != stamp, "another no is another reading of every place"
+
+
+def test_a_model_s_run_leaves_every_page_but_today_as_built(lb: Logbook) -> None:
+    """The close writes each summary's cost to `state/spend.jsonl`, which Today alone reads: every other
+    page is served from the build, nobody is told of another stamp, and the next build renders what
+    changed."""
+    library, _site, _first = _built(lb)
+    asked: list[str] = []
+    site = serve.Site(lb, now=lambda: JUNE, library=library, on_restamp=asked.append)
+    assert site.quick("/") is not None
+    _spend_line(lb)
+    assert site.quick("/") is None, "Today says when a run was refused: rendered"
+    for target in ("/people", "/life", "/places", "/day/2026-06-15"):
+        assert site.quick(target) is not None, target
+    assert asked == []
+    assert site.respond("/").status == 200 and site.quick("/") is not None, "rendered once, and kept"
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), library)
+    assert library.built()["full"] is False
+    assert site.quick("/") is not None
+
+
+def test_a_photo_passed_over_renders_the_days_again_and_no_other_page(lb: Logbook) -> None:
+    library, _site, _first = _built(lb)
+    before = library.pages()
+    site = _served(lb, library)
+    assert site.quick("/day/2026-06-15") is not None
+    day_photos.pass_over(lb, "019ea000-0000-7000-8000-0000000000aa", "2026-06-21T09:00:00Z")
+    assert site.quick("/day/2026-06-15") is None, "a Day shows the photos not passed over: rendered"
+    assert site.quick("/people") is not None and site.quick("/life") is not None
+    later = library_build.Library(lb, now=lambda: JUNE + timedelta(hours=1))
+    library_build.build(lb, serve.Site(lb, now=lambda: JUNE), later)
+    after = later.pages()
+    assert later.built()["full"] is False
+    assert all(after[t].at != before[t].at for t in before if t.startswith("/day/")), "every Day"
+    assert all(after[t].at == before[t].at for t in before if t.startswith("/journeys/2")), "no journey"
+
+
+def test_a_file_written_while_its_page_is_built_is_never_missed(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a page reads beside the chain is noted before the build reads it: a run that ends while the
+    build runs leaves Today to be rendered, never a page of before served as current."""
+    real = library_build._render_one
+
+    def written_after(site: serve.Site, target: str) -> library_build.Rendered:
+        found = real(site, target)
+        if target == "/":
+            _spend_line(lb)
+        return found
+
+    monkeypatch.setattr(library_build, "_render_one", written_after)
+    library, _site, _first = _built(lb)
+    assert _served(lb, library).quick("/") is None
+    assert _served(lb, library).quick("/people") is not None
+
+
+def test_settings_written_again_as_they_were_are_the_same_stamp(lb: Logbook) -> None:
+    library, site, _first = _built(lb)
+    _change_places(lb)
+    changed = library_build.settled(lb, site)
+    assert changed != library.built()["settled"]
+    places = lb.root / "places.json"
+    data = places.read_bytes()
+    os.utime(places, ns=(1, 1))
+    places.write_bytes(data)
+    assert library_build.settled(lb, site) == changed, "the same words: the same stamp"
+
+
+def test_every_bookkeeping_file_the_pages_read_is_one_page_s_or_in_the_stamp() -> None:
+    """A file of `state/` a page comes to read is said where the build sees it change: the pages that read
+    it alone (`PAGE_STATE`), the stamp (`Site.settings`), or a page always rendered."""
+    own = {str(f) for _page, files in library_build.PAGE_STATE for f in files}
+    in_the_stamp = {str(places_review.STATE_FILE)}
+    always_rendered = {str(photo_library.STATE_FILE)}  # a journey's photo review (`LIVE_REVIEW`)
+    assert library_build.live("/journeys/2026-06-10/2026-06-14/photos", TODAY)
+    assert {str(f) for f in serve.STATE_FILES} == own | in_the_stamp | always_rendered

@@ -996,13 +996,14 @@ class Site:
         near = _OWNER.set(owner)
         # the stamp the page is rendered under, taken before it is read (`_build_too`)
         stamp = library_build.settled(self.lb, self) if self.library is not None else None
+        beside = library_build.Beside(self.lb).of(path)
         try:
             rendered = self._page(path, params).encode("utf-8")
             response = Response(200, rendered, etag=etag, csp=csp, reads=_READS.get())
             if etag is not None:
                 self._keep(etag, response)
             if self.library is not None and stamp is not None:
-                self._build_too(path, query, meta, response, stamp)
+                self._build_too(path, query, meta, response, stamp, beside)
             return response
         except NotFound as e:
             return self._error(404, str(e))
@@ -1106,11 +1107,12 @@ class Site:
         return Response(200, data, doors.FONT_TYPE, etag=etag)
 
     def _build_too(
-        self, path: str, query: str, meta: Mapping[str, Any], response: Response, stamp: str
+        self, path: str, query: str, meta: Mapping[str, Any], response: Response, stamp: str, beside: str
     ) -> None:
         """A page the build did not hold, rendered for this request, added to it (`asked`): the next
         visit is a file. Never today's Day, and never a page the clock alone moves faster than a build.
-        `stamp` is what it was rendered under (`library_build.settled`), taken before it was read: when
+        `stamp` is what it was rendered under (`library_build.settled`) and `beside` the files it alone
+        reads (`library_build.Beside`), both taken before it was read: when
         the settings changed while it was read, it is not kept, so no build reuses it as of either."""
         assert self.library is not None
         try:
@@ -1129,7 +1131,14 @@ class Site:
             if library_build.settled(self.lb, self) != stamp:
                 return  # the settings changed while it was read: of neither stamp, never kept
             self.library.put(
-                target, response, head, asked=True, tiers=self.tiers, seq=_seq(meta), settled=stamp
+                target,
+                response,
+                head,
+                asked=True,
+                tiers=self.tiers,
+                seq=_seq(meta),
+                settled=stamp,
+                beside=beside,
             )
 
     def _after_act(self, path: str, form: Mapping[str, str], response: Response) -> None:
@@ -2101,25 +2110,39 @@ class Site:
         """What the pages read beside the chain, each file as its path and its stat: the places, the
         assets, the policies, the review's bookkeeping and the pages received from the circle."""
         root = self.lb.root
-        circle = root / share.CIRCLE_DIR
-        senders = sorted(p for p in circle.iterdir() if p.is_dir()) if circle.is_dir() else []
         read = [
             root / places.PLACES_FILE,
             root / assets.ASSETS_FILE,
             *sorted((root / "policy").glob("*.json")),
             *(root.joinpath(*f.parts) for f in STATE_FILES),
-            circle,
-            *senders,
+            *self._circle(),
         ]
-        parts = []
-        for file in read:
-            try:
-                st = file.stat()
-            except OSError:
-                parts.append(f"{file.relative_to(root).as_posix()} -")
-                continue
-            parts.append(f"{file.relative_to(root).as_posix()} {st.st_mtime_ns} {st.st_size} {st.st_ino}")
-        return parts
+        return [library_build.stat_of(file, file.relative_to(root).as_posix()) for file in read]
+
+    def settings_stats(self) -> list[str]:
+        """What `settings` reads, each file as its path and its stat: read again when one changed."""
+        root = self.lb.root
+        file = places_review.STATE_FILE
+        return [
+            library_build.stat_of(root.joinpath(*file.parts), file.as_posix()),
+            *(library_build.stat_of(d, d.relative_to(root).as_posix()) for d in self._circle()),
+        ]
+
+    def settings(self) -> list[str]:
+        """What every built page is read under beside `policy/`, the places and the assets
+        (`library_build.settled`): the places the owner said no to, as they are said (`places_review`
+        writes their cache again at each head the Places page reads, so when it was written says
+        nothing), and the pages received from the circle."""
+        root = self.lb.root
+        return [
+            places_review.said_no(root),
+            *(library_build.stat_of(d, d.relative_to(root).as_posix()) for d in self._circle()),
+        ]
+
+    def _circle(self) -> list[Path]:
+        """The circle's folder and each sender's in it."""
+        circle = self.lb.root / share.CIRCLE_DIR
+        return [circle, *(sorted(p for p in circle.iterdir() if p.is_dir()) if circle.is_dir() else [])]
 
     def _today(self, meta: Mapping[str, Any]) -> Response:
         """A redirect to the Day the owner is in now: the current date in the record's timezone,
