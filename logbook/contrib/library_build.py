@@ -28,7 +28,10 @@ through (null: every tier, the server's); a page is served only to a site of tha
 names none (written before the gate was kept) to none. `settled` is the stamp it was rendered under
 (`settled`: the settings, logbook's version and its code): a build, and above all one that goes on
 from a build that stopped, reuses only a page of its own stamp and renders every other again, and
-it is whole (`built.full`) only when every page it names was written at its stamp.
+it is whole (`built.full`) only when every page it names was written at its stamp. `beside` is the files
+of `state/` that page alone reads (`PAGE_STATE`: Today's runs that called a model, a Day's photos passed
+over, a week's censuses), as they stood when it was read: one of them written again is that page's
+change and no other's.
 
 A build is one process's at a time: `building.lock` is created exclusively and holds the pid; a
 second build finds it and returns, a lock whose pid is gone is taken over. The server takes it too, for
@@ -65,13 +68,14 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..core import day_start, kept, sealing, stays, stopping, store
 from ..core import index as index_module
 from ..core.store import Logbook, _alive
+from . import day_photos, spend
 
 if TYPE_CHECKING:
     from ..core.flights import Airports
@@ -266,6 +270,7 @@ class Page:
     tiers: list[int] | None = None  # the gate it was built through (`gate`); None: every tier
     seq: int | None = None  # the record's seq the page read up to; None: not said
     settled: str | None = None  # the stamp it was rendered under (`settled`); None: not said
+    beside: str = ""  # the files of `state/` it alone reads, as they stood (`Beside.of`); "": none
     gated: bool = True  # whether `pages.json` names its gate: a page that does not is served to no gate
 
     def to_json(self) -> dict[str, Any]:
@@ -294,6 +299,7 @@ def _page(v: object) -> Page | None:
         tiers=_tiers(v.get("tiers")),
         seq=v["seq"] if isinstance(v.get("seq"), int) and not isinstance(v.get("seq"), bool) else None,
         settled=v["settled"] if isinstance(v.get("settled"), str) else None,
+        beside=v["beside"] if isinstance(v.get("beside"), str) else "",
         gated="tiers" in v and (v["tiers"] is None or _tiers(v["tiers"]) is not None),
     )
 
@@ -383,14 +389,15 @@ class Library:
     def page(self, target: str, stamp: str | None = None) -> tuple[Page, bytes] | None:
         """The built page at `target` and its bytes; None when the build does not hold it, or, given
         the `stamp` the server reads under now (`settled`), when the page was rendered under another
-        or names none: a page of older settings or an older logbook is never answered as current."""
+        or names none, or a file it alone reads was written since (`Beside`): a page of older settings
+        or an older logbook is never answered as current."""
         with self._lock:
             self._load()
             found = self._pages.get(target)
             dropped = self._hidden.get(target)
         if found is None or (dropped is not None and (found.seq is None or found.seq < dropped)):
             return None
-        if stamp is not None and found.settled != stamp:
+        if stamp is not None and (found.settled != stamp or found.beside != Beside(self.lb).of(target)):
             return None
         try:
             body = (self.folder / found.file).read_bytes()
@@ -438,10 +445,13 @@ class Library:
         tiers: Iterable[int] | None = None,
         seq: int | None = None,
         settled: str | None = None,
+        beside: str | None = None,
     ) -> Page:
         """`response` kept at `target`, as read through `tiers` (`gate`) up to `seq` under the stamp
-        `settled` (the settings and the code it was rendered under, `settled`): its bytes with the
-        build's footer note, its file written when the bytes changed, the manifest naming it (written now, or
+        `settled` (the settings and the code it was rendered under, `settled`) and with the files it
+        alone reads as in `beside` (`Beside.of`, taken before it was read; as they stand now when not
+        given): its bytes with the build's footer note, its file written when the bytes changed, the
+        manifest naming it (written now, or
         with `save` False at the build's next `save`, so a build of hundreds of pages writes `pages.json`
         a few times, not once each). `Sealed` on a record that may not keep its pages here (`allowed`),
         before anything is written; with `save`, `Busy` while another process holds the build lock,
@@ -450,7 +460,7 @@ class Library:
             raise Sealed(SEALED)
         if save:
             with self._holding():
-                self.put(target, response, head, asked, save=False, tiers=tiers, seq=seq, settled=settled)
+                self.put(target, response, head, asked, False, tiers, seq, settled, beside)
                 return self._put_saved(target)
         when = self.now()
         local = self._local(when)
@@ -479,6 +489,7 @@ class Library:
             gate(tiers),
             seq,
             settled,
+            Beside(self.lb).of(target) if beside is None else beside,
         )
         with self._lock:
             self._load()
@@ -805,18 +816,21 @@ class Result:
 def settled(lb: Logbook, site: Site) -> str:
     """What the pages read besides the lines and the clock: `logbook.json` without its head and seq,
     the settings beside the chain (`kept.stamp`), the code that renders them (logbook's version and
-    the source of every module of the package, `_code`), the review's bookkeeping and the circle's
-    pages (`Site._beside`), and the gate the site reads through (`gate`). A build under another is a
-    full one, and a page written under another is never reused as this one's (`Page.settled`)."""
+    the source of every module of the package, `_code`), the places the owner said no to and the
+    circle's pages (`Site.settings`), and the gate the site reads through (`gate`). What these say, not
+    when they were written: a file written again with the same words is the same stamp. A build under
+    another is a full one, and a page written under another is never reused as this one's
+    (`Page.settled`), so nothing a sync, a close or a build itself writes belongs here: a file one page
+    reads is that page's (`Beside`)."""
     from .. import __version__
 
-    beside, tiers = site._beside(), json.dumps(gate(site.tiers))
-    key = (__version__, _code(), tiers, *beside, *_stats(lb))
+    tiers = json.dumps(gate(site.tiers))
+    key = (str(lb.root), __version__, _code(), tiers, *site.settings_stats(), *_stats(lb))
     with _STAMPS_LOCK:
         found = _STAMPS.get(key)
     if found is not None:
         return found
-    stamp = kept.stamp(lb, __version__, _code(), *beside, tiers)
+    stamp = kept.stamp(lb, __version__, _code(), *site.settings(), tiers)
     with _STAMPS_LOCK:
         if len(_STAMPS) >= STAMPS_KEPT:
             _STAMPS.clear()
@@ -832,7 +846,8 @@ _STAMPS_LOCK = threading.Lock()
 def _stats(lb: Logbook) -> list[str]:
     """Each file `kept.stamp` reads, as its path and its stat (mtime, size, inode): `logbook.json`,
     the identity file, `places.json`, `assets.json` and all of `policy/`. A stamp is worked out again
-    only when one of them, or what `Site._beside` names, changed: a request reads stats, not bytes."""
+    only when one of them, or what `Site.settings_stats` names, changed: a request reads stats, not
+    bytes."""
     files = [
         lb.meta_path,
         lb.identity_file,
@@ -840,15 +855,51 @@ def _stats(lb: Logbook) -> list[str]:
         lb.root / "assets.json",
         *sorted((lb.root / "policy").glob("*")),
     ]
-    out = []
-    for f in files:
-        try:
-            st = f.stat()
-        except OSError:
-            out.append(f"{f} -")
-            continue
-        out.append(f"{f} {st.st_mtime_ns} {st.st_size} {st.st_ino}")
-    return out
+    return [stat_of(f, str(f)) for f in files]
+
+
+def stat_of(file: Path, name: str) -> str:
+    """`file` as its `name` and its stat (mtime, size, inode), or `-` when it is not there."""
+    try:
+        st = file.stat()
+    except OSError:
+        return f"{name} -"
+    return f"{name} {st.st_mtime_ns} {st.st_size} {st.st_ino}"
+
+
+# the bookkeeping of `state/` that one kind of page reads and no other, by the page's address: a run that
+# calls a model writes the first, a photo passed over the second, `lab hold census` the third. Each is
+# those pages' change (`Page.beside`), never a new stamp of the whole Library (`settled`)
+PAGE_STATE: tuple[tuple[re.Pattern[str], tuple[PurePath, ...]], ...] = (
+    (re.compile(r"^/$"), (spend.LOG_FILE,)),
+    (re.compile(r"^/day/"), (day_photos.STATE_FILE,)),
+    (re.compile(r"^/week/"), tuple(PurePosixPath("state/hold") / f"{c}.json" for c in ("senders", "drive"))),
+)
+
+
+class Beside:
+    """The files of `PAGE_STATE` as they stand, each looked at once: a build notes them before it reads
+    a page, so one written while it runs leaves its pages to be rendered again."""
+
+    def __init__(self, lb: Logbook):
+        self.root = lb.root
+        self._found: dict[PurePath, str] = {}
+
+    def of(self, target: str) -> str:
+        """What the page at `target` alone reads, as it stands; "" for a page with no file of its own."""
+        path = target.partition("?")[0]
+        files = [f for page, own in PAGE_STATE if page.match(path) for f in own]
+        for f in files:
+            if f not in self._found:
+                self._found[f] = stat_of(self.root.joinpath(*f.parts), f.as_posix())
+        return "\n".join(self._found[f] for f in files)
+
+    def all(self) -> Beside:
+        """Every file looked at now."""
+        for _page, files in PAGE_STATE:
+            for f in files:
+                self._found[f] = stat_of(self.root.joinpath(*f.parts), f.as_posix())
+        return self
 
 
 def _code() -> str:
@@ -970,6 +1021,7 @@ def _build(
         before = library.pages()
         last = library.built()
         stamp = settled(lb, site)
+        beside = Beside(lb).all()  # before any page is read: what is written while it builds is seen
         began = library.now()
         # the build this one goes on from: the last that ended, or one that stopped before its end
         # (`stopped`: its process gone, its pages kept), read at the same settings through the same gate
@@ -1015,7 +1067,7 @@ def _build(
                 wanted = [
                     t
                     for t in wanted
-                    if _older(before, t, stamp, floor)
+                    if _older(before, t, stamp, floor, beside)
                     or not library.intact(t)
                     or ((floor is None or moved) and _wanted_since(t, days, kinds, before, new_years))
                 ]
@@ -1040,6 +1092,7 @@ def _build(
                     tiers=tiers,
                     seq=seq,
                     settled=stamp,
+                    beside=beside.of(target),
                 )
                 took[target] = seconds
                 if old is None or old.etag != page.etag:
@@ -1077,7 +1130,7 @@ def _build(
             gone = [
                 t
                 for t, p in library.pages().items()
-                if (keep is not None and t not in keep) or _older({t: p}, t, stamp, floor)
+                if (keep is not None and t not in keep) or _older({t: p}, t, stamp, floor, beside)
             ]
             removed = len(library.drop(gone))
         if renews:
@@ -1089,7 +1142,7 @@ def _build(
         slowest = sorted(took.items(), key=lambda kv: (-kv[1], kv[0]))[:SLOWEST]
         pages = library.pages()
         # whole only when every page it counts was written at its stamp and read at least its floor
-        whole = renews and not any(_older(pages, t, stamp, floor) for t in pages)
+        whole = renews and not any(_older(pages, t, stamp, floor, beside) for t in pages)
         with library._lock:
             library._load()
             library._built = {
@@ -1121,13 +1174,14 @@ def intact(page: Page, body: bytes) -> bool:
     return page.etag == f'"b-{hashlib.sha256(body).hexdigest()[:20]}"'
 
 
-def _older(before: Mapping[str, Page], target: str, stamp: str, floor: int | None) -> bool:
+def _older(before: Mapping[str, Page], target: str, stamp: str, floor: int | None, beside: Beside) -> bool:
     """Whether a build at `stamp` (`settled`) renders `target` again whatever changed: a page no build
-    wrote, one written under another stamp (other settings, another logbook, or not said), and, for a
-    full build (`floor`: the seq its pages read, or the stopped build's it goes on from), one that read
-    less than that: a page an older build left, never reused as this one's."""
+    wrote, one written under another stamp (other settings, another logbook, or not said), one whose own
+    file of `state/` was written since (`beside`), and, for a full build (`floor`: the seq its pages
+    read, or the stopped build's it goes on from), one that read less than that: a page an older build
+    left, never reused as this one's."""
     page = before.get(target)
-    if page is None or page.settled != stamp:
+    if page is None or page.settled != stamp or page.beside != beside.of(target):
         return True
     return floor is not None and (page.seq is None or page.seq < floor)
 
