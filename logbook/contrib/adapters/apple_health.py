@@ -49,6 +49,11 @@ with its duration as `value` and its activity, energy and distance under `extra`
 skipped and counted, as are rows without a date, without a value, and spans that end before they
 start. Pure: opened `mode=ro`, `immutable=1`, one SELECT streamed through the cursor in start order,
 no network.
+
+The same adapter reads what the Health app's *Export All Health Data* gives, the zip, its folder or the
+XML in it, through `apple_health_export`, whose docstring has the shape and the mapping. The two roads
+name a sample differently (the store by its number, the export by its start), so each leaves out what the
+other already brought: the export through `held`, this store through `existing`.
 """
 
 from __future__ import annotations
@@ -57,8 +62,12 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any
+
+from . import apple_health_export
+from .health_export import Existing
 
 NAME = "apple-health"
 KIND = "health"
@@ -121,13 +130,26 @@ ACTIVITIES = {  # HKWorkoutActivityType, the common ones; an unnamed code keeps 
     84: "underwater_diving", 3000: "other",
 }  # fmt: skip
 
+UNIT = "samples"  # what `progress` counts
+HELD_BATCH = 5_000  # drafts per lookup of what an export brought
+# of an export: what it has that no line has, so `add` does not call it imported in full
+LEFT_COUNTS = (
+    "skipped_type_in_export",
+    "skipped_unknown_unit",
+    "skipped_workout_route",
+    "skipped_ecg",
+    "skipped_open_bucket",
+)
+
 REQUIRED_TABLES = ("samples", "quantity_samples")
 WORKOUT_COLUMNS = ("activity_type", "duration", "total_energy_burned", "total_distance")
 
 
 def sniff(path: Path) -> bool:
-    """A SQLite file with `samples` and `quantity_samples` tables. Never raises."""
+    """A SQLite file with `samples` and `quantity_samples` tables, or an export. Never raises."""
     path = Path(path)
+    if apple_health_export.find(path) is not None:
+        return True
     try:
         if not path.is_file():
             return False
@@ -185,6 +207,9 @@ def run(
     since: str | None = None,
     counts: dict[str, int] | None = None,
     tier: int | None = None,
+    existing: Existing | None = None,
+    samples_held: apple_health_export.Held | None = None,
+    progress: apple_health_export.Progress | None = None,
 ) -> Iterator[dict[str, Any]]:
     """One health-sample/v1 line per reading, stage or workout, and one per 15-minute bucket of the
     counted types, streamed in start order.
@@ -192,9 +217,36 @@ def run(
     `since` is RFC3339 UTC; lines with `at` before it are not yielded. `counts` tallies
     `skipped_no_date`, `skipped_placeholder_date`, `skipped_no_value`, `skipped_bad_span`,
     `skipped_other_type`, `skipped_unknown_stage` and `skipped_over_cap` (RFC 0014 rules 3, 7, 8).
-    `tier` overrides the default 3 (`logbook add --tier`)."""
+    `tier` overrides the default 3 (`logbook add --tier`). `existing` (the record's lines by key) and
+    `samples_held` (its lines of this source between two days) leave out what came by the other road,
+    counted `skipped_held_from_export` and `skipped_held_from_backup`; `progress` is for an export."""
     path = Path(path)
-    state = _State(counts if counts is not None else {}, since, tier or TIER)
+    counts = counts if counts is not None else {}
+    export = apple_health_export.find(path)
+    if export is not None:
+        yield from apple_health_export.run(export, since, counts, tier or TIER, samples_held, progress)
+        return
+    yield from _not_exported(_store(path, _State(counts, since, tier or TIER)), existing, counts)
+
+
+def _not_exported(
+    drafts: Iterator[dict[str, Any]], existing: Existing | None, counts: dict[str, int]
+) -> Iterator[dict[str, Any]]:
+    """The store's drafts without those an export already brought, looked up by the `raw_id` it gives."""
+    if existing is None:
+        yield from drafts
+        return
+    for batch in batched(drafts, HELD_BATCH):
+        keys = [apple_health_export.raw_id(draft) for draft in batch]
+        found = existing([(NAME, key) for key in keys if key is not None])
+        for draft, key in zip(batch, keys, strict=True):
+            if key is not None and (NAME, key) in found:
+                _count(counts, "skipped_held_from_export")
+            else:
+                yield draft
+
+
+def _store(path: Path, state: _State) -> Iterator[dict[str, Any]]:
     con = _open(path)
     try:
         query, names = _query(con)

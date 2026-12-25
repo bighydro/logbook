@@ -445,7 +445,7 @@ def _only_copy(f: File) -> str | None:
         return None
     if f.consumer.left is None:
         return "imported before the files it names were counted; import it again, or use --to DIR"
-    return f"{_why_keep([f.consumer.left])}; --to DIR moves it"
+    return f"{_why_keep([f.consumer])}; --to DIR moves it"
 
 
 def _prune(start: Path, inbox: Path) -> None:
@@ -490,7 +490,7 @@ def hint(root: Path, inputs: list[Path]) -> str | None:
     if keep:
         runs = [latest.get(describe(root, p)) for p in keep]
         what = keep[0].name if len(keep) == 1 else f"{len(keep)} inputs"
-        said.append(f"keep {what}: {_why_keep([run.left if run else None for run in runs])}")
+        said.append(f"keep {what}: {_why_keep(runs)}")
     return "\n".join(said) or None
 
 
@@ -508,9 +508,15 @@ def _may_go(root: Path, inputs: list[Path]) -> str:
     )
 
 
-def _why_keep(left: Sequence[int | None]) -> str:
-    if not any(left):
+MORE_THAN_LINES = ("apple-health",)  # what they leave in an input is data they do not read, not files
+
+
+def _why_keep(runs: Sequence[Import | None]) -> str:
+    unsure = [run for run in runs if run is not None and run.left]
+    if not unsure:
         return "this run cannot tell whether the record holds every photo and file in it"
+    if all(run.adapter in MORE_THAN_LINES for run in unsure):
+        return "it has more than the record holds"
     return "the record names photos or files in it but holds no copy of them"
 
 
