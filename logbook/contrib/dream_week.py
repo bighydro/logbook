@@ -483,14 +483,16 @@ def _movers(
 def _promises(
     lb: Logbook, sunday: str, ids: set[str], tiers: Sequence[int], made: Material
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int], list[promise_reader.Proposal]]:
-    """The promises open both ways on the week's Sunday (`promises.extract` to that day, shown, and open
-    as the Sunday stood: one closed later, by a task or a signed day written after it, was open then,
+    """The promises open both ways on the week's Sunday (`promises.extract`, made by that day, shown, and
+    open as the Sunday stood: one closed later, by a task or a signed day written after it, was open then,
     so what a later week does never changes this one): what the owner owes (their own and what was
     asked of them) and what is owed to them, the latest first, `PROMISES` each way at most, each read
     from a line under the ceiling; and those lines' ids with their tiers. A promise made in the week
     carries its line's reference. And every promise open then under the ceiling, for the movers'
     counts (`_owed`)."""
-    report = promise_reader.extract(lb, until=sunday)
+    # the whole record's reading, kept between heads (`promises.extract` with no argument), cut at the
+    # Sunday: asked for only that long it would read every message again, for each week, at every close
+    made_by = [p for p in promise_reader.extract(lb).proposals if p.day <= sunday]
     days = day_start.of(lb.meta)
     with lb.index() as idx:
 
@@ -501,7 +503,7 @@ def _promises(
             found = [line for line in (idx.by_id(c) for c in closers) if line]
             return not any(days.day_of(str(line["at"])) <= sunday for line in found)
 
-        wanted = [p for p in report.proposals if p.shows and p.role is not None and open_then(p)]
+        wanted = [p for p in made_by if p.shows and p.role is not None and open_then(p)]
         found = [line for line in (idx.by_id(i) for i in dict.fromkeys(p.line for p in wanted)) if line]
     tier_of = {str(line["id"]): int(line.get("tier") or 1) for line in reading.crossing(found, tiers)}
     out: dict[str, list[dict[str, Any]]] = {"you_owe": [], "they_owe": []}
