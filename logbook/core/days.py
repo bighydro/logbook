@@ -31,7 +31,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import day as day_reader
-from . import health, reading, stays, story
+from . import drafts, health, reading, stays, story
 from .chain import Line
 from .export import day_range
 from .flights import Airports
@@ -50,12 +50,17 @@ DOT = day_reader.DOT
 def usual_sources(lb: Logbook, first: str, last: str, tiers: Sequence[int] | None = None) -> list[str]:
     """The sources with a line on at least `USUAL_SHARE` of the local days in [first, last] that
     have any line, sorted; none when no day has one. With `tiers`, counted over the lines of those
-    tiers only, so a gated reading's days are not all gaps in a source the gate holds back."""
+    tiers only, so a gated reading's days are not all gaps in a source the gate holds back. A model
+    is never one: its drafts are written about the record, so a day without one misses nothing."""
     with lb.index() as idx:
         logged, per_source = idx.source_days(first, last, tiers)
     if not logged:
         return []
-    return sorted(source for source, n in per_source.items() if n >= logged * USUAL_SHARE)
+    return sorted(
+        source
+        for source, n in per_source.items()
+        if n >= logged * USUAL_SHARE and not source.startswith(drafts.SOURCE_PREFIX)
+    )
 
 
 def read(
