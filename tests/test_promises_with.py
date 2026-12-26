@@ -98,7 +98,7 @@ def test_the_week_s_movers_read_the_promises_open_on_its_sunday_and_none_again(
     week_lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
 ):
     """Ola's promise to the owner, made in Zürich, was open on the Sunday and is kept today: the week
-    counts it owed to the owner, from the proposals it read once, to its Sunday; read afresh today it
+    counts it owed to the owner, from the proposals it read once, cut at its Sunday; read afresh today it
     is gone. The movers read no promise of their own."""
     fake(monkeypatch)
     assert run_cli("dream", "--catch-up")[0] == 0
@@ -106,7 +106,7 @@ def test_the_week_s_movers_read_the_promises_open_on_its_sunday_and_none_again(
     assert run_cli("promises", "done", theirs.id)[0] == 0
     calls = _extracts(monkeypatch)
     read = dream_week.material(week_lb, W25, MONDAY, SUNDAY, policy.dream_entry(week_lb.root))
-    assert calls == [{"until": SUNDAY}], "the week's one read of promises, to its Sunday"
+    assert calls == [{}], "the week's one read of promises: the whole record's, kept between heads"
     ola = next(m for m in read.made.data["people"]["movers"] if m["name"] == "Ola Nordmann")
     assert (ola["they_owe"], ola["you_owe"]) == (1, 0), "open on the Sunday, kept after it"
 

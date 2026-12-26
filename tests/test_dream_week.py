@@ -518,6 +518,44 @@ def test_a_mover_s_promises_are_counted_as_the_sunday_stood(
     assert f"{W25}  unchanged" in out
 
 
+def test_a_week_already_dreamed_is_compared_without_reading_every_message_again(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
+):
+    """The close compares each week of its window every morning: the promises come from the reading
+    kept beside the index, brought forward by what was appended, never from every line of the record;
+    and one made after the Sunday is in the reading and not in the week."""
+    from logbook.contrib import promises as promise_reader
+
+    fake(monkeypatch)
+    run_cli("dream", "--catch-up")
+    lb.append(
+        at="2026-06-22T08:00:00Z",
+        source="manual",
+        kind="note",
+        tier=2,
+        payload={"schema": "note/v1", "text": "I will send Kari the harbour papers tomorrow."},
+    )
+    whole: list[Any] = []
+    real = promise_reader._extract
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        since = args[1] if len(args) > 1 else kwargs.get("since")
+        if since is None and kwargs.get("after_seq") is None:  # a journey's own days are read by `since`
+            whole.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(promise_reader, "_extract", counted)
+    out = run_cli("dream", "--catch-up")[1]
+    assert f"{W24}  unchanged" in out and f"{W25}  unchanged" in out, out
+    assert not whole, "every message of the record was read again"
+    found = policy.dream_entry(lb.root)
+    read = dream_week.material(lb, W25, "2026-06-15", "2026-06-21", found)
+    given = read.made.data["people"]["promises"]
+    assert all("harbour papers" not in p["quote"] for side in given.values() for p in side)
+    made = [p for p in promise_reader.extract(lb).proposals if "harbour papers" in p.match.quote]
+    assert [p.day for p in made] == ["2026-06-22"]
+
+
 def test_read_count_is_the_week_s_own_lines_and_the_rest_is_counted_beside(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
 ):
