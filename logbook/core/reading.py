@@ -133,7 +133,7 @@ class Reading:
         return [line for line in kept if first <= self.day_of(line) <= last]
 
     def of_kind(self, kind: str) -> list[Line]:
-        return [line for line in self.lines if line.get("kind") == kind]
+        return list(self.by_kind.get(kind, ()))
 
     @functools.cached_property
     def voices(self) -> attribution.Voices:
@@ -142,6 +142,22 @@ class Reading:
         a name learned above it is `a named voice`."""
         known = self.identities if self.every is None else self.every
         return attribution.Voices(known, self.owner.entities, self.owner.id, self.voice_gate)
+
+    @functools.cached_property
+    def evidence(self) -> present.Evidence:
+        """The window's evidence lines by the days they touch, grouped once: who was at a stay is asked
+        for every trip and chapter of a long reading, and walks the lines of that stay's days."""
+        return present.Evidence(self.lines, self.tz)
+
+    @functools.cached_property
+    def corrected(self) -> tuple[Line, ...]:
+        """The transcripts that supersede another, in chain order, found once: a stay is read with them
+        wherever they are, so the transcript each one replaces does not stand."""
+        return tuple(
+            line
+            for line in self.by_kind.get("transcript", ())
+            if isinstance((line.get("payload") or {}).get("supersedes"), str)
+        )
 
     @functools.cached_property
     def by_kind(self) -> Mapping[str, tuple[Line, ...]]:

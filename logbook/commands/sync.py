@@ -633,6 +633,8 @@ def _build_library(lb: Logbook) -> str:
         return "library failed"
     failed = f", {len(result.failed):,} failed" if result.failed else ""
     print(f"library: {result.pages:,} pages, {result.written:,} written{failed}, in {result.seconds} s")
+    if result.slowest:
+        print(f"  {result.slowest_text()}")
     return "library built"
 
 

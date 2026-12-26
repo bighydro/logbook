@@ -47,6 +47,9 @@ MIN_HOME_NIGHTS = 14
 TOP = 5  # places and people listed per chapter
 HOME, TRIP, GAP = "home", "trip", "gap"
 LOCATION = "location"
+# what the cut reads of the lines: a reading of these alone (`reading.read(kinds=)`) finds the same
+# chapters, the track taken from the index's columns; its `still_spoke` counts only these kinds
+READ_KINDS = trips.READ_KINDS
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EN_DASH = "\u2013"
 ARROW = "\u2192"
@@ -136,7 +139,8 @@ def chapters(reading: Reading, settings: Settings | None = None) -> dict[str, An
         home_by_day, how = _inferred_homes(reading.days, home_of_night, settings.min_home_nights), "inferred"
     else:
         home_by_day, how = dict.fromkeys(reading.days), None
-    located = _located_days(reading)
+    track = _track(reading)
+    located = {day for day, _id in track}
     gaps = _runs(reading.days, lambda day: day not in located, settings.min_gap_days)
     found_trips, warning = trips.trips(reading)
     long_trips = [t for t in found_trips if t.nights >= settings.min_trip_nights]
@@ -162,7 +166,7 @@ def chapters(reading: Reading, settings: Settings | None = None) -> dict[str, An
             runs[-1].append(day)
         else:
             runs.append([day])
-    evidence = present.Evidence(reading.lines, reading.tz)
+    evidence = reading.evidence
     days_of = {str(line["id"]): reading.day_of(line) for line in reading.lines}
     by_day: dict[str, list[Any]] = {}
     for line in reading.lines:
@@ -181,7 +185,7 @@ def chapters(reading: Reading, settings: Settings | None = None) -> dict[str, An
             entry["title"] = f"gap: no track for {_plural(len(days), 'day')}"
         else:
             entry["title"] = f"home: {entry['home']}" if entry["home"] else "home unknown"
-        entry["opened_by"] = _opened_by(entry, out[-1] if out else None, how, reading, nights)
+        entry["opened_by"] = _opened_by(entry, out[-1] if out else None, how, track, nights)
         out.append(entry)
     report: dict[str, Any] = {
         "window": window_json(reading),
@@ -314,7 +318,7 @@ def _opened_by(
     c: dict[str, Any],
     before: dict[str, Any] | None,
     how: str | None,
-    reading: Reading,
+    track: Sequence[tuple[str, str]],
     nights: dict[str, stays.Night],
 ) -> dict[str, Any]:
     """What opened the chapter, and the lines that show it: the first point of its first night's
@@ -330,7 +334,7 @@ def _opened_by(
     if c["kind"] == GAP:
         spoke = ", ".join(f"{s} {n}" for s, n in c["still_spoke"].items()) or "nothing"
         detail = f"no location line for {_plural(c['days'], 'day')}; still spoke: {spoke}"
-        return {"kind": "track gap", "detail": detail, "lines": _around_gap(c["start"], c["end"], reading)}
+        return {"kind": "track gap", "detail": detail, "lines": _around_gap(c["start"], c["end"], track)}
     if c["kind"] == TRIP:
         return {
             "kind": "trip",
@@ -353,16 +357,13 @@ def _opened_by(
     return {"kind": "home change", "detail": f"{before['home']} {ARROW} {c['home']}", "lines": first_point}
 
 
-def _around_gap(first: str, last: str, reading: Reading) -> list[str]:
+def _around_gap(first: str, last: str, track: Sequence[tuple[str, str]]) -> list[str]:
     before = after = None
-    for line in reading.lines:
-        if line.get("kind") != LOCATION or line.get("payload", {}).get("subject"):
-            continue
-        day = reading.day_of(line)
+    for day, line_id in track:
         if day < first:
-            before = str(line["id"])
+            before = line_id
         elif day > last and after is None:
-            after = str(line["id"])
+            after = line_id
     return [id_ for id_ in (before, after) if id_]
 
 
@@ -460,12 +461,26 @@ def _inferred_homes(
 # -- helpers ------------------------------------------------------------------------------------------------
 
 
-def _located_days(reading: Reading) -> set[str]:
-    return {
-        reading.day_of(line)
-        for line in reading.lines
-        if line.get("kind") == LOCATION and not line.get("payload", {}).get("subject")
-    }
+def _track(reading: Reading) -> list[tuple[str, str]]:
+    """The local day and the id of each location line of the owner's in the reading, in chain order: from
+    its lines, or, for a reading that holds other kinds only (`READ_KINDS`), from the index's columns."""
+    if reading.kinds is None or LOCATION in reading.kinds or reading.window is None:
+        return [
+            (reading.day_of(line), str(line["id"]))
+            for line in reading.of_kind(LOCATION)
+            if not line.get("payload", {}).get("subject")
+        ]
+    start, end = reading.window
+    # the day before and after too: under a `day_start` the window's ends are not midnight
+    first = (date.fromisoformat(reading.first) - timedelta(days=1)).isoformat()
+    last = (date.fromisoformat(reading.last) + timedelta(days=2)).isoformat()
+    with reading.lb.index() as idx:
+        rows = idx.location_rows(first, last, reading.tiers)
+    return [
+        (reading.day_start.day_of(at), line_id)
+        for _seq, line_id, at, _lat, _lon, subject, retracted in sorted(rows, key=lambda row: row[0])
+        if not subject and not retracted and (when := stays.instant(at)) is not None and start <= when < end
+    ]
 
 
 def _runs(days: Sequence[str], test: Any, at_least: int) -> list[tuple[str, str]]:

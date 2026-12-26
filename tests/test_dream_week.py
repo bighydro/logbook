@@ -492,6 +492,15 @@ def test_a_promise_kept_after_the_sunday_leaves_the_week_as_it_was(
     assert len(seen["weeks"]) == sent
 
 
+def test_a_catch_up_says_how_long_each_step_took(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):
+    """The close's log shows the steps as one: which of them the time went to is one line of it."""
+    fake(monkeypatch)
+    err = run_cli("dream", "--catch-up")[2]
+    (took,) = [line for line in err.splitlines() if line.startswith("took ")]
+    steps = [part.rsplit(" ", 2)[0] for part in took.removeprefix("took ").split(drafts.DOT)]
+    assert steps == ["days", "weeks", "calls", "journeys", "months and chapters"]
+
+
 def test_a_mover_s_promises_are_counted_as_the_sunday_stood(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
 ):

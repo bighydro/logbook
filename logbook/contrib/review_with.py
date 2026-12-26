@@ -249,7 +249,7 @@ def queue_of(rd: Reading, stretch: Stretch, relations: acts.Relations, limit: in
     """The queue of `stretch` from its reading `rd` and the record's relation notes."""
     wanted = set(stretch.days)
     start, end = rd.day_start.span(stretch.first)[0], rd.day_start.span(stretch.last)[1]
-    near = present.Evidence(rd.lines, rd.tz)
+    near = rd.evidence
     again = [
         line
         for line in rd.lines

@@ -318,17 +318,11 @@ def companions(
     per person (by entity id, else by name) with the evidence of every stay merged, most evidence
     first. A person confirmed at one stay and proposed at another is confirmed, never a proposal
     too, so the confirmed and the proposed lists of a trip share nobody."""
+
     # each stay read with the evidence of its own days (every source places only a line that overlaps
     # the stay or lies inside it) and the transcripts that supersede another, wherever they are
-    near = present.Evidence(reading.lines, reading.tz)
-    again = [
-        line
-        for line in reading.lines
-        if line.get("kind") == "transcript" and isinstance((line.get("payload") or {}).get("supersedes"), str)
-    ]
-
     def evidence(stay: stays.Segment) -> list[Line]:
-        found = {str(line.get("id")): line for line in [*near.near(stay), *again]}
+        found = {str(line.get("id")): line for line in [*reading.evidence.near(stay), *reading.corrected]}
         return sorted(found.values(), key=lambda line: int(line.get("seq", 0)))
 
     found = [
