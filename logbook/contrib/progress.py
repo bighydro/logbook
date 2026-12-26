@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..core import day_start, drafts, kept, notes, reading, signing, trips
@@ -42,7 +43,7 @@ SCHEMA = "progress/v1"  # the JSON twin's shape; a reader's own, never a line
 WINDOWS = (7, 30)  # the days over which the open promises' movement is said
 KEPT_VERSION = 1
 KEPT_FILE = "progress-journeys{gate}.json"  # the journeys' bounds, beside the index (`kept`), per gate
-TRACK = ("location", "retraction")  # one appended since: the journeys are derived again
+AROUND = 7  # days read on both sides of a stretch to know whether it is a journey (`journey_at`)
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,29 @@ def journeys_kept(
     return _trips(lb, tiers, airports)[0]
 
 
+def journey_at(
+    lb: Logbook, first: str, last: str, tiers: Sequence[int] | None = None, airports: Airports | None = None
+) -> trips.Trip | None:
+    """The journey the record derives with these days as its bounds, its bounds only, or None: for a page
+    that is of a stretch of days and never waits for the whole track. The kept bounds (`_trips`) answer
+    while they stand, and after points were appended still for days `AROUND` before the earliest of them.
+    Otherwise the days themselves are read, with `AROUND` on both sides: a journey of these bounds has a
+    night that is none of its own on either side of them, so no wider reading would say more."""
+    around = timedelta(days=AROUND)
+    before = (date.fromisoformat(first) - around).isoformat()
+    after = (date.fromisoformat(last) + around).isoformat()
+    held, since = _held(lb, tiers)
+    if held is not None and (since is None or after < since):
+        found = [_bounds(b) for b in held["journeys"]]
+        return next((t for t in found if (t.start, t.end) == (first, last)), None)
+    whole = reading.record_days(lb, "location", tiers)
+    if whole is None or whole[1] < first or last < whole[0]:
+        return None
+    window = max(whole[0], before), min(whole[1], after)
+    rd = reading.read(lb, *window, airports or Airports.load(), tiers, ())
+    return next((t for t in trips.trips(rd)[0] if (t.start, t.end) == (first, last)), None)
+
+
 def read(
     lb: Logbook,
     today: str | None = None,
@@ -214,19 +238,13 @@ def _trips(
     read again only when a location line or a retraction was appended since, or the head they were
     read at is no longer the record's: signing a day, naming a journey or a promise kept moves the
     head and reads the kept bounds."""
-    gate = "" if tiers is None else "-" + "-".join(str(t) for t in sorted({int(t) for t in tiers}))
-    at = kept.path(lb, KEPT_FILE.format(gate=gate))
-    stamp = kept.stamp(lb, str(KEPT_VERSION), gate, kept.code_digest(__file__, trips.__file__))
-    held = kept.load(at)
+    held, since = _held(lb, tiers)
+    if held is not None and since is None:
+        return [_bounds(b) for b in held["journeys"]], held.get("warning")
     with lb.index() as idx:
         seq, head = idx.indexed()
-        if held is not None and held.get("stamp") == stamp and int(held.get("seq", -1)) <= seq:
-            since = int(held["seq"])
-            line = idx.by_seq(since) if since else None
-            same = not since or (line is not None and str(line.get("hash")) == str(held.get("head")))
-            if same and not set(idx.appended(since)) & set(TRACK):
-                return [_bounds(b) for b in held["journeys"]], held.get("warning")
     found, warning = _derive(lb, tiers, airports)
+    at, stamp = _place(lb, tiers)
     kept.save(
         at,
         {
@@ -238,6 +256,37 @@ def _trips(
         },
     )
     return found, warning
+
+
+def _place(lb: Logbook, tiers: Sequence[int] | None) -> tuple[Path | None, str]:
+    """Where the kept bounds are for the gate `tiers`, and the stamp they stand under."""
+    gate = "" if tiers is None else "-" + "-".join(str(t) for t in sorted({int(t) for t in tiers}))
+    stamp = kept.stamp(lb, str(KEPT_VERSION), gate, kept.code_digest(__file__, trips.__file__))
+    return kept.path(lb, KEPT_FILE.format(gate=gate)), stamp
+
+
+def _held(lb: Logbook, tiers: Sequence[int] | None) -> tuple[dict[str, Any] | None, str | None]:
+    """The kept bounds, and the earliest day of the points appended since (None when they stand whole);
+    no bounds when none are kept under today's stamp, their head is no longer the record's, or a line
+    was retracted or a point corrected since, which may be of any day."""
+    at, stamp = _place(lb, tiers)
+    held = kept.load(at)
+    if held is None or held.get("stamp") != stamp:
+        return None, None
+    since = int(held.get("seq", -1))
+    with lb.index() as idx:
+        if not 0 <= since <= idx.indexed()[0]:
+            return None, None
+        line = idx.by_seq(since) if since else None
+        if since and (line is None or str(line.get("hash")) != str(held.get("head"))):
+            return None, None
+        new = idx.appended(since)
+    if "retraction" in new:
+        return None, None
+    if "location" not in new:
+        return held, None
+    first, _count, corrected = new["location"]
+    return (None, None) if corrected else (held, first)  # a point corrected may have been of any day
 
 
 def _derive(

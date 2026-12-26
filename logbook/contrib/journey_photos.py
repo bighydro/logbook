@@ -348,8 +348,7 @@ def read(
     stretch."""
     first, last = stretch(first, last)
     days = day_start.of(lb.meta)
-    ref = f"trip:{first}:{last}"
-    trip = next((t for t in progress.journeys_kept(lb, None, airports) if t.id == ref), None)
+    trip = progress.journey_at(lb, first, last, None, airports)
     until = trip.until if trip is not None else last
     with lb.index() as idx:
         marks = idx.retractions()
@@ -782,11 +781,19 @@ def _pictures(data: Mapping[str, Any]) -> str:
     n = data["counts"]["without_picture"]
     if not n:
         return ""
+    if n == data["counts"]["choice"]:
+        said = (
+            f"The pictures of these days are not in your Logbook yet, only when and where each of the"
+            f" {_plural(n, 'photo')} was taken. So there is nothing to choose from here."
+        )
+    else:
+        said = (
+            f"{_plural(n, 'photo')} {'has' if n == 1 else 'have'} no picture on this machine, so nothing here"
+            f" can suggest {'it' if n == 1 else 'them'}."
+        )
     command = f"logbook import attachments immich-previews --since {data['from']} --until {data['until']}"
-    has = "has" if n == 1 else "have"
     return (
-        f"<p>{_plural(n, 'photo')} {has} no picture on this machine, so nothing here can suggest"
-        f" {'it' if n == 1 else 'them'}. For the ones in Immich, this brings small copies:</p>\n"
+        f"<p>{said} For the ones in Immich, this brings small copies:</p>\n"
         f"<p><code>{escape(command)}</code></p>\n"
     )
 
