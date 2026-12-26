@@ -358,3 +358,15 @@ def test_an_empty_record_says_so(
     assert _run(capsys, "--json") == ""
     rows = _rows(capsys, "--from", "2026-07-01", "--to", "2026-07-02")
     assert [r["day"] for r in rows] == ["2026-07-01", "2026-07-02"] and rows[0]["gaps"] == []
+
+
+def test_a_model_s_drafts_are_no_usual_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A draft is written about the record, not a source of it: a day without one is no gap, so a site
+    exported without drafts never names the model either."""
+    lb = _week_record(tmp_path, monkeypatch)
+    note = {"schema": "note/v1", "text": "A day."}
+    for d in range(6, 12):
+        lb.append(f"2026-07-{d:02d}T10:00:00Z", "model:qwen2.5-7b-instruct", "note", 2, note)
+    with lb.index() as idx:
+        assert idx.source_days("2026-07-06", "2026-07-12")[1]["model:qwen2.5-7b-instruct"] == 6
+    assert days_reader.usual_sources(lb, "2026-07-06", "2026-07-12") == ["apple-health", "dawarich"]
