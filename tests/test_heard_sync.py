@@ -343,7 +343,9 @@ def test_a_failed_fetch_is_a_counted_skip_noted_and_never_a_retry_storm(
     config = step.Config(sources=("feed",))
     lines = sync_commands._lines(lb)
     counts: dict[str, int] = {}
-    for day in ("2027-01-01", "2027-01-08"):  # weeks later, then a week on: tried again, still dead
+    # counted from the day the runs above noted, which is the machine's own date
+    failed_on = date.fromisoformat(cache["failed"][f"{FEED}/gone.vtt"]["last"])
+    for days in (21, 28):  # weeks later, then a week on: tried again, still dead
         drafts = list(
             step.pull(
                 config,
@@ -352,7 +354,7 @@ def test_a_failed_fetch_is_a_counted_skip_noted_and_never_a_retry_storm(
                 lines=lines,
                 cache=cache,
                 store=lb.attach,
-                today=date.fromisoformat(day),
+                today=failed_on + timedelta(days=days),
                 fetch_entry=policy.heard_fetch(lb.root),
             )
         )
@@ -367,7 +369,7 @@ def test_a_failed_fetch_is_a_counted_skip_noted_and_never_a_retry_storm(
             lines=lines,
             cache=cache,
             store=lb.attach,
-            today=date(2027, 6, 1),
+            today=failed_on + timedelta(days=180),
             fetch_entry=policy.heard_fetch(lb.root),
         )
     )
