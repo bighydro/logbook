@@ -9,6 +9,8 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta, timezone
+from json.encoder import encode_basestring
+from operator import itemgetter
 from typing import Any
 
 Line = dict[str, Any]
@@ -58,7 +60,12 @@ def canonical_json(obj: object) -> str:
 
 
 def _write(obj: object, out: list[str]) -> None:
-    if obj is None:
+    """`obj` as canonical text, appended to `out`. A string is written by `encode_basestring`, the function
+    `json.dumps(s, ensure_ascii=False)` calls for one, without making an encoder for each: `verify`
+    writes every string of the record through here."""
+    if isinstance(obj, str):
+        out.append(encode_basestring(obj))
+    elif obj is None:
         out.append("null")
     elif obj is True:
         out.append("true")
@@ -66,8 +73,6 @@ def _write(obj: object, out: list[str]) -> None:
         out.append("false")
     elif isinstance(obj, int | float):
         out.append(number_text(obj))
-    elif isinstance(obj, str):
-        out.append(json.dumps(obj, ensure_ascii=False))
     elif isinstance(obj, list | tuple):
         out.append("[")
         for i, item in enumerate(obj):
@@ -77,12 +82,14 @@ def _write(obj: object, out: list[str]) -> None:
         out.append("]")
     elif isinstance(obj, dict):
         out.append("{")
-        # §3.2.3: sort by UTF-16 code units; surrogatepass so a bad key is reported by the UTF-8 check
-        items = sorted(((_key(k), v) for k, v in obj.items()), key=_utf16)
+        # §3.2.3: sort by UTF-16 code units; surrogatepass so a bad key is reported by the UTF-8 check.
+        # ASCII keys, as nearly all are, sort the same as they stand
+        items = [(_key(k), v) for k, v in obj.items()]
+        items.sort(key=itemgetter(0) if all(k.isascii() for k, _v in items) else _utf16)
         for i, (key, value) in enumerate(items):
             if i:
                 out.append(",")
-            out.append(json.dumps(key, ensure_ascii=False))
+            out.append(encode_basestring(key))
             out.append(":")
             _write(value, out)
         out.append("}")
