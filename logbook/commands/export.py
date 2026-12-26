@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ..contrib import letter, notion_export, site, trip_bundle, vault, world, world_chart
+from ..contrib import honcho_export, letter, notion_export, site, trip_bundle, vault, world, world_chart
 from ..core import crossing, day_start, flights, policy, sealing, share, stays
 from ..core.chain import Line, is_sealed
 from ..core.export import day_packages, day_range, parse_day, write_package
@@ -187,6 +187,11 @@ def export_arguments(sub: Subparsers) -> None:
         choices=letter.UNITS,
         help="letter: a page per day (default), week, month or journey",
     )
+    s.add_argument(
+        "--again",
+        action="store_true",
+        help="honcho: every signed day, not only those signed since the last export to honcho",
+    )
     s.add_argument("--title", metavar="TEXT", help="letter: the title on its front page")
     s.add_argument("--front", metavar="FILE", help="letter: the front page, in your words, as written")
     s.add_argument("--paper", choices=tuple(letter.PAPERS), help="letter: a5 (default) or letter")
@@ -242,6 +247,9 @@ def cmd_export(a: argparse.Namespace) -> None:
         return
     if a.path == notion_export.DESTINATION:
         _export_notion(lb, a)
+        return
+    if a.path == honcho_export.DESTINATION:
+        _export_honcho(lb, a)
         return
     if a.path == vault.DESTINATION:
         _export_vault(lb, a)
@@ -618,6 +626,64 @@ def _export_notion(lb: Logbook, a: argparse.Namespace) -> None:
         print(text)
     seq, digest = result.line["seq"], result.package_sha256[:12]
     print(f"  recorded as #{seq} {crossing.LINE_SCHEMA}, manifest sha256 {digest}…; nothing sent to Notion")
+
+
+def _export_honcho(lb: Logbook, a: argparse.Namespace) -> None:
+    """honcho FOLDER [--again] [--open] [--force] [--dry-run]: what a self-hosted Honcho may read about
+    the owner's people (`logbook/contrib/honcho_export.py`, #511): the days signed since the last run,
+    tier 1 and 2 only, only lines whose people the owner confirmed, under the `honcho` entry of
+    policy/crossing.json (ADR 0016), as a crossing-package/v1 recorded by a crossing/v1 line (RFC 0011).
+    Nothing is sent: a carrier outside the Logbook puts the folder into Honcho."""
+    try:
+        if not a.target:
+            raise honcho_export.HonchoError("export honcho needs a folder: logbook export honcho <folder>")
+        widening = (
+            ("--since", a.since),
+            ("--until", a.until),
+            ("--tier", a.tier),
+            ("--unsigned", a.unsigned),
+            ("--include-unsigned", a.include_unsigned),
+            ("--mail", a.mail),
+            ("--all-mail", a.all_mail),
+            ("--kinds", a.kinds),
+            ("--out", a.out),
+            ("--to", a.to),
+            ("--from", a.from_day),
+            ("--day", a.day),
+            ("--days", a.days),
+            ("--empty", a.empty),
+        )
+        unused = [flag for flag, given in widening if given]
+        if unused:
+            raise honcho_export.HonchoError(
+                f"export honcho takes no {unused[0]}: the days are those signed since the last run (all with"
+                " --again), the tiers the honcho entry's, never 3, and FOLDER is where it writes"
+            )
+        req = honcho_export.request(lb, again=a.again, open_sealed=a.open)
+        out = Path(a.target).expanduser()
+        try:
+            built = honcho_export.build(lb, req)
+        except honcho_export.NothingNew as e:
+            print(f"export honcho: {e}")
+            return
+        if a.dry_run:
+            print(f"dry run: export honcho {ARROW} {out}; nothing written")
+            print(f"  policy: {policy.policy_path(lb.root)} honcho max_tier {req.entry.max_tier}")
+            for text in honcho_export.rows(built):
+                print(text)
+            return
+        result = honcho_export.export(lb, built, out, force=a.force)
+    except (ValueError, stays.SettingsError) as e:  # HonchoError, CrossingError, a policy file refused
+        print(f"export honcho: {e}", file=sys.stderr)
+        sys.exit(2)
+    except OSError as e:
+        print(f"export honcho: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"export honcho {ARROW} {out}")
+    for text in honcho_export.rows(built):
+        print(text)
+    seq, digest = result.line["seq"], result.package_sha256[:12]
+    print(f"  recorded as #{seq} {crossing.LINE_SCHEMA}, manifest sha256 {digest}…; nothing sent to Honcho")
 
 
 def _export_letter(a: argparse.Namespace) -> None:
