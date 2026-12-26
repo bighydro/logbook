@@ -908,10 +908,17 @@ class Site:
     def still_reading(self, path: str, query: str, limit_s: float) -> Response:
         """The page a reading over the limit is answered with (503): what happened and when the page
         will be there, in one sentence each, never a spinner. With the build, the page is being
-        built in the background; without it (live, the default), the reading was stopped."""
+        built in the background, but for a photo review, which no build holds; without it (live, the
+        default), the reading was stopped."""
         target = path + (f"?{query}" if query else "")
         again = f'<a href="{escape(target)}">this page again</a>'
-        if self.library is not None:
+        if library_build.LIVE_REVIEW.match(path):  # always read as it stands, never built ahead
+            said = (
+                f"This page is read from the record each time you open it, and took longer than {limit_s:g}"
+                f" s, so the reading was stopped. Every other door opens as usual."
+                f" Try {again}, or fewer days."
+            )
+        elif self.library is not None:
             said = (
                 f"This page reads more of the record than the server reads while you wait ({limit_s:g} s)."
                 " It is being built now, in the background, and will be here as a page of its own in a"
@@ -7106,7 +7113,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if time.monotonic() >= deadline:
                 token.cancel(f"over the limit of {server.limit_s:g} s")
-                if server.rebuilder is not None:
+                if server.rebuilder is not None and not library_build.LIVE_REVIEW.match(path):
                     server.rebuilder.ask(path + (f"?{query}" if query else ""))
                 response = server.site.still_reading(path, query, server.limit_s)
                 break

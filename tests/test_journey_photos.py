@@ -20,7 +20,7 @@ from library_record import BERGEN, BERGEN_WINTER, PHOTO_A, PHOTO_B, library_reco
 from persona import photo, utc
 from test_immich_previews import jpeg
 
-from logbook.contrib import journey_photos, library_build, serve
+from logbook.contrib import journey_photos, library_build, progress, serve
 from logbook.core import attachments, day_start, keepers, notes
 from logbook.core.store import Logbook
 
@@ -300,6 +300,64 @@ def test_a_name_from_a_face_is_a_proposal_and_an_unnamed_face_says_nothing(lb: L
     assert [w["name"] for w in p["people"]] == ["Astrid Bakke"] and p["place"] == "Bergen, Norway"
     page = _text(_site(lb))
     assert "Astrid Bakke proposed, from the faces" in _words(page) and "face-1" not in page
+
+
+# -- on a long track --------------------------------------------------------------------------------------
+
+
+def _point(day: str) -> dict[str, Any]:
+    payload = {"schema": "location/v1", "lat": 59.9139, "lon": 10.7522}
+    return {"at": f"{day}T12:00:00Z", "source": "manual", "kind": "location", "tier": 2, "payload": payload}
+
+
+def test_the_review_never_waits_for_the_whole_track(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every point a phone adds, and every new version, made the next review derive every journey of the
+    record first, which on a long track is over the server's limit: the page never opened."""
+
+    def whole(*_args: object) -> None:
+        pytest.fail("the review read the whole track")
+
+    monkeypatch.setattr(progress, "_derive", whole)
+    until = "2022-04-01"
+    unkept = journey_photos.read(lb, FIRST, LAST)
+    assert (unkept["journey"], unkept["until"]) == (f"trip:{FIRST}:{LAST}", until), "nothing kept yet"
+    assert journey_photos.read(lb, FIRST, "2022-03-30")["journey"] is None
+    assert journey_photos.read(lb, "2022-02-10", "2022-02-10")["journey"] is None
+
+    monkeypatch.undo()
+    monkeypatch.setenv("LOGBOOK_HOME", str(lb.root))
+    kept = {(t.start, t.end, t.until) for t in progress.journeys_kept(lb)}
+    monkeypatch.setattr(progress, "_derive", whole)
+    lb.append(**_point("2025-12-31"))
+    for start, end, back in kept:
+        found = journey_photos.read(Logbook(lb.root), start, end)
+        assert (found["journey"], found["until"]) == (f"trip:{start}:{end}", back)
+
+
+def test_a_point_added_beside_a_journey_reads_its_days_again(lb: Logbook) -> None:
+    """Kept bounds hold only for days well before the first point added since."""
+    kept = {(t.start, t.end): t for t in progress.journeys_kept(lb)}
+    assert (FIRST, LAST) in kept
+    lb.append(**{**_point("2022-02-10"), "at": "2022-02-10T21:00:00Z"})
+    fresh = {(t.start, t.end) for t in progress.journeys_kept(Logbook(lb.root))}
+    assert (journey_photos.read(Logbook(lb.root), FIRST, LAST)["journey"] is not None) == (
+        (FIRST, LAST) in fresh
+    )
+
+
+def test_a_review_over_the_limit_never_says_it_is_being_built(lb: Logbook) -> None:
+    site = serve.Site(lb)
+    site.library = library_build.Library(lb)
+    said = site.still_reading(PAGE, "", 15).body.decode("utf-8")
+    assert "Still reading" in said and "built" not in said and "fewer days" in said
+    assert "being built now" in site.still_reading("/places", "", 15).body.decode("utf-8")
+
+
+def test_a_trip_without_its_pictures_says_so(lb: Logbook) -> None:
+    _add(lb, _taken("2023-02-01", "10:00"), _taken("2023-02-01", "11:00"))
+    said = _text(serve.Site(Logbook(lb.root)), "/journeys/2023-02-01/2023-02-01/photos")
+    assert "The pictures of these days are not in your Logbook yet" in said
+    assert "immich-previews --since 2023-02-01 --until 2023-02-01" in said
 
 
 # -- any trip, any stretch --------------------------------------------------------------------------------
