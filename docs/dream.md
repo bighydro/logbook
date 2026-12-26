@@ -138,7 +138,8 @@ The day's material is built from the Day reader under the entry's ceiling, never
 it: the nights either side, the stays and moves with what attached to each and who was there, the
 flights, what the calendar planned where the track has nothing, the health line when tier 3 is allowed;
 then the day's messages by counterpart, how many and, since a message in the reading is under the
-ceiling, their text; the notes in full; the commitments on the day; and the note you wrote when you
+ceiling, their text (in a group, who wrote it too, by the name the record knows them by at the
+entry's tiers; never a number, an address or a name only the app shows); the notes in full; the commitments on the day; and the note you wrote when you
 signed it. Of Google Drive's events (one line per file per hour, thousands on a day a program edits
 files) each stay or move gives the first twelve and, when there were more, `drive` with the `count` of
 all; so do the events the track has no place for, under `unplaced_drive`. The draft still counts every

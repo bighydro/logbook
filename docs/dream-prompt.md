@@ -74,7 +74,8 @@ each with references and, for a canonical person, the `person` id; a stay or sto
 named place's name or `place:<lat>,<lon>`; past twelve Google Drive events an entry gives the first
 twelve and `drive`, the `count` of all), `unplaced` (the same, its count under `unplaced_drive`), `messages` (by counterpart: the count, the
 references, the texts and the counterpart's `person` id when the record resolves one; `agent` on a
-counterpart that is one of the owner's agents, `machine` on a text it wrote), `notes` (in full),
+counterpart that is one of the owner's agents, `machine` on a text it wrote; in a group, `from` on a
+text someone else wrote, the name the record knows them by, left out when it knows none), `notes` (in full),
 `commitments`, `photos` (own camera first, then starred, each `ref`, `at`, `provenance`, `starred`),
 `people` (every canonical person the material names, `id` and `name`; never the owner), `for`
 (`chapter` and `goals`), `named` (the ideas and orgs the owner named, `id`, `kind`, `name`) and `lenses` (`id`, `text`),

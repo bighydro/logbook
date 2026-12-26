@@ -785,7 +785,11 @@ def _counterpart(payload: Mapping[str, Any], names: Mapping[Ref, str]) -> str | 
 def _messages(on_day: Sequence[Line], names: Mapping[Ref, str], made: Material) -> list[dict[str, Any]]:
     """The day's messages by counterpart, a direct chat one counterpart and a group its name: the
     count, the references, and the texts (a message in the reading is under the ceiling, so its
-    text may be read), at most MESSAGES_PER_COUNTERPART of them, each shortened to TEXT_CHARS."""
+    text may be read), at most MESSAGES_PER_COUNTERPART of them, each shortened to TEXT_CHARS. A text
+    someone else wrote in a group says `from` whom, by the name the record knows at the entry's tiers
+    and by nothing else: a sender it does not know stays unnamed, and no number, address or name only
+    the app shows is given. Writing in a group is not being there, so a sender is not noted as one of
+    the day's `people`."""
     by: dict[str, dict[str, Any]] = {}
     for line in on_day:
         if line.get("kind") != "message":
@@ -822,6 +826,11 @@ def _messages(on_day: Sequence[Line], names: Mapping[Ref, str], made: Material) 
                 else f"[{payload.get('media_kind') or 'media'}]"
             )
             said = {"ref": ref, "from_me": bool(payload.get("from_me")), "text": _clip(body, TEXT_CHARS)}
+            if not direct:
+                sender = _sender_ref(payload)
+                wrote = names.get(sender) if sender is not None else None
+                if wrote:
+                    said["from"] = wrote
             if machine.is_machine(payload):
                 said["machine"] = True  # an agent's words: machine text, never a person's
             entry["texts"].append(said)
