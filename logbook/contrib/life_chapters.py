@@ -49,7 +49,7 @@ def found(site: Site) -> list[dict[str, Any]]:
         if whole is None:
             return []
         try:
-            window = reading.read(site.lb, whole[0], whole[1], site.airports, tiers)
+            window = reading.read(site.lb, whole[0], whole[1], site.airports, tiers, chapter_cuts.READ_KINDS)
             return list(chapter_cuts.chapters(window)["chapters"])
         except (stays.SettingsError, ValueError):
             return []

@@ -203,7 +203,7 @@ def _company(rd: Reading) -> Callable[[str], list[dict[str, str]]]:
     """The canonical people confirmed with the owner on a day, by id and name, in name order: no proposed
     face (a name comes only from the owner). `trips.companions`' reading of a day's stays, with the
     window's evidence bucketed once (`present.Evidence`) for every day of the cut, not once a day."""
-    near = present.Evidence(rd.lines, rd.tz)
+    near = rd.evidence
     again = [
         line
         for line in rd.lines

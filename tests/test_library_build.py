@@ -356,6 +356,18 @@ def test_serve_build_full_says_every_page(lb: Logbook, capsys: pytest.CaptureFix
     assert "(every page;" in capsys.readouterr().out
 
 
+def test_a_log_names_the_kind_of_a_slow_page_and_never_its_address() -> None:
+    result = library_build.Result(
+        4,
+        4,
+        0,
+        9.0,
+        {},
+        [("/life/chapters", 4.5), ("/people/kari-id?year=2026", 3.0), ("/search?q=kari", 1.0)],
+    )
+    assert result.slowest_text() == "slowest: /life/chapters 4.5 s, /people/…?year 3 s, /search?q 1 s"
+
+
 def test_a_build_names_its_slowest_pages(lb: Logbook, capsys: pytest.CaptureFixture[str]) -> None:
     library, _site, result = _built(lb)
     slowest = library.built()["slowest"]
@@ -858,6 +870,7 @@ def test_the_server_starts_a_stopped_build_again_and_says_when_it_begins_and_end
         server.server_close()
     assert said[0].startswith("library: a build began at ") and "going on from the build" in said[0]
     assert said[-1].startswith("library: ") and " pages, " in said[-1] and " written, in " in said[-1]
+    assert said[-2].startswith("library: slowest: ")
     assert library_build.Library(lb).underway() is None and library_build.Library(lb).built().get("when")
     assert library.folder == library_build.Library(lb).folder
 

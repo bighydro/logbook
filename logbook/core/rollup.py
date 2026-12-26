@@ -273,7 +273,7 @@ def places(reading: Reading, with_table: bool = False) -> dict[str, Any]:
     (`present.Evidence`); nothing is read per place. `with_table` adds the place × person table
     under `with`."""
     years: dict[str, dict[str, Any]] = {}
-    evidence = present.Evidence(reading.lines, reading.tz)
+    evidence = reading.evidence
     days_of = _days_of_lines(reading)
     company: dict[str, _Company] = {}
     stay_year: dict[str, str] = {}
@@ -550,7 +550,7 @@ def people(reading: Reading) -> dict[str, Any]:
     listed apart, under `unresolved`. The people the owner bound a voice to and would not name are
     never a row: a year that had any says how many, `unnamed` (RFC 0038 §3.4)."""
     years: dict[str, dict[str, Any]] = {}
-    evidence = present.Evidence(reading.lines, reading.tz)
+    evidence = reading.evidence
     days_of = _days_of_lines(reading)
     at_stay: dict[str, dict[tuple[str, str], set[str]]] = {}  # stay id → (year, key) → evidence days
     unnamed: dict[str, set[str]] = {}  # year → the unnamed people heard at a stay of it

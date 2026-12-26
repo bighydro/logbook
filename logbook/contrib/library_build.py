@@ -113,6 +113,7 @@ DOORS = (
     "/gear/manifest/people",
     "/gear/assets",
 )
+LOGGED = ("/life/chapters", "/life/voyage")  # beside the doors, the pages a log may name whole (`_shape`)
 EVERYWHERE = ("retraction", "resolution", "entity", "entity-review", "people-review")  # who is who
 DAY_PAGE = re.compile(r"^/day/(\d{4}-\d{2}-\d{2})$")
 YEAR_PAGE = re.compile(r"^(/[a-z]+)\?year=\d{4}$")  # a year's page: its pager names every year
@@ -764,6 +765,16 @@ def _kind(target: str) -> str:
     return (found.group(0) if found else path) + ("?" + "&".join(names) if names else "")
 
 
+def _shape(target: str) -> str:
+    """A page as a log names it: a door as it is, any other as its first word and the names of what it is
+    asked with (`/people/…`, `/days?from&to`)."""
+    path, _, query = target.partition("?")
+    names = sorted({p.partition("=")[0] for p in query.split("&") if p})
+    parts = [p for p in path.split("/") if p]
+    shown = path if path in DOORS or path in LOGGED or len(parts) < 2 else f"/{parts[0]}/…"
+    return shown + ("?" + "&".join(names) if names else "")
+
+
 def targets(
     site: Site, today: str, asked: Sequence[str] = (), doors: Mapping[str, Rendered] | None = None
 ) -> list[str]:
@@ -811,6 +822,11 @@ class Result:
     failed: dict[str, str]
     slowest: list[tuple[str, float]] = field(default_factory=list)  # the pages that took longest, first
     head: str = ""  # the head the pages read: the index's when the build began
+
+    def slowest_text(self) -> str:
+        """`slowest: /life/chapters 15.7 s, /people/… 3.2 s`: where the build's time went, for a log. The
+        kind of each page and never its address, which may hold an id or a search's words."""
+        return "slowest: " + ", ".join(f"{_shape(target)} {seconds:g} s" for target, seconds in self.slowest)
 
 
 def settled(lb: Logbook, site: Site) -> str:
@@ -1514,6 +1530,8 @@ class Rebuilder:
                         self._at = result.head
             self.builds += 1
             if self.say is not None:
+                if result.slowest:  # before the line that says the build ended, which stays the last
+                    self.say(f"library: {result.slowest_text()}")
                 self.say(
                     f"library: {result.pages:,} pages, {result.written:,} written, in {result.seconds} s"
                 )

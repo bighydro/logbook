@@ -106,7 +106,7 @@ def empty() -> dict[str, Any]:
 
 def _appearances(reading: Reading) -> dict[tuple[Key, str], _Seen]:
     """Every confirmed piece of evidence, merged per person and local day."""
-    evidence = present.Evidence(reading.lines, reading.tz)
+    evidence = reading.evidence
     days_of = {str(line["id"]): reading.day_of(line) for line in reading.lines}
     seen: dict[tuple[Key, str], _Seen] = {}
     for stay in sorted(reading.owner_stays, key=lambda s: s.start):

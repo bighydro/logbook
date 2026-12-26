@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import date, timedelta
 
 from ..contrib import dream as dreaming
@@ -394,15 +395,28 @@ def _catch_up(lb: Logbook, a: argparse.Namespace, meter: spend.Meter) -> None:
     except ValueError as e:
         print(f"dream: --since: {e}", file=sys.stderr)
         sys.exit(2)
+    took: list[tuple[str, float]] = []  # each step and its seconds, for the close's log
+    began = time.monotonic()
+
+    def timed(step: str) -> None:
+        nonlocal began
+        took.append((step, time.monotonic() - began))
+        began = time.monotonic()
+
     try:
         outcomes = dreaming.catch_up(lb, a.days, today=today)
+        timed("days")
         outcomes += dream_week.catch_up(lb, a.days, today, airports=_airports(a.airports))  # reads the days'
+        timed("weeks")
         caught = synthesis.catch_up(lb, first, last)
+        timed("calls")
         outcomes += caught.outcomes
         outcomes += dream_journey.catch_up(
             lb, a.days, today, airports=_airports(a.airports)
         )  # and the calls'
+        timed("journeys")
         outcomes += dream_chapter.catch_up_arcs(lb, a.days, today, airports=_airports(a.airports))  # the last
+        timed("months and chapters")
     except dreaming.DreamError as e:
         print(f"dream: {e}", file=sys.stderr)
         sys.exit(2)
@@ -427,6 +441,7 @@ def _catch_up(lb: Logbook, a: argparse.Namespace, meter: spend.Meter) -> None:
         n = caught.no_text
         said.append(f"{n} transcript{'s' if n != 1 else ''} without their text")
     print(drafts.DOT.join(said) or "no days")
+    print("took " + drafts.DOT.join(f"{step} {seconds:,.0f} s" for step, seconds in took), file=sys.stderr)
     left = None if caught.left is None else synthesis.before_text(caught.left)
     if left is not None:
         print(left)

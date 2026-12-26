@@ -13,6 +13,8 @@ import pytest
 from persona import KARI, KARI_ID, OLA, OLA_ID, TZ, attendee, dwell, event, resolution, travel, utc
 
 from logbook import cli
+from logbook.contrib import chapter_cuts
+from logbook.core import present, reading
 from logbook.core.store import Logbook
 
 HOME_A = (59.9139, 10.7522)  # the first flat, central Oslo
@@ -328,6 +330,59 @@ def _copy_record(source: Logbook, target: Path, places: dict[str, Any]) -> None:
 
     shutil.copytree(source.root, target, ignore=shutil.ignore_patterns("index.sqlite*"))
     (target / "places.json").write_text(json.dumps(places), encoding="utf-8")
+
+
+@pytest.mark.parametrize("tiers", [None, (1,), (1, 2)])
+@pytest.mark.parametrize("begins", ["00:00", "04:00"])
+def test_a_reading_of_the_chapters_kinds_alone_finds_the_same_chapters(
+    record: Logbook, tmp_path: Path, tiers: tuple[int, ...] | None, begins: str
+):
+    """`/life/chapters` reads only `chapter_cuts.READ_KINDS` and takes the track from the index's columns:
+    every chapter is the one the whole reading finds, the lines round a gap among them, but for the count
+    of who still spoke in it. A retracted point and another subject's track are no part of either."""
+    _copy_record(record, tmp_path / "lb", PLACES)
+    meta = json.loads((tmp_path / "lb" / "logbook.json").read_text(encoding="utf-8"))
+    (tmp_path / "lb" / "logbook.json").write_text(json.dumps({**meta, "day_start": begins}), encoding="utf-8")
+    lb = Logbook(tmp_path / "lb")
+    whole = reading.record_days(lb, "location")
+    assert whole is not None
+    gap = next(c for c in chapter_cuts.chapters(reading.read(lb, *whole))["chapters"] if c["kind"] == "gap")
+    quiet = f"{(date.fromisoformat(gap['start']) + timedelta(days=1)).isoformat()}T10:00:00Z"
+    point = {"schema": "location/v1", "lat": 59.9, "lon": 10.7}
+    lb.append(quiet, "ais", "location", 2, {**point, "subject": "asset:boat"})
+    gone = lb.append(quiet, "overland", "location", 2, point)
+    lb.retract(int(gone["seq"]), "not mine")
+    every, light = (
+        chapter_cuts.chapters(reading.read(lb, *whole, tiers=tiers, kinds=kinds))["chapters"]
+        for kinds in (None, chapter_cuts.READ_KINDS)
+    )
+    for c in (*every, *light):
+        c["still_spoke"] = None
+        if c["kind"] == "gap" and c["opened_by"]["kind"] == "track gap":
+            c["opened_by"]["detail"] = None
+    assert light == every and len(every) >= 1
+    if tiers is None:
+        assert any(c["kind"] == "gap" and len(c["opened_by"]["lines"]) == 2 for c in light)
+
+
+def test_who_was_there_is_grouped_once_for_every_trip_and_chapter(
+    record: Logbook, monkeypatch: pytest.MonkeyPatch
+):
+    """A long record has many trips: its lines are grouped by day once for all of them and for the
+    chapters (`Reading.evidence`), never walked again for each."""
+    built: list[int] = []
+    real = present.Evidence.__init__
+
+    def counted(self: present.Evidence, *args: Any, **kwargs: Any) -> None:
+        built.append(1)
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(present.Evidence, "__init__", counted)
+    whole = reading.record_days(record, "location")
+    assert whole is not None
+    found = chapter_cuts.chapters(reading.read(record, *whole))
+    assert any(c["kind"] == "trip" for c in found["chapters"])
+    assert len(built) == 1
 
 
 def test_the_lab_commands_defaults_are_the_chapters_modules():
