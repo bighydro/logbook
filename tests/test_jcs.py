@@ -9,6 +9,7 @@ SPEC.md §3 says ``canonical_json`` *is* RFC 8785. These vectors are transcribed
 
 import json
 import math
+import random
 import struct
 import sys
 from pathlib import Path
@@ -152,3 +153,50 @@ def test_python_ints_are_serialised_exactly():
     out = canonical_json({"tier": 1, "n": -0, "big": 9007199254740993})
     assert out == '{"big":9007199254740993,"n":0,"tier":1}'
     assert canonical_json([True, False, None]) == "[true,false,null]"
+
+
+# --- One spelling, whichever way it is written ---
+
+
+def _plain(obj: object) -> str:
+    """RFC 8785 the long way: every string through `json.dumps`, every object sorted by UTF-16."""
+    if isinstance(obj, dict):
+        items = sorted(obj.items(), key=lambda kv: kv[0].encode("utf-16-be", "surrogatepass"))
+        return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{_plain(v)}" for k, v in items) + "}"
+    if isinstance(obj, list):
+        return "[" + ",".join(map(_plain, obj)) + "]"
+    return json.dumps(obj, ensure_ascii=False)
+
+
+def test_every_string_and_key_order_is_as_json_dumps_and_utf16_give_it():
+    """`verify` writes every line of the record again, so strings and ASCII keys take a short way: the text
+    is the same, for control characters, quotes, characters beyond the BMP and keys of every mix."""
+    rng = random.Random(8785)
+    letters = ["a", "B", "z", "0", '"', "\\", "/", "\x00", "\x1f", "\x7f", "\n", "\u2028", "é"]
+    letters += ["\ue000", "\uffff", "😀", "𐀀"]
+
+    def text() -> str:
+        some = letters if rng.random() < 0.5 else letters[:11]
+        return "".join(rng.choice(some) for _ in range(rng.randint(0, 5)))
+
+    def value(depth: int = 0) -> object:
+        which = rng.randint(0, 5 if depth < 4 else 3)
+        if which == 4:
+            return [value(depth + 1) for _ in range(rng.randint(0, 4))]
+        if which == 5:
+            return {text(): value(depth + 1) for _ in range(rng.randint(0, 6))}
+        return [None, True, rng.randint(-(10**20), 10**20), text()][which]
+
+    for _ in range(5000):
+        obj = value()
+        assert canonical_json(obj) == _plain(obj)
+
+
+def test_no_encoder_is_made_for_each_string(monkeypatch):
+    """A record holds tens of millions of strings: `json.dumps` makes an encoder for every one."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("json.dumps called")
+
+    monkeypatch.setattr(json, "dumps", refuse)
+    assert canonical_json({"b": "é", "a": ["x"]}) == '{"a":["x"],"b":"é"}'
