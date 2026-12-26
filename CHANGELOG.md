@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.6.0 — 2026-12-26
+
+### Added
+- `logbook add export.zip` reads what the iPhone's Health app gives under *Export All Health Data*, without
+  a backup: steps, distance, energy, heart rate, weight, sleep and workouts as `health-sample/v1` lines. A
+  sample a backup brought already is left out, and the other way round
+  ([docs/adapters/health.md](docs/adapters/health.md)).
+- The Library build in the server's log and in the 06:00 close names the kinds of page that took longest,
+  and `logbook dream --catch-up` says how long each of its steps took.
+
+### Changed
+- `dream day` tells the model who wrote each text of a group chat, by the name the record knows them by
+  at the `dream` entry's tiers. This is new in what the model is sent: names of people in your groups.
+  A sender the record does not know stays unnamed; no number or address is given. Drafts already
+  written stand; no day is dreamed again because of it.
+
+### Fixed
+- Checking an export against what the record holds asks the index by key and no longer walks every line
+  for each batch: 60,000 samples against a record of 160,000 lines take seconds.
+- Life's page of suggested chapters no longer walks the whole record again for every trip, and reads only
+  the kinds of line a chapter is cut from: on a synthetic million lines it takes 19 s instead of 117 s, and
+  shows the same. It was most of a Library build, so every build after a sync is shorter by it. A list of trips
+  over many years gains the same way.
+- The photo review of a trip (`/journeys/FIRST/LAST/photos`) opens on a record with a long track. It read
+  the whole track to learn whether the days are a journey, again after every point a phone added, and on
+  such a record that took longer than the server waits. It now reads the journeys kept, or the days
+  themselves and a week on both sides.
+- When none of a trip's pictures are in the record yet, the review says so first, with the command that
+  brings them.
+- A model that writes drafts is no longer counted among the usual sources, so `days`, a trip's page and the
+  digest do not call a day without a draft a gap, and a site exported without drafts does not name the model.
+- `logbook dream --catch-up`, the 06:00 close's second step, no longer reads every message and mail of the
+  record again for each week it compares: the promises open on the week's Sunday come from the reading
+  kept beside the index, brought forward by the new lines. On a synthetic million lines a week that has not
+  changed takes 3 s instead of 45 s. What a week's draft reads is the same.
+
 ## 1.5.0 — 2026-12-25
 
 ### Added
