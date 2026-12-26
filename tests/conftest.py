@@ -12,6 +12,7 @@ import os
 import socket
 import urllib.request
 from collections.abc import Callable, Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,19 @@ def _system_folders_are_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     from logbook.contrib import service
 
     monkeypatch.setattr(service, "SYSTEM_ROOT", tmp_path / "system-root")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _policy_today_is_fixed() -> Iterator[None]:
+    """The day a policy entry's `until` is held against (`policy.today`) is the same on every run. The
+    tests' invented entries end on days such as 2026-12-31, and by the machine's date they would expire
+    under tests that are not about expiry. A test about it sets its own day over this one. Session-wide,
+    so a module fixture that dreams reads it too."""
+    from logbook.core import policy
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(policy, "today", lambda: date(2026, 12, 26))
+        yield
 
 
 class _AnyModel(dict[str, Any]):
