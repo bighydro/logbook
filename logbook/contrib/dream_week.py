@@ -156,7 +156,6 @@ class Read:
     goals: dict[str, Line] = field(default_factory=dict)  # `G1` -> the standing goal line
     beside: int = 0  # the lines it read beside the week's own: `extra.read_beside`
     numbers: dict[str, Any] = field(default_factory=dict)  # `extra.numbers`: the figures with line ids
-    question: dict[str, Any] | None = None  # `extra.question`: the one stale question, or None
 
 
 # -- the week ---------------------------------------------------------------------------------------------
@@ -308,9 +307,6 @@ def material(
     }
     made.tier = max([int(line.get("tier", 1)) for line in on] + list(beside.values()), default=1)
     made.tier = max(made.tier, known.tier_in([made.data, read.numbers]))  # a name read is read
-    # at or below the tier the draft has already, so it never raises it; its lines are kept in the
-    # question (`read`), out of the digest, so a question alone never sends the week to the model again
-    read.question, _asked = stale_question(lb, week, sunday, tiers, made.tier)
     read_ids = ids | set(beside)
     made.read_count = len(ids)  # the lines of the unit (RFC 0036 rule 5); the digest covers all it read
     made.read_ids_sha256 = dream.digest(read_ids)
@@ -822,6 +818,10 @@ def run(
         version = policy.version(found)
         if not dry_run:
             dream.refuse_same(latest, source, made, version)
+        # only now that the week is dreamed: it reads every touch of every org and idea, and a week that is
+        # only compared (`changed_since`) never needs it. At or below the tier the draft has already, so it
+        # never raises it; its lines are kept in the question (`read`), out of the digest
+        question, _asked = stale_question(lb, week, sunday, dream.tiers_of(found), made.tier)
         messages = prompt(read)
         if say is not None:
             say(messages[0]["content"])
@@ -844,8 +844,8 @@ def run(
                 "policy_version": version,
             },
         }
-        if read.question is not None:
-            payload["extra"]["question"] = read.question
+        if question is not None:
+            payload["extra"]["question"] = question
         if latest is not None:
             payload["supersedes"] = str(latest["id"])
         dream.valid(payload)

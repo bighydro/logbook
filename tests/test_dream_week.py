@@ -565,6 +565,28 @@ def test_a_week_already_dreamed_is_compared_without_reading_every_message_again(
     assert [p.day for p in made] == ["2026-06-22"]
 
 
+def test_a_week_only_compared_never_looks_for_its_stale_question(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
+):
+    """The question is no part of what is compared, and finding it reads every touch of every org and
+    idea: asked once for a week that is dreamed, never for one that stands."""
+    asked: list[str] = []
+    real = dream_week.stale_question
+
+    def counted(lb: Logbook, week: str, *args: Any) -> Any:
+        asked.append(week)
+        return real(lb, week, *args)
+
+    monkeypatch.setattr(dream_week, "stale_question", counted)
+    fake(monkeypatch)
+    run_cli("dream", "--catch-up")
+    assert sorted(asked) == [W24, W25], "once for each week dreamed"
+    asked.clear()
+    out = run_cli("dream", "--catch-up")[1]
+    assert f"{W24}  unchanged" in out and f"{W25}  unchanged" in out, out
+    assert not asked, "a week that stands was asked about"
+
+
 def test_read_count_is_the_week_s_own_lines_and_the_rest_is_counted_beside(
     lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network
 ):
