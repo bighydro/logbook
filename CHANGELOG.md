@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.1 — 2026-12-27
+
+### Changed
+- The Library's build no longer runs beside the 06:00 close. While a close runs, the server (`serve --built`)
+  begins no build, and one under way stops, keeps the pages it made and goes on when the close has ended. The
+  close leaves the pages to such a server instead of building them itself, and the server builds them
+  once after it, before anyone opens a page. The old pages are answered meanwhile.
+- `logbook verify`, and `logbook doctor`, which the 06:00 close ends with, work out each line's hash in about a
+  third of the time: on a synthetic million lines verifying the record takes 50 s instead of 70 s. Every
+  line is still checked, and the canonical text and the hash rule (SPEC §3) are the same.
+- `logbook dream --catch-up` looks for a week's one stale question only when it dreams the week. It read
+  every touch of every company and idea for each week it only compared, every morning.
+
+### Fixed
+- Reading a day with a draft no longer takes longer with every person the record knows. The rule that
+  sets no number beside a person's name tried every known name on every sentence, and compiled its
+  patterns again each time. It now tries only the names the sentence holds, with the same answer: with
+  3,000 names a sentence took 2.7 s and takes 2 ms. The 06:00 close's daily and weekly summaries and
+  the Library's pages of days, weeks and journeys read drafts this way.
+
 ## 1.6.0 — 2026-12-26
 
 ### Added
