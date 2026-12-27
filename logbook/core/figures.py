@@ -7,7 +7,7 @@ beside a name either (VISION: no metrics near people). Pure: text in, figures ou
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 
 WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 # a figure: digits, a decimal point or comma and more digits, glued to a unit or not (`45min`, `7,5t`),
@@ -80,14 +80,27 @@ def beside_a_name(
     unit's `years` are not figures): a number beside a person."""
     found = {n.strip() for n in names if n and n.strip()}
     found |= {n.split()[0] for n in list(found) if len(n.split()[0]) >= 3}
-    if any(adjacent(text, name) for name in found):  # a digit against the name, whatever is around it
+    if any_adjacent(text, found):  # a digit against the name, whatever is around it
         return True
-    named = [
-        name
-        for name in found
-        if re.search(rf"{LETTER_BEFORE}{re.escape(name)}{LETTER_AFTER}", text, re.IGNORECASE)
-    ]
-    return bool(named) and bool(figures(text, years=years, language=language))
+    return any(
+        re.search(rf"{LETTER_BEFORE}{re.escape(name)}{LETTER_AFTER}", text, re.IGNORECASE)
+        for name in held(text, found)
+    ) and bool(figures(text, years=years, language=language))
+
+
+def fold(text: str) -> str:
+    """`text` with its cases made one, so that whatever `re.IGNORECASE` takes for the same letter is the
+    same here (`i` and `ı`, `s` and `ſ`, `ß` and `ẞ`): it may take two letters for one that a pattern
+    tells apart, never the other way, so a name not in the folded text is in no pattern's reach."""  # noqa: RUF002
+    return text.replace("İ", "i").lower().upper()
+
+
+def held(text: str, names: Iterable[str]) -> list[str]:
+    """Those of `names` whose letters are in `text`, in any case, as a word or inside one: the only ones
+    worth a pattern. A record knows thousands of names, more than `re` keeps compiled (512), so a
+    pattern a name was compiled again for every sentence."""
+    folded = fold(text)
+    return [name for name in names if fold(name) in folded]
 
 
 # what may stand between a name and a digit and still leave them side by side: no letter, no word
@@ -116,8 +129,13 @@ def adjacent(text: str, name: str) -> bool:
     case it is the name still, `kari 2026`, `2026 KARI` (`beside`), as a word: no letter touches it,
     so `granola 1` and `1 person` are no Ola and no Per. `with Ola at 14:00` has a word between; in
     `Olav 2` the `v` is no separator."""
+    return any_adjacent(text, (name,))
+
+
+def any_adjacent(text: str, names: Iterable[str]) -> bool:
+    """Whether a digit stands beside any of `names` in `text` (`adjacent`)."""
     text = CALENDAR.sub(" 0 ", text)
-    return re.search(beside(re.escape(name), SEPARATORS), text) is not None
+    return any(re.search(beside(re.escape(name), SEPARATORS), text) for name in held(text, names))
 
 
 def beside(names: str, separators: str) -> str:

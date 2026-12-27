@@ -462,7 +462,7 @@ def _touches(
 
 
 def _names(text: str, name: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+    return name in text and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
 
 
 # -- the prompt and the answer ------------------------------------------------------------------------------

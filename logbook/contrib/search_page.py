@@ -161,7 +161,7 @@ def _echoed(site: Site, text: str) -> str:
     directory = site._day_reading(("directory",), lambda: people.directory(site.lb))
     every = [*(p.name for p in directory.known.values() if p.name), *directory.owner.names]  # the owner too
     names = {part for name in every if name.strip() for part in (name.strip(), name.split()[0])}
-    return ASKED if any(figures.adjacent(text, name) for name in names) else text
+    return ASKED if figures.any_adjacent(text, names) else text
 
 
 def _nothing(text: str, kind: str | None, year: str | None) -> str:

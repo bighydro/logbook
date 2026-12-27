@@ -133,7 +133,7 @@ def beside(text: str, names: Iterable[str]) -> bool:
     between: the main guard, `figures.adjacent` (the desk, after the tag)."""
     found = {n.strip() for n in names if n and n.strip()}
     found |= {n.split()[0] for n in list(found) if len(n.split()[0]) >= 3}
-    return any(figures.adjacent(text, name) for name in found)
+    return figures.any_adjacent(text, found)
 
 
 def span_text(monday: str, sunday: str) -> str:

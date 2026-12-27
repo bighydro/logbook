@@ -282,7 +282,9 @@ class Material:
         unit reads (a day's in a week, a week's in a chapter) written before the dream read names at
         its entry's tiers, never passed on (R2)."""
         return any(
-            re.search(rf"{LETTER_BEFORE}{re.escape(name)}{LETTER_AFTER}", text) for name in self.withheld
+            re.search(rf"{LETTER_BEFORE}{re.escape(name)}{LETTER_AFTER}", text)
+            for name in self.withheld
+            if name in text  # a pattern only for a name whose letters are there (`figures.held`)
         )
 
     def person_of(self, ref: Ref | None) -> str | None:
@@ -515,7 +517,9 @@ class Names:
         top = 1
         for ref, tier in self.tiers.items():
             label = self.labels.get(ref)
-            if tier > top and label and re.search(rf"{LETTER_BEFORE}{re.escape(label)}{LETTER_AFTER}", text):
+            if tier <= top or not label or label not in text:  # no pattern for a label not there
+                continue
+            if re.search(rf"{LETTER_BEFORE}{re.escape(label)}{LETTER_AFTER}", text):
                 top = tier
         return top
 
