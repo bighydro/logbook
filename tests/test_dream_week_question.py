@@ -100,13 +100,16 @@ def test_one_question_a_week_and_the_same_one_when_the_week_is_read_again(
     first = weeks(lb)[W24]["payload"]["extra"]["question"]
     assert set(first) == {"entity", "label", "status", "status_line", "since", "text", "read"}
     assert first["status_line"] in first["read"]
-    assert read_again(lb, W24).question == first, "its own week's draft does not count as asked"
-    assert read_again(lb, W25).question["label"] == SAUNA, "another week's does"
+    assert asked_again(lb, W24) == first, "its own week's draft does not count as asked"
+    assert asked_again(lb, W25)["label"] == SAUNA, "another week's does"
 
 
-def read_again(lb: Logbook, week: str) -> Any:
+def asked_again(lb: Logbook, week: str) -> Any:
+    """The question the week would ask now, at the tier its material gives the draft (`dream_week.run`)."""
     week_, monday, sunday = dream_week.which(week, date.fromisoformat(MONDAY_AFTER))
-    return dream_week.material(lb, week_, monday, sunday, dream.ceiling(lb))
+    found = dream.ceiling(lb)
+    made = dream_week.material(lb, week_, monday, sunday, found).made
+    return dream_week.stale_question(lb, week_, sunday, dream.tiers_of(found), made.tier)[0]
 
 
 def test_nothing_is_asked_when_nothing_is_stale(
