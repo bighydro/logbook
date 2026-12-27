@@ -287,6 +287,8 @@ def _unnamed(title: str, words: Sequence[str]) -> str:
     `SOMEONE` (`someone's` for a genitive): `Dinner with Kari Nordmann` is `Dinner with someone` and
     `Karis bursdag` is `someone's bursdag` when no tier-1 line names Kari."""
     for said in words:
+        if said not in title:  # no pattern for a word that is not there
+            continue
         title = re.sub(
             rf"{LETTER_BEFORE}{re.escape(said)}(['\u2019]s|s)?{LETTER_AFTER}",
             lambda m: SOMEONE + ("'s" if m.group(1) else ""),

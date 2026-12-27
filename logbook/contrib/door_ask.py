@@ -426,7 +426,7 @@ def known_names(directory: people.Report) -> tuple[str, ...]:
 
 def beside(text: str, names: Sequence[str]) -> bool:
     """Whether `text` sets a number, a date or a clock beside one of `names` (`figures.adjacent`)."""
-    return any(figures.adjacent(text, name) for name in names)
+    return figures.any_adjacent(text, names)
 
 
 def readable(snippet: str) -> str:
