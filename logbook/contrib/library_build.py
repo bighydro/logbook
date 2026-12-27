@@ -75,7 +75,7 @@ from urllib.parse import urlsplit
 from ..core import day_start, kept, sealing, stays, stopping, store
 from ..core import index as index_module
 from ..core.store import Logbook, _alive
-from . import day_photos, spend
+from . import close_log, day_photos, spend
 
 if TYPE_CHECKING:
     from ..core.flights import Airports
@@ -86,6 +86,7 @@ VERSION = 2  # 2: each page names the stamp it was rendered under (`Page.settled
 FOLDER = "library"
 MANIFEST = "pages.json"
 LOCK = "building.lock"
+SERVER = "server.json"  # the process whose server builds these pages itself (`Rebuilder`)
 # the doors and shelves of the Library today (RFC 0047 §9 maps each to its door)
 DOORS = (
     "/",
@@ -136,12 +137,19 @@ WORKERS_FROM = 100_000  # lines: a smaller record builds in one process
 SLOWEST = 5  # the pages a build names as its slowest
 SAVE_EVERY = 50  # a build names its pages in `pages.json` this many at a time, and at its end
 LEAVE_S = 30.0  # a build's worker processes have this long to leave once it is done; then they are stopped
+CLOSE_MOST = timedelta(hours=3)  # a close running longer than this no longer holds the server's build back
+LOOK_S = 2.0  # how often a build that gives way looks whether it should, while its workers render
 LOCK_WAIT_S = 2.0  # a build waits this long for a lock another process holds (the server's, for a write)
 LOCK_YOUNG_S = 5.0  # a lock that names no process yet is another's, being written, for this long
 
 
 class Busy(Exception):
     """Another process is building the Library now."""
+
+
+class GaveWay(Exception):
+    """The build was asked to give way (`build(give_way=…)`): the pages it made are kept, and the next
+    build goes on from them."""
 
 
 class Sealed(Exception):
@@ -172,6 +180,21 @@ def clear(lb: Logbook) -> None:
     if pid and (pid == os.getpid() or _alive(pid)):
         return  # this process's own build removes them when it ends (`build`)
     shutil.rmtree(folder, ignore_errors=True)
+
+
+def close_running(lb: Logbook) -> bool:
+    """Whether another process runs the 06:00 close now (`state/close.json`), begun no more than
+    `CLOSE_MOST` ago: the server's build leaves the machine to it."""
+    found = close_log.running(lb.root)
+    if found is None or not found.alive or (close_log.read(lb.root) or {}).get("pid") == os.getpid():
+        return False
+    return close_log.now() - found.began < CLOSE_MOST
+
+
+def server_builds(lb: Logbook) -> bool:
+    """Whether a server of another process is running that builds these pages itself (`Rebuilder`)."""
+    pid = (_lock_of(folder_of(lb) / SERVER) or {}).get("pid")
+    return isinstance(pid, int) and pid > 0 and pid != os.getpid() and _alive(pid)
 
 
 def folder_of(lb: Logbook) -> Path:
@@ -988,6 +1011,7 @@ def build(
     full: bool = False,
     workers: int = 1,
     apart: bool = False,
+    give_way: Callable[[], bool] | None = None,
 ) -> Result:
     """Build the Library: what the lines appended since the last build touched (`days_touched`,
     `_wanted_since`) and every door, or, when the last build was under other settings, when one of
@@ -1001,7 +1025,9 @@ def build(
     `Rebuilder`: its readings never share the process that answers the phone). `site` renders every
     page (a site with a build of its own answers from it: `Rebuilder` builds on one without). `Sealed`
     on a record that may not keep its pages here (`allowed`), checked before each page is kept: a
-    record sealed while it builds keeps none of what was built."""
+    record sealed while it builds keeps none of what was built. `give_way` is asked before the build and
+    all through it: once it says so, the workers are stopped, the pages made so far are kept and
+    `GaveWay` is raised; the next build goes on from there."""
     from . import serve
 
     site = site or serve.Site(lb)
@@ -1010,7 +1036,7 @@ def build(
         raise Sealed(SEALED)
     library = library or Library(lb)
     try:
-        return _build(lb, site, library, only, say, full, workers, apart)
+        return _build(lb, site, library, only, say, full, workers, apart, give_way)
     except Sealed:
         clear(lb)
         raise
@@ -1025,9 +1051,12 @@ def _build(
     full: bool,
     workers: int,
     apart: bool = False,
+    give_way: Callable[[], bool] | None = None,
 ) -> Result:
     """`build`, its record allowed to keep pages here."""
     started = time.monotonic()
+    if give_way is not None and give_way():
+        raise GaveWay("before it began")
     tiers = gate(site.tiers)
     with library.building():
         with lb.index() as idx:
@@ -1067,7 +1096,7 @@ def _build(
             say(f"library: a build began at {library._local(began)}: {what}")
         asked = sorted((t for t, p in before.items() if p.asked), key=lambda t: before[t].at)[-ASKED:]
         apart = (workers > 1 or apart) and not site.static
-        with _Renderer(site, max(1, workers), apart) as render:
+        with _Renderer(site, max(1, workers), apart, give_way) as render:
             doors = render.doors() if only is None else {}
             wanted = list(only) if only is not None else targets(site, today, asked, doors)
             listed = list(wanted)  # every page this build names, before what it renders is chosen
@@ -1091,7 +1120,39 @@ def _build(
             failed: dict[str, str] = {}
             took: dict[str, float] = {}
             todo = [t for t in wanted if not live(t.partition("?")[0], today)]
-            for n, (target, response, seconds) in enumerate(render.pages(todo, doors), 1):
+
+            def keep_so_far(n: int) -> None:
+                if only is None:  # how far it is, for the gear and for a build that goes on from it
+                    progress = {
+                        "since": _stamp(began),
+                        "pid": os.getpid(),
+                        "head": head,
+                        # a full build's pages read `seq`; an incremental one's, what changed since base
+                        "seq": seq if renews else base.get("seq"),
+                        "settled": stamp,
+                        "tiers": tiers,
+                        "years": years,
+                        "full": renews,
+                        "done": n,
+                        "of": len(todo),
+                    }
+                    with library._lock:
+                        library._built = {**library._built, "building": progress}
+                library.save()  # the server answers from the pages built so far
+
+            made = 0
+            pages_made = render.pages(todo, doors)
+            while True:
+                try:
+                    target, response, seconds = next(pages_made)
+                except StopIteration:
+                    break
+                except GaveWay:
+                    if made:
+                        keep_so_far(made)
+                    raise GaveWay(f"{made:,} of {len(todo):,} pages kept") from None
+                made += 1
+                n = made
                 if isinstance(response, str):  # one page's failure is that page's: named, and the rest built
                     failed[target] = response
                     continue
@@ -1115,23 +1176,7 @@ def _build(
                     written += 1
                 stop = stopping.requested()
                 if n % SAVE_EVERY == 0 or stop:
-                    if only is None:  # how far it is, for the gear and for a build that goes on from it
-                        progress = {
-                            "since": _stamp(began),
-                            "pid": os.getpid(),
-                            "head": head,
-                            # a full build's pages read `seq`; an incremental one's, what changed since base
-                            "seq": seq if renews else base.get("seq"),
-                            "settled": stamp,
-                            "tiers": tiers,
-                            "years": years,
-                            "full": renews,
-                            "done": n,
-                            "of": len(todo),
-                        }
-                        with library._lock:
-                            library._built = {**library._built, "building": progress}
-                    library.save()  # the server answers from the pages built so far
+                    keep_so_far(n)
                     if say is not None:
                         say(f"  {n:,} of {len(todo):,} pages, {time.monotonic() - started:.0f} s")
                     if stop:  # SIGTERM: this page is kept, and the next build goes on from here
@@ -1224,8 +1269,14 @@ class _Renderer:
     run side by side and are kept beside the index for the pages after them; then the rest in runs of
     one kind, so a process reads what they share once. A pool that breaks renders the rest here."""
 
-    def __init__(self, site: Site, workers: int, apart: bool | None = None):
-        self.site, self.workers = site, workers
+    def __init__(
+        self,
+        site: Site,
+        workers: int,
+        apart: bool | None = None,
+        give_way: Callable[[], bool] | None = None,
+    ):
+        self.site, self.workers, self.give_way = site, workers, give_way
         self.apart = workers > 1 if apart is None else apart
         self.pool: concurrent.futures.ProcessPoolExecutor | None = None
 
@@ -1271,6 +1322,10 @@ class _Renderer:
             while process.is_alive() and time.monotonic() < gone:
                 process.join(0.1)
 
+    def _yield_to(self) -> None:
+        if self.give_way is not None and self.give_way():
+            raise GaveWay("asked to")
+
     def doors(self) -> dict[str, Rendered]:
         """Every door, rendered: by address."""
         return {target: found for found in self._run([[door] for door in DOORS]) for target in [found[0]]}
@@ -1280,22 +1335,34 @@ class _Renderer:
         yield from (doors[t] for t in wanted if t in doors)
         rest = [t for t in wanted if t not in doors]
         if self.pool is None:
-            yield from (_render_one(self.site, t) for t in rest)
+            for t in rest:
+                self._yield_to()
+                yield _render_one(self.site, t)
             return
         yield from self._run(_runs(rest, self.workers))
 
     def _run(self, runs: Sequence[Sequence[str]]) -> Iterator[Rendered]:
         if self.pool is None:
             for run in runs:
-                yield from (_render_one(self.site, t) for t in run)
+                for t in run:
+                    self._yield_to()
+                    yield _render_one(self.site, t)
             return
         futures = {self.pool.submit(_render, list(run)): run for run in runs}
         left: list[str] = []
-        for future in concurrent.futures.as_completed(futures):
-            try:
-                yield from future.result()
-            except concurrent.futures.process.BrokenProcessPool:
-                left += futures[future]
+        waiting = set(futures)
+        while waiting:  # looked at every `LOOK_S`: one page may take many minutes
+            done, waiting = concurrent.futures.wait(
+                waiting,
+                timeout=None if self.give_way is None else LOOK_S,
+                return_when=concurrent.futures.FIRST_COMPLETED,
+            )
+            for future in done:
+                try:
+                    yield from future.result()
+                except concurrent.futures.process.BrokenProcessPool:
+                    left += futures[future]
+            self._yield_to()
         for target in left:  # what a broken pool did not render: here, one after another
             yield _render_one(self.site, target)
 
@@ -1371,7 +1438,10 @@ class Rebuilder:
     (`ask`: a reading the server stopped at its limit), it builds the pages asked for, without a limit;
     told of a built page older than the record's head (`stale`: a CLI act or a sync moved it), it
     builds once for that head, however many pages say so, the old pages served meanwhile.
-    Another process building (`Busy`, the 06:00 close) is waited out and asked again `RETRY_S` later.
+    Another process building (`Busy`) is waited out and asked again `RETRY_S` later. While the 06:00
+    close runs (`close_running`) nothing is built: a build under way gives way to it, keeping its pages,
+    and what was asked for is built when the close has ended; the close leaves the pages to this server
+    (`server_builds`), which builds once for the head it finds after it, asked for or not.
     Never a page's caller: a request never waits for it.
 
     `site` is the server's, which answers from the build; the pages are rendered on a site of the
@@ -1395,6 +1465,7 @@ class Rebuilder:
         self._stamp: str | None = str(library.built().get("settled") or "") or None
         self._restamped: str | None = None
         self._failed: tuple[str | None, float] | None = None  # the stamp a build failed at, and when
+        self._close = self._last_close()  # the end of the last close seen: a newer one is built for
         self.builds = 0
 
     def builder(self) -> Site:
@@ -1413,8 +1484,24 @@ class Rebuilder:
         return self._builder
 
     def start(self) -> Rebuilder:
+        with contextlib.suppress(OSError):  # not said: the close builds the pages itself, as before
+            _private_folder(self.library.folder)
+            (self.library.folder / SERVER).write_bytes(json.dumps({"pid": os.getpid()}).encode())
         self._thread.start()
         return self
+
+    def _last_close(self) -> datetime | None:
+        found = close_log.running(self.lb.root)
+        return None if found is None else found.ended
+
+    def _after_close(self) -> None:
+        """A close has ended since the last look: one build for the head it left, as `stale` asks for it."""
+        ended = self._last_close()
+        if ended is None or ended == self._close:
+            return
+        self._close = ended
+        with contextlib.suppress(OSError, ValueError):
+            self.stale(str(self.lb.meta.get("head")))
 
     def kick(self) -> None:
         """A full build: after an act, or when the server finds none."""
@@ -1461,13 +1548,19 @@ class Rebuilder:
     def stop(self) -> None:
         self._stop.set()
         self._asked.set()
+        with contextlib.suppress(OSError):
+            (self.library.folder / SERVER).unlink(missing_ok=True)
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            self._asked.wait()
+            while not self._asked.wait(self.RETRY_S):
+                self._after_close()
+            while close_running(self.lb) and not self._stop.is_set():
+                self._stop.wait(self.RETRY_S)
             if self._stop.is_set():
                 return
             self._asked.clear()
+            self._close = self._last_close()  # the build that begins now reads what the close left
             try:
                 head: str | None = str(self.lb.meta.get("head"))
             except (OSError, ValueError):
@@ -1493,8 +1586,9 @@ class Rebuilder:
                     say=self.say if full else None,  # its start, and how far it is every SAVE_EVERY pages
                     workers=workers_default(self.lb),
                     apart=True,  # never in the server's process: its readings would slow every answer
+                    give_way=lambda: close_running(self.lb),
                 )
-            except (Busy, sqlite3.OperationalError) as e:
+            except (Busy, GaveWay, sqlite3.OperationalError) as e:
                 if isinstance(e, sqlite3.OperationalError) and not index_module.held(e):
                     self._unbuilt(head, before, stamp, stamp_before)
                     if self.say is not None:
@@ -1503,6 +1597,10 @@ class Rebuilder:
                 if isinstance(e, sqlite3.OperationalError) and self.say is not None:
                     again = f"the build tries again in {self.RETRY_S:g} s"
                     self.say(f"library: the index is held by another writer ({e}); {again}")
+                if isinstance(e, GaveWay) and self.say is not None:
+                    self.say(
+                        f"library: the build gave way to the close ({e}); it goes on when that has ended"
+                    )
                 with self._wanted_lock:
                     self._at = before if self._at == head else self._at
                     self._stamp = stamp_before if self._stamp == stamp else self._stamp

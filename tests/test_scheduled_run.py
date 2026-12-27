@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import types
 from datetime import UTC, datetime
@@ -328,6 +329,24 @@ def test_the_close_without_a_dream_command_says_so_in_one_line_and_goes_on(
         "scheduled run, the close (no dream command, library built, people 0 placed, 0 for you): " in out
         and "Traceback" not in err
     )
+
+
+def test_the_close_leaves_the_pages_to_a_server_that_builds_them(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, clock: list[datetime], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from logbook.contrib import library_build
+
+    _fakes(monkeypatch, Fake("alpha", ("LOGBOOK_ALPHA_KEY",), drafts=1))
+    monkeypatch.setenv("LOGBOOK_ALPHA_KEY", "k")
+    _built_ahead(capsys)
+    built = library_build.Library(lb).built()
+    mark = library_build.folder_of(lb) / library_build.SERVER
+    mark.write_text(json.dumps({"pid": os.getppid()}), encoding="utf-8")
+    status, out, _err = _scheduled(capsys, "--close")
+    assert status == 0
+    assert "library: left to the server, which builds the pages when the close has ended" in out
+    assert ", library left to the server, " in out
+    assert library_build.Library(lb).built() == built, "no page built in the close"
 
 
 def test_the_close_without_a_dream_entry_never_runs_the_dream(

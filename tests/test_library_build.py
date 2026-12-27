@@ -21,7 +21,16 @@ from persona import persona_record
 from timing import wait_until, within
 
 from logbook import cli
-from logbook.contrib import day_photos, entities, library_build, photo_library, places_review, serve, spend
+from logbook.contrib import (
+    close_log,
+    day_photos,
+    entities,
+    library_build,
+    photo_library,
+    places_review,
+    serve,
+    spend,
+)
 from logbook.core import index as index_module
 from logbook.core.store import Logbook
 
@@ -1525,3 +1534,96 @@ def test_every_bookkeeping_file_the_pages_read_is_one_page_s_or_in_the_stamp() -
     always_rendered = {str(photo_library.STATE_FILE)}  # a journey's photo review (`LIVE_REVIEW`)
     assert library_build.live("/journeys/2026-06-10/2026-06-14/photos", TODAY)
     assert {str(f) for f in serve.STATE_FILES} == own | in_the_stamp | always_rendered
+
+
+# -- the close comes first ------------------------------------------------------------------------------
+
+
+def _close_of(lb: Logbook, pid: int, began: datetime, ended: datetime | None = None) -> None:
+    """`state/close.json` as a close of process `pid` keeps it."""
+    data = {
+        "pid": pid,
+        "began": began.strftime(close_log.STAMP),
+        "ended": None if ended is None else ended.strftime(close_log.STAMP),
+        "stage": None if ended else "dream",
+        "stage_began": None,
+        "stages": [],
+        "stopped": None,
+    }
+    close_log._write(lb.root, data)
+
+
+def test_a_close_is_running_while_its_process_lives_and_not_for_ever(lb: Logbook) -> None:
+    now = datetime.now(UTC)
+    assert not library_build.close_running(lb), "no close yet"
+    _close_of(lb, os.getppid(), now - timedelta(minutes=20))
+    assert library_build.close_running(lb)
+    _close_of(lb, os.getpid(), now)
+    assert not library_build.close_running(lb), "the close's own build never waits for itself"
+    _close_of(lb, os.getppid(), now - library_build.CLOSE_MOST - timedelta(minutes=1))
+    assert not library_build.close_running(lb), "a close that hangs holds no build back for ever"
+    _close_of(lb, os.getppid(), now - timedelta(minutes=20), now)
+    assert not library_build.close_running(lb)
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_build_that_gives_way_keeps_its_pages_and_the_next_goes_on(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, apart: bool
+) -> None:
+    library = library_build.Library(lb, now=lambda: JUNE)
+    site = serve.Site(lb, now=lambda: JUNE)
+    monkeypatch.setattr(library_build, "LEAVE_S", 5.0)
+    after = len(library_build.DOORS) + 3
+
+    def give_way() -> bool:
+        return len(library.pages()) >= after
+
+    with pytest.raises(library_build.GaveWay, match="pages kept"):
+        library_build.build(lb, site, library, apart=apart, give_way=give_way)
+    kept = len(library_build.Library(lb).pages())
+    assert kept >= after and library_build.Library(lb).built().get("building"), "kept on the disk"
+    said: list[str] = []
+    result = library_build.build(lb, site, library, say=said.append)
+    assert "going on from the build that stopped at" in said[0]
+    assert not result.failed and library.built().get("when") and "building" not in library.built()
+
+
+def test_the_server_s_build_waits_for_the_close_and_follows_it_unasked(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close and the server's build slowed each other every morning: asked for during a close, the
+    build begins when it has ended; and a close that ended is built for although no page was opened."""
+    monkeypatch.setattr(library_build.Rebuilder, "RETRY_S", 0.1)
+    library, _site, _result = _built(lb)
+    now = datetime.now(UTC)
+    _close_of(lb, os.getppid(), now)
+    rebuilder = library_build.Rebuilder(lb, _served(lb, library), library).start()
+    try:
+        rebuilder.kick()
+        threading.Event().wait(1.0)
+        assert rebuilder.builds == 0 and library.underway() is None, "it waits while the close runs"
+        _close_of(lb, os.getppid(), now, now + timedelta(minutes=30))
+        _wait_for(rebuilder, 1)
+        _note(lb, "2026-06-19T09:00:00Z", "Per Hansen came by with coffee.")
+        _close_of(lb, os.getppid(), now, now + timedelta(days=1))
+        _wait_for(rebuilder, 2)
+        assert library.built()["head"] == str(Logbook(lb.root).meta["head"])
+        threading.Event().wait(0.5)
+        assert rebuilder.builds == 2, "once for a close"
+    finally:
+        rebuilder.stop()
+
+
+def test_a_server_that_builds_is_known_to_the_close(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
+    library, _site, _result = _built(lb)
+    assert not library_build.server_builds(lb)
+    rebuilder = library_build.Rebuilder(lb, _served(lb, library), library).start()
+    mark = library.folder / library_build.SERVER
+    assert json.loads(mark.read_text(encoding="utf-8")) == {"pid": os.getpid()}
+    assert not library_build.server_builds(lb), "this process is no other server"
+    rebuilder.stop()
+    assert not mark.exists()
+    mark.write_text(json.dumps({"pid": os.getppid()}), encoding="utf-8")
+    assert library_build.server_builds(lb)
+    monkeypatch.setattr(library_build, "_alive", lambda _pid: False)
+    assert not library_build.server_builds(lb), "a server that is gone builds nothing"

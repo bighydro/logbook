@@ -343,6 +343,11 @@ When it is built:
   that one line and never fails the run. On a machine where built pages were never turned on (no
   `pages.json` in the folder below), the close builds nothing and says `library: not built (built
   pages are off; logbook serve --built turns them on)`.
+- **After the close, by a server that runs with `--built`.** The close then leaves the pages to it
+  (`library: left to the server, which builds the pages when the close has ended`), so the two never
+  slow each other. While a close runs, the server begins no build; one under way stops, keeps the
+  pages it made, and goes on when the close has ended. The pages of the last build are answered
+  meanwhile. A close that has run for more than three hours holds no build back.
 - **After every act on a page.** Reflect, Sign, a star, *with…*, a name, a merge, a status, Close the
   week: the page the act sends you back to and the front page are dropped at once, so you see what you wrote, and a
   rebuild of the rest starts in the background, in processes of its own. Acts that come while it builds
