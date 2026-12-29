@@ -62,7 +62,8 @@ def lb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Logbook:
     path = policy.policy_path(lb.root)
     path.parent.mkdir(exist_ok=True)
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    data.update({name: {"max_tier": 2} for name in ("vault", "site", "dream", "per-hansen")})
+    data.update({name: {"max_tier": 2} for name in ("vault", "site", "dream", "notion", "per-hansen")})
+    data["notion"]["include_unsigned"] = True
     path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(policy, "today", lambda: date(2026, 6, 20))
     return lb
@@ -91,6 +92,15 @@ def test_the_exported_pages_do_not_say_it(lb: Logbook, tmp_path: Path, what: str
 def test_a_day_package_says_a_line_is_there_and_never_what_it_holds(lb: Logbook, tmp_path: Path) -> None:
     cli.main(["export", "--day", DAY, "--out", str(tmp_path / "day")])
     assert MARKER not in everything(tmp_path / "day")
+
+
+def test_the_people_sent_to_notion_do_not_carry_it(lb: Logbook, tmp_path: Path) -> None:
+    out = tmp_path / "notion"
+    lb.append_many([{**fact(), "payload": {**fact()["payload"], "field": "birthday", "value": "--03-12"}}])
+    cli.main(["export", "notion", str(out), "--include-unsigned"])
+    persons = json.loads((out / "persons.json").read_text(encoding="utf-8"))
+    assert KARI_ID in json.dumps(persons)
+    assert MARKER not in everything(out) and "--03-12" not in everything(out)
 
 
 def test_a_days_dream_is_not_told(lb: Logbook) -> None:
