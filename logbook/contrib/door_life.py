@@ -69,6 +69,7 @@ DAY_WINDOW, DAY_MOST, TRIP_MOST = 14, 92, 366  # the Day zoom's window, the most
 MARGIN_DAYS = journeys.MARGIN_DAYS  # a window early in January reads the year before's trips too
 CANVAS_PX = 960  # the Life and the Year are drawn this wide at least: a phone scrolls them in their box
 LABEL_PX, CHAR_PX = 20, 7.4  # a label's width, estimated, to keep two from overlapping
+TYPICAL_PATH, TYPICAL_LINK = "/life/typical-year", "Your typical year"  # `typical_year`
 CHAPTERS_PATH = "/life/chapters"  # the chapters the record suggests (`life_chapters`)
 CHAPTERS_LINK = "Chapters the record suggests"
 CHAPTER_COMMAND = 'logbook chapter open "NAME" --from YYYY-MM-DD'
@@ -833,6 +834,7 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     v = view(params, today, b)
     parts = [
         '<div class="door-life">\n<h1>Life</h1>\n',
+        typical_link(site),
         _signed_html(site),
         f'<p class="voyage">{_a(site, "The voyage", "/life/voyage", cls="pill")}'
         " your whole path as one line</p>\n",
@@ -847,6 +849,14 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         "</div>\n",
     ]
     return doors.page(site, doors.LIFE, "Life", "".join(parts), style_=STYLE + what_i_did.STYLE)
+
+
+def typical_link(site: Site) -> str:
+    """The link to what the years have in common (`typical_year`), where the server answers it."""
+    if site.static:
+        return ""
+    link = _a(site, escape(TYPICAL_LINK), TYPICAL_PATH, cls="pill")
+    return f'<p class="voyage">{link} what repeats, and what surprises</p>\n'
 
 
 def _signed_html(site: Site) -> str:

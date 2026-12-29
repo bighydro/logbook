@@ -193,6 +193,10 @@ UTC_SECONDS = (
     "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]"  # a stamp to the second
 )
 RETRACTED = "SELECT supersedes FROM lines WHERE kind = 'retraction' AND supersedes IS NOT NULL"  # a subquery
+# the ids a standing line of the kind bound here supersedes, a subquery
+SUPERSEDED = (
+    f"SELECT supersedes FROM lines WHERE kind = ? AND supersedes IS NOT NULL AND id NOT IN ({RETRACTED})"
+)
 
 Row = tuple[
     int,
@@ -1231,6 +1235,32 @@ class Index:
         )
         rows: list[LocationRow] = cursor.fetchall()
         return rows
+
+    def last_points(self, kind: str, tiers: Sequence[int] | None = None) -> list[tuple[str, float, float]]:
+        """(local day, lat, lon) of the owner's last standing point of each day, oldest day first, from the
+        lines of one kind; with `tiers`, those of them alone. A retracted or superseded line is left out.
+        Served from the index's own columns: SQLite takes the point from the row the greatest `at` is on."""
+        gate = "" if tiers is None else f" AND tier IN ({', '.join('?' * len(tiers))})"
+        found = self.db.execute(
+            "SELECT day_local, lat, lon, MAX(at) FROM lines"
+            " WHERE kind = ? AND lat IS NOT NULL AND subject IS NULL"
+            f" AND id NOT IN ({RETRACTED}) AND id NOT IN ({SUPERSEDED}){gate}"
+            " GROUP BY day_local ORDER BY day_local",
+            (kind, kind, *(int(t) for t in tiers or ())),
+        ).fetchall()
+        return [(str(day), float(lat), float(lon)) for day, lat, lon, _at in found]
+
+    def photo_points(self, tiers: Sequence[int] | None = None) -> list[tuple[int, str, float, float]]:
+        """(seq, local day, lat, lon) of every standing photo with a point, in order of time; with `tiers`,
+        those of them alone. A retracted or superseded photo is left out. Served from the index's own
+        columns."""
+        gate = "" if tiers is None else f" AND tier IN ({', '.join('?' * len(tiers))})"
+        found = self.db.execute(
+            "SELECT seq, day_local, lat, lon FROM lines WHERE kind = 'photo' AND lat IS NOT NULL"
+            f" AND id NOT IN ({RETRACTED}) AND id NOT IN ({SUPERSEDED}){gate} ORDER BY at, seq",
+            ("photo", *(int(t) for t in tiers or ())),
+        ).fetchall()
+        return [(int(seq), str(day), float(lat), float(lon)) for seq, day, lat, lon in found]
 
     def location_rows(
         self, first_day: str, last_day: str, tiers: Sequence[int] | None = None

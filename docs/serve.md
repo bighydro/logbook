@@ -1411,6 +1411,8 @@ so a page linked or bookmarked opens where it was.
   lacks is asked, never made up: a chapter with no organisation asks *Where did you work from 2019 to
   2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
   that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
+- **Your typical year** (`/life/typical-year`, linked from the top of Life): what the years have in common, from
+  photos alone when there is no track ([the typical year](year.md#the-typical-year)). Never on an exported site.
 - **Chapters the record suggests** (`/life/chapters`, linked from *This chapter* and from an empty
   *What I did*): the record cut where you moved home, where a long trip began and where the track went
   quiet, as `logbook lab chapters` reads it, oldest first. One you have not named is a suggestion in
