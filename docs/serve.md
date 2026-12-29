@@ -453,7 +453,9 @@ How the lab keeps itself honest:
 - **A page older than the record's head is served meanwhile.** After `day sign` on the command line,
   or a sync, the built pages stay the answer, each footer saying when it was built, and the server
   starts one rebuild for that head, however many pages are asked for while it runs; the new page is
-  served once it is written.
+  served once it is written. A rebuild for new lines alone begins no sooner than half an hour after the
+  last one ended, so a sync every ten minutes does not keep the machine building for as long as somebody
+  reads. An act on a page, and the end of the 06:00 close, are built for at once.
 - **`pages.json` is written only under the build lock.** The server takes `building.lock` for the
   moment it writes the manifest (a page kept on demand, the pages an act dropped), or writes beside
   its own rebuild. While another process builds (the 06:00 close), the server writes nothing there:

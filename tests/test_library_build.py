@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -545,6 +546,51 @@ def test_a_built_page_at_an_older_head_is_served_and_asks_for_one_rebuild_of_tha
     assert library.built()["head"] == head
     page = library.page("/day/2026-06-19") or pytest.fail("the Day is built")
     assert b"Ola Nordmann mended the jetty." in page[1]
+
+
+def test_new_lines_wait_for_a_pause_between_builds_and_an_act_does_not(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sync every ten minutes moves the head as often as a build takes: with a page open the builds
+    would follow each other without end. The next one for new lines alone waits `PAUSE_S` from the end
+    of the last; an act on a page, and a close that ended, are built for at once."""
+    library, _site, _result = _built(lb)
+    began: list[str] = []
+    build = library_build.build
+
+    def counted(lb: Logbook, *args: Any, **kwargs: Any) -> library_build.Result:
+        began.append(str(lb.meta["head"]))
+        return build(lb, *args, **kwargs)
+
+    monkeypatch.setattr(library_build, "build", counted)
+    monkeypatch.setattr(library_build.Rebuilder, "RETRY_S", 0.05)
+    rebuilder = library_build.Rebuilder(lb, _served(lb, library), library).start()
+
+    def moved(text: str) -> str:
+        _note(lb, "2026-06-19T09:00:00Z", text)
+        return str(Logbook(lb.root).meta["head"])
+
+    try:
+        rebuilder.stale(moved("Ola Nordmann mended the jetty."))
+        _wait_for(rebuilder, 1)  # none before it: at once
+        second = moved("Ola Nordmann painted the jetty.")
+        rebuilder.stale(second)
+        time.sleep(0.5)
+        assert len(began) == 1 and rebuilder.wanted() == 1, "it waits, and is not forgotten"
+        rebuilder.kick()
+        _wait_for(rebuilder, 2)
+        assert began[1] == second and rebuilder.wanted() == 0, "the act's build read the new lines too"
+        third = moved("Ola Nordmann left the jetty.")
+        rebuilder.stale(third)
+        rebuilder.stale(third, now=True)  # as when a close has ended (`_after_close`)
+        _wait_for(rebuilder, 3)
+        monkeypatch.setattr(library_build.Rebuilder, "PAUSE_S", 0.3)
+        fourth = moved("Ola Nordmann came back to the jetty.")
+        rebuilder.stale(fourth)
+        _wait_for(rebuilder, 4)  # nobody asks again: the pause ends and it is built
+        assert began[3] == fourth
+    finally:
+        rebuilder.stop()
 
 
 def test_the_server_tells_its_rebuilder_of_a_page_older_than_the_head(lb: Logbook) -> None:

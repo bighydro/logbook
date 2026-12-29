@@ -1437,7 +1437,9 @@ class Rebuilder:
     the Library once for however many acts came in while it built, and waits again; asked for one page
     (`ask`: a reading the server stopped at its limit), it builds the pages asked for, without a limit;
     told of a built page older than the record's head (`stale`: a CLI act or a sync moved it), it
-    builds once for that head, however many pages say so, the old pages served meanwhile.
+    builds once for that head, however many pages say so, the old pages served meanwhile, and no
+    sooner than `PAUSE_S` after the last build ended: a sync every ten minutes moves the head as often
+    as a build takes, and the builds would follow each other for as long as somebody reads.
     Another process building (`Busy`) is waited out and asked again `RETRY_S` later. While the 06:00
     close runs (`close_running`) nothing is built: a build under way gives way to it, keeping its pages,
     and what was asked for is built when the close has ended; the close leaves the pages to this server
@@ -1449,6 +1451,7 @@ class Rebuilder:
     `export site` and `serve --build` do: never the build's bytes kept again."""
 
     RETRY_S = 30.0
+    PAUSE_S = 1800.0
 
     def __init__(self, lb: Logbook, site: Site, library: Library, say: Callable[[str], None] | None = None):
         self.lb, self.site, self.library, self.say = lb, site, library, say
@@ -1461,6 +1464,8 @@ class Rebuilder:
         self._wanted_lock = threading.Lock()
         self._at: str | None = str(library.built().get("head") or "") or None  # the head built, or building
         self._queued: str | None = None  # a newer head a built page was found older than, not yet built
+        self._later = False  # whether the build for it waits for the pause to end (`PAUSE_S`)
+        self._ended: float | None = None  # when this server's last full build ended (`time.monotonic`)
         # the stamp (`settled`) built, or being built, and one a request found and no build has begun for
         self._stamp: str | None = str(library.built().get("settled") or "") or None
         self._restamped: str | None = None
@@ -1501,7 +1506,7 @@ class Rebuilder:
             return
         self._close = ended
         with contextlib.suppress(OSError, ValueError):
-            self.stale(str(self.lb.meta.get("head")))
+            self.stale(str(self.lb.meta.get("head")), now=True)
 
     def kick(self) -> None:
         """A full build: after an act, or when the server finds none."""
@@ -1509,13 +1514,31 @@ class Rebuilder:
             self._full = True
         self._asked.set()
 
-    def stale(self, head: str) -> None:
+    def stale(self, head: str, now: bool = False) -> None:
         """A built page was served at `head`, newer than the build's: one build for that head, unless
-        it is the head built or being built, or one already asked for."""
+        it is the head built or being built, or one already asked for. It waits until `PAUSE_S` after
+        the last build ended (`_pause`), unless it is wanted `now`."""
         with self._wanted_lock:
-            if head in (self._at, self._queued):
+            if head == self._at or (head == self._queued and not (now and self._later)):
                 return
             self._queued = head
+            if not now and self._pause() > 0:
+                self._later = True
+                return
+            self._full = True
+        self._asked.set()
+
+    def _pause(self) -> float:
+        """The seconds left before a build for new lines alone may begin; 0 when it may."""
+        if self._ended is None:
+            return 0.0
+        return max(0.0, self._ended + self.PAUSE_S - time.monotonic())
+
+    def _after_pause(self) -> None:
+        """The build that waited for the pause (`_later`), asked for once it has ended."""
+        with self._wanted_lock:
+            if not self._later or self._pause() > 0:
+                return
             self._full = True
         self._asked.set()
 
@@ -1536,7 +1559,7 @@ class Rebuilder:
     def wanted(self) -> int:
         """The builds asked for and not begun: one, or none (however many asks came in)."""
         with self._wanted_lock:
-            return 1 if self._full or self._wanted else 0
+            return 1 if self._full or self._wanted or self._later else 0
 
     def ask(self, target: str) -> None:
         """One page: a reading the server stopped at its limit, built here without one."""
@@ -1555,6 +1578,7 @@ class Rebuilder:
         while not self._stop.is_set():
             while not self._asked.wait(self.RETRY_S):
                 self._after_close()
+                self._after_pause()
             while close_running(self.lb) and not self._stop.is_set():
                 self._stop.wait(self.RETRY_S)
             if self._stop.is_set():
@@ -1574,7 +1598,7 @@ class Rebuilder:
                 self._full, self._wanted = False, []
                 before, stamp_before = self._at, self._stamp
                 if full:
-                    self._at, self._queued = head, None
+                    self._at, self._queued, self._later = head, None, False
                     self._stamp = stamp
                     self._restamped = None  # this build is of the stamp now; a later ask is asked anew
             try:
@@ -1623,7 +1647,7 @@ class Rebuilder:
                 continue
             if full:
                 with self._wanted_lock:
-                    self._failed = None
+                    self._failed, self._ended = None, time.monotonic()
                     if self._at == head:  # the pages read the index's head, which a writer may lead
                         self._at = result.head
             self.builds += 1
