@@ -176,6 +176,7 @@ from ..core import (
     places,
     policy,
     presence,
+    present,
     previews,
     reading,
     resolve,
@@ -3058,6 +3059,8 @@ class Site:
             )
             field = "" if self.static else f"{DOT}{self._with_form(day)}"  # the words, then the field
             parts.append(f'<dt id="with">with</dt><dd>{said}{field}</dd>\n')
+        if called := day_reader.on_call_of_day(data):  # in contact, not there
+            parts.append(_dt(present.ON_CALL, ", ".join(called)))
         parts.append("</dl>\n")
         return "".join(parts)
 
@@ -5968,6 +5971,9 @@ def _entry_html(
             if more:
                 text = f"{text}{DOT}proposed {more}" if text else f"proposed {more}"
             out.append(f'<p class="with">with {escape(text)}</p>\n')
+        if company.get("on_call"):
+            text = ", ".join(day_reader.companion_text(c) for c in company["on_call"])
+            out.append(f'<p class="with">{present.ON_CALL} {escape(text)}</p>\n')
         out.append("</details>")
     if rows is not None and entry.get("attached"):
         out.append(rows.strip(entry["attached"]["photos"]["lines"]))

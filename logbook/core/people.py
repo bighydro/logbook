@@ -11,13 +11,14 @@ channel and every shared day; the **days together**, the confirmed set of the wi
 (`present`: an attendee of a timed entry held at the stay, a speaker of a recording made there, a
 note written there that says "with <name>"; a tagged face and an all-day entry are proposals and
 not a day together); the **nights under one roof**, the nights whose overnight stay the person was
-confirmed at on that day; the **places** shared, by days there; the **birthday** when a standing
-resolution line of one of their refs carries one (`payload.extra.birthday`, `YYYY-MM-DD` or
-`--MM-DD`, as a contacts adapter writes it); and the **last real contact**: the latest message,
-answered call or day together. A mail is a channel and never a real contact — a newsletter is a
-mail too, and the record cannot tell them apart; a missed call, a tagged face and an all-day entry
-are not one either. The **tier** of a person is the highest tier of their evidence, the resolution
-lines that name them included (SPEC §4); the report's is the highest of its people.
+confirmed at on that day (who was only on a call was not there, `present.on_call`); the **places**
+shared, by days there; the **birthday** when a standing resolution line of one of their refs carries
+one (`payload.extra.birthday`, `YYYY-MM-DD` or `--MM-DD`, as a contacts adapter writes it); and the
+**last real contact**: the latest message, answered call, recorded call or conference, or day
+together. A mail is a channel and never a real contact — a newsletter is a mail too, and the record
+cannot tell them apart; a missed call, a tagged face and an all-day entry are not one either. The
+**tier** of a person is the highest tier of their evidence, the resolution lines that name them
+included (SPEC §4); the report's is the highest of its people.
 
 `person <name-or-ref>` is one page: the same numbers, then the timeline of the shared days, most
 recent first, each with where, the evidence and whether the night was spent under one roof. The
@@ -601,6 +602,8 @@ def _names_someone(line: Line) -> bool:
     not kept for the stays."""
     payload = line.get("payload") or {}
     kind = line.get("kind")
+    if present.may_be_a_call(line):
+        return True  # it tells the entries and recordings beside it apart, whoever it names
     if kind == "event":
         return bool(payload.get("attendees"))
     if kind == "transcript":
@@ -651,7 +654,12 @@ def _together(
     for stay in track.stays:
         stay_day = track.day_start.day(stay.start).isoformat()
         where = None
-        for p in present.present(stay, near.near(stay), identities, track.places, owner):
+        there, called = present.there_and_on_call(stay, near.near(stay), identities, track.places, owner)
+        for p in called:  # in contact, and no day together: a call as a `call/v1` is one
+            day = days_of.get(p.line, stay_day)
+            if p.person is not None and p.person in people and first <= day <= last:
+                people[p.person].contact(day, CALL, p.line)
+        for p in there:
             if p.status != present.CONFIRMED or p.person is None or p.person not in people:
                 continue
             day = days_of.get(p.line, stay_day)

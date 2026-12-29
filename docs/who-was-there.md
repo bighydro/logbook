@@ -93,7 +93,10 @@ the evidence in words and the days it lies on. The evidence is the with module's
   through a shared album never proposes anyone;
 - **invitees** of the calendar entries held at a stay: *invited to 'Lunch'*;
 - **the voices and participants of a recording**: *spoke in 2 calls*; of a meeting note-taker's
-  transcript (Granola, Meet): *in the meeting notes of 'Boat plans'*.
+  transcript (Granola): *in the meeting notes of 'Boat plans'*.
+
+Who was only on a call with you was not there, and the queue never asks about them: the far end of a
+recorded call, a Meet conference, an entry with a meeting link and no place ([the Day](day.md)).
 
 A day you already answered is not asked again (a `with` note, or a note at the stay that says *with*
 them); nor a day you said `not-with`; nor a home stay of someone who lives with you. The strongest come
@@ -157,8 +160,9 @@ The record reads Granola and Google Meet today. Granola's notes become a `transc
 3, whose `participants` are the meeting's attendees as Granola names them (name and email), and its
 summary a separate `note/v1` line, tier 2. Meet writes one `event/v1` line per conference, tier 1,
 its signed-in participants as attendees, and its transcripts as `transcript/v1` lines, tier 3. The
-attendees are kept, so the queue reads them as proposals, *in the meeting notes of 'Boat plans'*, as
-the with module reads them at the stay. A tier-3 line stays home under the crossing as every
+attendees are kept, so the queue reads Granola's as proposals, *in the meeting notes of 'Boat plans'*,
+as the with module reads them at the stay, unless the recording has a far end; a Meet conference is a
+call, and puts nobody at the stay. A tier-3 line stays home under the crossing as every
 transcript does.
 
 ## What is not here yet

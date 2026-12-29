@@ -359,7 +359,9 @@ phone), a person's, unnamed, or not yet named.
 - **With** (who was there): a voice bound to a person, in a recording that overlaps the stay, is
   confirmed company, `spoke in Middag`, ahead of the participants, at the line's `confidence` (a `text`
   attribution's 0.2 reads as 0.2), else 1.0, your own assertion. The far end of a call (the `system`
-  channel) spoke and was not there: never company, not even through that recording's participants. An
+  channel) spoke and was not there: never company, not even through that recording's participants. Nobody
+  a recording with a far end lists was there but a voice you bound on the microphone's side; the others
+  are named apart, `with.on_call`. An
   unnamed voice is counted, `with.unnamed`, and never named; a voice not yet named is nobody's company.
 - **People** count a voice bound to someone on their `transcripts` channel, the far end of a call
   included, with `spoke_s`, the seconds; the person page says `spoke 14 min`. A person you would not

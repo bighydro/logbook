@@ -121,11 +121,13 @@ def test_the_far_end_of_a_call_is_never_company_not_even_as_a_participant(lb: Lo
             ),
         ]
     )
-    before = _stay(day_reader.read(lb, CALL_DAY))["with"]["confirmed"]
-    assert [c["person"] for c in before] == [OLA_ID], "a participant, as SPEC §3.2.5 rule 2 has it today"
+    before = _stay(day_reader.read(lb, CALL_DAY))["with"]
+    assert before["confirmed"] == [], "a participant of a recording with a far end, no voice bound yet"
+    assert [c["person"] for c in before["on_call"]] == [OLA_ID]
     lb.append(**_draft(attribution(CALL, "system", OLA_ID, name="Ola Nordmann", basis="channel")))
     after = _stay(day_reader.read(lb, CALL_DAY))["with"]
     assert after["confirmed"] == [], "he spoke on the call and was not there"
+    assert [c["person"] for c in after["on_call"]] == [OLA_ID]
     assert "unnamed" not in after
 
 
