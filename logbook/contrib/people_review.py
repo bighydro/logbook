@@ -94,7 +94,8 @@ LEGACY_KIND, LEGACY_SCHEMA = entities.PEOPLE_REVIEW, entities.PEOPLE_REVIEW_SCHE
 DIFFERENT = "different"
 SOURCE = people_merge.SOURCE
 METHOD = people_merge.METHOD
-KINDS = ("mail", "message", "transcript", "event")  # the lines a counterpart is observed on
+KINDS = ("mail", "message", "transcript", "event", "social")  # the lines a counterpart is observed on
+CONNECT = "connect"  # of `social/v1`, the one act both sides agreed to; a follow or a like is nobody met
 REF_KINDS = ("email", "phone", "handle", "provider_id")  # an identifier a resolution line can carry
 HANDLE_SERVICES = review_rules.HANDLE_SERVICES  # `<service>:<login>`: a person's own, keyed as a number is
 TABLE = "observed_people"  # the view of the person rows of `observed_entities` (RFC 0037)
@@ -163,7 +164,8 @@ def counterparts(kind: str, payload: Mapping[str, Any]) -> list[Seen]:
     """The people one line names, source-native: a mail's addresses, a message's sender (or, for
     the owner's own line in a direct chat, the person the chat's id names), a transcript's
     participants, a calendar entry's attendees who did not decline and its organizer, named by the
-    line's `extra.actor.name` when the line says who acted (`github`: a commit's author). An agent
+    line's `extra.actor.name` when the line says who acted (`github`: a commit's author), and the account a
+    network says the owner connected with (`social/v1`, `connect`), by its name there. An agent
     names nobody (`logbook.core.machine`): no line of a conversation with one, and no transcript
     participant marked machine."""
     if kind == "mail":
@@ -220,6 +222,15 @@ def counterparts(kind: str, payload: Mapping[str, Any]) -> list[Seen]:
         if organizer is not None:
             found.append(Seen((organizer,), _actor_name(payload)))
         return found
+    if kind == "social":
+        ref = _ref(payload.get("counterpart"))
+        if payload.get("action") != CONNECT or ref is None:
+            return []
+        extra = payload.get("extra")
+        given = extra if isinstance(extra, Mapping) else {}
+        email = _text(given.get("email"))
+        refs = (("email", email.casefold()), ref) if email and "@" in email else (ref,)
+        return [Seen(refs, _text(given.get("name")))]
     return []
 
 

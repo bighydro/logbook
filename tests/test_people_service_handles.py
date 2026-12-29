@@ -74,6 +74,41 @@ def test_what_names_no_profile_is_no_handle_key(handle: str) -> None:
     assert key is not None and key[0] != "handle"
 
 
+def connect(ref: tuple[str, str], name: str, action: str = "connect", **extra: str) -> dict[str, Any]:
+    payload = {
+        "schema": "social/v1",
+        "raw_id": f"{action}:2024-03-14:{ref[1]}",
+        "network": "linkedin",
+        "action": action,
+        "counterpart": {"kind": ref[0], "value": ref[1]},
+        "extra": {"name": name, **extra},
+    }
+    return {
+        "at": "2024-03-13T23:00:00Z",
+        "source": "linkedin",
+        "kind": "social",
+        "tier": 2,
+        "payload": payload,
+    }
+
+
+def test_a_connection_is_proposed_to_the_person_of_its_name_and_left_to_the_owner(lb: Logbook) -> None:
+    lb.append_many(
+        [connect(ONE, "Per Hansen", company="Nordmann Verft"), connect(OTHER, "Per Hansen", "follow")]
+    )
+    report = people_review.read(lb)
+    assert {o.key for o in report.unplaced} >= {ONE}
+    assert OTHER not in {o.key for o in people_review.observed(lb)}
+    (v,) = [v for v in people_review.by_rules(lb, report).verdicts if v.proposal.observed.key == ONE]
+    assert (v.decision, v.rule) == (review_rules.OWNER_DECISION, "profile")
+
+
+def test_a_connection_that_shows_its_address_is_known_by_it(lb: Logbook) -> None:
+    lb.append_many([connect(ONE, "Per Hansen", email=PER["email"])])
+    (o,) = [o for o in people_review.observed(lb) if o.key == ("email", PER["email"])]
+    assert ONE in o.identifiers and o.entity == PER["id"]
+
+
 def test_the_owners_own_bridge_id_never_makes_everybody_the_owner() -> None:
     owner = review_rules.OwnerKeys(handles=frozenset({review_rules._bare("@ines:beeper.com")}))
     assert owner.handles == {"ines"} and owner.holds_ref(("handle", "@ines:beeper.com"))
