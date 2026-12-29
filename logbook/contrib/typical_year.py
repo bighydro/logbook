@@ -397,20 +397,31 @@ def at_home(t: Table) -> list[Finding]:
 
 
 def furthest(t: Table) -> list[Finding]:
-    """The furthest from that year's home. Second look: two days there at least, so one wrong point in one
-    photo says nothing."""
-    if not t.days:
-        return []
-    centre: dict[str, tuple[float, float]] = {}
-    for year, homes in t.homes.items():
-        inside = [d for d in t.days if d.day[:4] == year and d.spot in homes]
-        centre[year] = (mean(d.lat for d in inside), mean(d.lon for d in inside))
+    """The furthest from home, measured to the nearest home of that year, never to a point between two.
+    Second look: two days there at least, so one wrong point in one photo says nothing; and the homes of
+    the years beside it give the same answer, so a move is not a journey."""
+    inside: dict[tuple[str, int], list[Day]] = defaultdict(list)
+    for d in t.days:
+        if d.spot in t.homes[d.day[:4]]:
+            inside[(d.day[:4], d.spot)].append(d)
+    centres: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    for (year, _spot), those in inside.items():
+        centres[int(year)].append((mean(d.lat for d in those), mean(d.lon for d in those)))
     count = Counter(d.spot for d in t.days)
-    far = [(distance_km(d.lat, d.lon, *centre[d.day[:4]]), d) for d in t.days if count[d.spot] >= 2]
-    if not far:
+    there = [d for d in t.days if count[d.spot] >= 2]
+
+    def top(reach: int) -> tuple[float, Day]:
+        def away(d: Day) -> float:
+            year = int(d.day[:4])
+            homes = [c for y in range(year - reach, year + reach + 1) for c in centres.get(y, ())]
+            return min(distance_km(d.lat, d.lon, *c) for c in homes)
+
+        return max(((away(d), d) for d in there), key=lambda f: (f[0], f[1].day))
+
+    if not there:
         return []
-    km, d = max(far, key=lambda f: (f[0], f[1].day))
-    if km < 1000:
+    km, d = top(0)
+    if km < 1000 or top(1) != (km, d):
         return []
     where = f"{t.names[d.spot]}, in {_month(d.day)}"
     return [

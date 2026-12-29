@@ -14,6 +14,7 @@ import pytest
 
 from logbook import cli
 from logbook.contrib import serve, typical_year
+from logbook.core.places import Place
 from logbook.core.store import Logbook
 
 OSLO, BERGEN, NICE = (59.91, 10.75), (60.39, 5.32), (43.70, 7.26)
@@ -80,6 +81,31 @@ def test_the_year_of_first_times_and_the_furthest_point(table: typical_year.Tabl
     assert re.fullmatch(
         r"The furthest you have been from home is 8,[0-9]00 km: near Tokyo, in October 2022\.", far
     )
+
+
+def test_the_furthest_is_measured_from_the_nearest_of_two_homes() -> None:
+    homes = [Place("Flat", *OSLO, 200, "home"), Place("House", *TOKYO, 200, "home")]
+    days = {p[0]: p for p in kari() if p[1:3] == OSLO}
+    for y in YEARS:  # half of every year in each home; between them lies a point where nobody lives
+        for m in range(7, 13):
+            days |= {
+                f"{y}-{m:02d}-{d:02d}": (f"{y}-{m:02d}-{d:02d}", *TOKYO, "photo") for d in (3, 9, 15, 27)
+            }
+    lived = typical_year.table(sorted(days.values()), homes)
+    assert typical_year.furthest(lived) == [], "a day at either home is no distance at all"
+    days |= {d: (d, *LISBON, "photo") for d in ("2023-04-20", "2023-04-21")}
+    (far,) = _texts(typical_year.furthest(typical_year.table(sorted(days.values()), homes)))
+    assert re.fullmatch(r"The furthest .* is 2,7[0-9]{2} km: near Lisbon, in April 2023\.", far), far
+
+
+def test_a_move_in_the_middle_of_a_year_is_not_the_furthest_journey() -> None:
+    days = [
+        (day, *(OSLO if day < "2022-09" else TOKYO), "photo")
+        for day in (f"{y}-{m:02d}-{d:02d}" for y in YEARS for m in range(1, 13) for d in (4, 14, 24))
+    ]
+    t = typical_year.table(days)
+    assert t.homes["2022"] != t.homes["2023"], "2022 is mostly Oslo, and Tokyo is home by its end"
+    assert typical_year.furthest(t) == []
 
 
 def test_one_wrong_point_is_not_a_journey() -> None:
