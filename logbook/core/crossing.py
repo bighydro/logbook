@@ -75,7 +75,7 @@ COPY_CHUNK = 1 << 20
 # the crossing's mail modes (RFC 0045): people's mail only (the default), every mail, every mail but junk
 MAIL_PEOPLE, MAIL_ALL, MAIL_EXCEPT_JUNK = "people", "all", "all-except-junk"
 MAIL_MODES = (MAIL_PEOPLE, MAIL_ALL, MAIL_EXCEPT_JUNK)
-# the kinds that cross only when `--kinds` names them: what the owner knows of a person (RFC 0052) is about
+# the kinds that cross only when `--kinds` names them: what the owner knows of a person (RFC 0053) is about
 # somebody who was never asked
 NAMED_ONLY = frozenset({"person-fact"})
 

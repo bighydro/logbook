@@ -1,4 +1,4 @@
-"""What is known of a person, fact by fact, each with where it comes from: `person-fact/v1` (RFC 0052),
+"""What is known of a person, fact by fact, each with where it comes from: `person-fact/v1` (RFC 0053),
 `logbook people facts` and `logbook people questions`.
 
 `resolution/v1` says who an identifier is. It holds one `label` and no more, so a contact's given name and

@@ -1,4 +1,4 @@
-# RFC 0052 — payload profile `person-fact/v1`: one thing known of a person, and who said it
+# RFC 0053 — payload profile `person-fact/v1`: one thing known of a person, and who said it
 
 Status: draft · 2026-12-29 · comment period: two weeks
 

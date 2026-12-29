@@ -112,7 +112,7 @@ lines that name them included, so it is 2 in practice and 3 when a transcript wa
 ## What is known of a person
 
 `logbook people facts NAME` is one person, field by field, each with where it comes from: first and last
-name, nickname, birthday, company, role, city and first meeting ([RFC 0052](https://github.com/bighydro/logbook/blob/main/rfcs/0052-person-fact-v1.md)).
+name, nickname, birthday, company, role, city and first meeting ([RFC 0053](https://github.com/bighydro/logbook/blob/main/rfcs/0053-person-fact-v1.md)).
 A field nobody has said is `not known`; nothing is guessed.
 
 ```

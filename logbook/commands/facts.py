@@ -1,5 +1,5 @@
 """`people facts` and `people questions`: what is known of a person, fact by fact with its source, and the
-round of at most five questions that keeps it right (RFC 0052, `logbook.contrib.facts`)."""
+round of at most five questions that keeps it right (RFC 0053, `logbook.contrib.facts`)."""
 
 from __future__ import annotations
 

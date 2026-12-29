@@ -1,4 +1,4 @@
-"""`person-fact/v1` (RFC 0052), `people facts` and `people questions`: which source wins, what a contacts
+"""`person-fact/v1` (RFC 0053), `people facts` and `people questions`: which source wins, what a contacts
 file adds and never adds twice, 1 January as no birthday, the round of at most five questions, and every
 write taken back by its batch. Nobody here exists: the review fixture's people (`review_people.py`)."""
 
