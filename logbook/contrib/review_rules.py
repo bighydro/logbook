@@ -100,7 +100,15 @@ NO = ("owner", "service-sender", "name-for-many", "role-mailbox", "address-for-s
 YES = ("same-name", "surname-first", "middle-name", "email-spells-name", "work-address")
 AMBIGUOUS, CONTACT, NONE, DETACHED = "ambiguous", "contact", "none", "detached"  # why a proposal stays
 OTHER_NAME = "other-name"  # a rule says yes and a name shown says somebody else
-LEFT = (AMBIGUOUS, OTHER_NAME, CONTACT, NONE, DETACHED)
+PROFILE = "profile"  # only a name speaks for joining a network's profile to somebody
+LEFT = (AMBIGUOUS, OTHER_NAME, PROFILE, CONTACT, NONE, DETACHED)
+BY_NAME = ("same-name", "surname-first", "middle-name")  # the yeses a name alone gives
+NETWORKS = ("instagram", "linkedin", "telegram", "twitter")  # anybody may open a profile under any name there
+HANDLE_SERVICES = ("github", *NETWORKS)  # `<service>:<login>` handles
+# the id a chat bridge gives an account on a network: `@instagramgo_17000000001:beeper.local`
+BRIDGED = re.compile(
+    r"^@(?:instagramgo|facebookgo|linkedin|telegram|twitter)_[^:\s]+:[\w.-]+$", re.IGNORECASE
+)
 ORGANISATION, GROUP, AGENT = "organisation", "group", "agent"  # what an observed entry is when no person
 NOT_PEOPLE = (ORGANISATION, GROUP, AGENT)
 SERVICE = (
@@ -549,8 +557,17 @@ def unplussed(address: str) -> str:
     return f"{local.split('+', 1)[0]}{at}{domain}" if at else address
 
 
+def is_profile(key: Ref) -> bool:
+    """Whether an observed person is known by a profile on a network and by nothing stronger."""
+    return key[0] == "handle" and (
+        BRIDGED.match(key[1]) is not None or key[1].partition(":")[0].casefold() in NETWORKS
+    )
+
+
 def _bare(handle: str) -> str:
     text = handle.strip().removeprefix("@").casefold()
+    if handle.strip().startswith("@") and ":" in text:  # a Matrix id: its name, never its server
+        return text.split(":", 1)[0]
     return text.split(":", 1)[1] if ":" in text and not text.startswith("http") else text
 
 
@@ -607,7 +624,8 @@ def decide(
 ) -> Decided:
     """Each proposal's verdict by `rules`: a no first (any no rejects), then a yes, else the owner's.
     An observed person two yeses would place with two people is the owner's (`ambiguous`), and so is a
-    yes a shown name contradicts (`other-name`); a pair whose line the owner retracted (`detached`) is
+    yes a shown name contradicts (`other-name`), or a name alone gives a profile on a network (`profile`:
+    anybody may be called that there); a pair whose line the owner retracted (`detached`) is
     never decided again, neither way."""
     by_observed: dict[Ref, list[Proposal]] = {}
     for p in proposals:
@@ -628,6 +646,9 @@ def decide(
         yes = _yes(p, rules)
         if yes is not None and contradicts(p.observed, p.canonical.label):
             first.append((p, OWNER_DECISION, OTHER_NAME))
+            continue
+        if yes in BY_NAME and is_profile(p.observed.key):
+            first.append((p, OWNER_DECISION, PROFILE))
             continue
         first.append((p, YES_DECISION, yes) if yes is not None else (p, OWNER_DECISION, NONE))
     yeses = Counter(p.observed.key for p, decision, _rule in first if decision == YES_DECISION)

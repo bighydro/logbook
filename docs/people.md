@@ -267,7 +267,9 @@ identifier* the observation carries, in this order and never any other way:
    (`447700900101@s.whatsapp.net`) read as the number it spells, a number entered without a country
    code read with `LOGBOOK_DIAL_PREFIX` as the adapters read it;
 3. else a **handle** a service names, `github:<login>`, case aside: the organizer of a GitHub line
-   ([GitHub](adapters/github.md)), named by the name the line gives (a commit's author);
+   ([GitHub](adapters/github.md)), named by the name the line gives (a commit's author); so are
+   `instagram:`, `linkedin:`, `telegram:` and `twitter:` profiles, and the id a chat bridge gives one
+   (`@instagramgo_…:beeper.local`): two profiles of one name are two observed people;
 4. else the **name** as shown, its words folded and sorted (`Berg, Liv` and `Liv Berg` are one).
 
 Never from the id a source gives one observation — a speaker id, a chat guid, a message id, a line
@@ -425,7 +427,8 @@ an address that spells a name (`+20`, `astrid.bakke@… spells Astrid Bakke`, wi
 a work address (`+30`, `work address liv@… beside liv.berg@…`) are evidence of their own.
 
 **For you**: a yes that a name shown contradicts (`other-name`: `Stian Lunde` writing from `slunde@`, which
-spells Sara Lunde; Liv Hansen at `liv@` beside `liv.berg@`; an address both Sara and Stian write from); an
+spells Sara Lunde; Liv Hansen at `liv@` beside `liv.berg@`; an address both Sara and Stian write from); a
+profile on a network that only a name joins to somebody (`profile`: anybody may be called that there); an
 observed person two yeses would place with two people (two people of one name:
 `ambiguous`; merge them by hand with [`people merge --pair`](#the-same-person-twice) first, and the rules
 decide it once they are one), a Google contact's new person (`contact`), a pair whose line you
