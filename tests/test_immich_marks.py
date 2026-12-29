@@ -169,6 +169,11 @@ def _press(lb: Logbook, act: str, *assets: str, back: str = PAGE) -> serve.Respo
     return _site(lb).write(journey_photos.POST, form, walk.LOOPBACK, HERE)
 
 
+def _heart(lb: Logbook, asset: str, act: str) -> Any:
+    form = {"photo": _line(lb, asset), "back": PAGE, "act": act}
+    return _site(lb).write(serve.HEART_PATH, form, walk.LOOPBACK, HERE)
+
+
 def _page(lb: Logbook, query: str = "") -> str:
     response = _site(lb).respond(PAGE, query)
     assert response.status == 200, response.body[:300]
@@ -205,7 +210,7 @@ def test_what_is_marked_in_immich_shows_in_the_review(lb: Logbook, server: Immic
     server.favourites = {"p4"}
     _run(lb, album=ALBUM)
     data = _read(lb)
-    assert [p["name"] for p in data["kept"]] == ["IMG_1.HEIC"]
+    assert [p["name"] for p in data["kept"]] == ["IMG_1.HEIC", "IMG_4.HEIC"]
     assert [p["name"] for p in data["before"]] == ["IMG_4.HEIC"], "a favourite can join the album"
     server.albums[album]["photos"] = {"p2"}
     server.favourites = set()
@@ -225,14 +230,38 @@ def test_a_mark_not_told_yet_wins_until_it_is_told(lb: Logbook, server: Immich) 
 
 
 def test_an_old_star_and_another_album_are_where_the_choice_starts(lb: Logbook, server: Immich) -> None:
-    form = {"day": "2022-02-11", "line": _line(lb, "p1"), "back": f"{PAGE}?most=10", "act": "star"}
+    form = {"day": "2022-02-11", "line": _line(lb, "p1"), "act": "star"}
     assert _site(lb).write(serve.STAR_PATH, form, walk.LOOPBACK, HERE).status == 303
     server.album("Harbours", "p2")
     _run(lb, album=ALBUM)
     data = _read(lb)
-    assert [p["name"] for p in data["before"]] == ["IMG_1.HEIC", "IMG_2.HEIC"] and data["kept"] == []
+    assert [p["name"] for p in data["before"]] == ["IMG_1.HEIC", "IMG_2.HEIC"]
+    assert [p["name"] for p in data["kept"]] == ["IMG_1.HEIC"]
     assert _shelf(lb).waiting == 0, "nothing is put in the album by itself"
-    assert "Add all 2 to the album" in _page(lb)
+    assert "Add all 2 to the album" in _page(lb, "view=hearts")
+
+
+def test_the_heart_is_a_favourite_and_a_place_in_the_album(lb: Logbook, server: Immich) -> None:
+    server.album(ALBUM, "p2")
+    _run(lb, album=ALBUM)
+    head = Logbook(lb.root).meta["head"]
+    assert _heart(lb, "p1", "heart").status == 303 and _heart(lb, "p1", "heart").status == 303
+    assert _heart(lb, "p2", "heart").status == 303
+    plan = _run(lb).plan
+    assert (plan.favourite, plan.add) == (("p1", "p2"), ("p1",))
+    assert Logbook(lb.root).meta["head"] == head, "with an album the heart is the library's"
+    _heart(lb, "p1", "unheart")
+    _heart(lb, "p2", "unheart")
+    assert _shelf(lb).waiting == 0, "p1 waits for nothing, and p2 stays in the album"
+    assert [p["name"] for p in _read(lb)["kept"]] == ["IMG_2.HEIC"]
+
+
+def test_a_star_from_before_the_album_is_taken_back_with_its_heart(lb: Logbook, server: Immich) -> None:
+    assert _heart(lb, "p1", "heart").status == 303
+    _run(lb, album=ALBUM)
+    assert _shelf(lb).waiting == 0
+    _heart(lb, "p1", "unheart")
+    assert _read(lb)["kept"] == [] and _shelf(lb).waiting == 0
 
 
 def test_a_limit_tells_immich_of_a_few_and_the_rest_wait(lb: Logbook, server: Immich) -> None:
@@ -312,9 +341,9 @@ def test_the_page_shows_the_marks_and_every_photo_of_a_day(lb: Logbook, server: 
     server.album(ALBUM, "p1")
     _run(lb, album=ALBUM)
     _press(lb, "mark:favourite", "p1")
-    page = _page(lb)
+    page = _page(lb, "view=hearts")
     assert ALBUM in page and "1 mark of yours waits to go to Immich" in page
-    assert "♥ Favourite" in page and "✓ In the album" in page
+    assert page.count('aria-pressed="true"') == 1
     day = _page(lb, "day=2022-02-12")
     assert f'src="/photo/{_line(lb, "p2")}"' in day and _line(lb, "p1") not in day
     back = f"{PAGE}?day=2022-02-12"

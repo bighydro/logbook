@@ -38,7 +38,7 @@ aboard the yacht Nordlys. Nothing in it is real.*
 | `/journeys?year=` | the journeys that began in the year, the latest first: the name or the dates (a link to the journey), the nights away, the return day, the route, the photos, the places, the people the record names, the draft folded, the evidence folded ([Journeys](#journeys)). Without a year, the record's last | `logbook show trips --year`, grown |
 | `/journeys/FIRST/LAST` | one journey: its name and the form that names it, its draft folded, its stays as dots on a plain canvas and one row each, its days one row each (a link to the Day), the promises made on it, its people and photos | `logbook show trip ID` |
 | `/journeys/FIRST/LAST/sign` | the journey's days as signing would leave them, and one button that signs them ([Sign a journey](#sign-a-journey)) | `logbook day sign --journey ID --dry-run` |
-| `/journeys/FIRST/LAST/photos` | the photos of a journey, or of any two days: about ten suggested, *Keep* or *Not this one*, your words on each, what you learned ([Choose the photos](#choose-the-photos)) | — |
+| `/journeys/FIRST/LAST/photos` | the photos of a journey, or of any two days, one at a time with a heart and *Next*; your hearts with your words on each, and what you learned ([Choose the photos](#choose-the-photos)) | — |
 | `/people`, `?year=, `?sel=ID` | the People door (RFC 0047 §4.3): everyone by closeness on four rings around you (Home, Family, Friends, Everyone else), the closest thread open beside them, the rest A to Z; below, the review queue of `people review`, the only place someone the record has not placed appears ([People](#people)) | `logbook people --year`, `people review` |
 | `/people/ID` | one person's whole thread: the days together as marks over the years, every moment newest first and the beginning, the promises open both ways, what was said (the words with `?said=1`), the places shared, what a model drafted about them in pencil | `logbook people NAME` |
 | `/manifest?portfolio=` | the orgs you named under what you decided about them (holding, exited, passed — the anti-portfolio, each reason in full —, let go, no status), the most recent touch first, the stale ones flagged, each with its portfolio, each row's evidence folded; a filter by portfolio; below, the review queue of `review org` with its acts ([the Manifest](#the-manifest)) | `logbook show orgs [--portfolio TEXT]`, `review org` |
@@ -292,8 +292,9 @@ Day when this machine can hear a recording, a score of lines for its *Record* bu
 with the browser's own recorder and sends the recording with the form, never by a fetch (the policy
 has no `connect-src`); the World page's canvas, whose data are two JSON blocks a browser never
 runs; the relive page's keys and swipe, a dozen lines that follow the page's own links to the day
-before and after; and the voyage's slider, play and click, whose points are one JSON block a browser
-never runs. Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
+before and after; the voyage's slider, play and click, whose points are one JSON block a browser
+never runs; and the photo review's one photo at a time, which sends a heart to this server and
+nowhere else (`connect-src 'self'`). Every other page's policy (`default-src 'none'`) allows no script at all. The header tells the
 browser what the markup already does, so a payload that carried markup could not make a page fetch
 from elsewhere even if the escaping here were wrong (every value is escaped). The test renders every
 page and checks each attribute that can hold a URL, the inline style, each script and the headers.
@@ -1205,17 +1206,18 @@ show progress` counts them. Two numbers, never a percentage or a streak.
 and LAST may be any two days, up to three years apart, so a trip that runs into the next one is reviewed
 a part at a time (*Other days*, at the foot).
 
-1. **Choose.** The page suggests one photo from each of ten moments, day by day, with three others of the
-   same moment beside it and the rest folded. *Show me more* goes on for as long as there is a moment, and
-   *Every photo of this day* shows them all. *Keep* stars a photo. *Not this one* offers another; after
-   two, the moment gives way to the next.
-2. **Tell.** Under each photo you kept, a field for your words, and *Take it out*.
-3. **What you learned.** One field, one lesson at a time. Save an empty field to take one back.
+1. **Choose.** The page shows one large photo at a time, one from each moment, the ones most likely to be
+   good first. Press the heart or don't, then *Next* (or swipe). The heart is saved behind you, without a
+   page to load; while the record is busy it waits in the browser and is sent again. The browser remembers
+   where you were. *More of this moment* opens that day's page, with every photo of it.
+2. **Tell.** *Your hearts* shows them in order, with a field for your words under each. A second press on a
+   heart takes it off.
+3. **What you learned.** There too: one field, one lesson at a time. Save an empty field to take one back.
 
-The suggestion is a rule and no model. It counts a burst as one picture and leaves out screenshots, videos
-and received files, and it can't tell a good photo from a dull one: that is what the others beside it are
-for. A photo that came from two libraries is shown once. A name under a photo is the library's guess from
-a face, and says so. The rules are in [RFC 0051](rfcs/0051-photo-review.md).
+The order is a rule and no model. It counts a burst as one picture and leaves out screenshots, videos and
+received files, and it can't tell a good photo from a dull one: that is what the day's page is for. A photo
+that came from two libraries is shown once. Under *Your hearts* a name is the library's guess from a face,
+and says so. The rules are in [RFC 0051](rfcs/0051-photo-review.md).
 
 **With Immich**, the review fills an album there. Name it once:
 
@@ -1223,19 +1225,19 @@ a face, and says so. The rules are in [RFC 0051](rfcs/0051-photo-review.md).
 logbook import attachments immich-marks 2022-01-03 2022-03-31 --album "Bergen in winter"
 ```
 
-The page then has two buttons in place of *Keep*: *Add to album* and *Favourite*, each without the other.
-Photos you starred, made a favourite or put in another album stand first, under *Already marked*. Your
-marks wait on this machine. The same command without `--album` says what they would change in Immich, and
+The heart is then two things at once: a favourite in Immich, and a place in that album. Photos you starred,
+made a favourite or put in another album before stand under *Your hearts*, with one button that adds them.
+Your marks wait on this machine. The same command without `--album` says what they would change in Immich, and
 with `--write` it changes it; `--limit 5` tries it on five photos. What you change in Immich shows here
 after the next run. The key for `--write` is `LOGBOOK_IMMICH_WRITE_KEY`, with exactly the rights
 `asset.update`, `album.create` and `albumAsset.create`. Nothing is ever deleted, and an album is emptied in
 Immich only.
 
-A star is your keeper line, as on the Day. Your words and lessons are `note/v1` lines, tier 2, labels
+Without an album a heart is a star, your keeper line, as on the Day. Your words and lessons are `note/v1` lines, tier 2, labels
 `caption` and `lesson`, on the days they are about; so tell first and
-[sign the journey](#sign-a-journey) after. *Not this one* writes no line.
+[sign the journey](#sign-a-journey) after.
 
-Only photos whose picture is on this machine can be suggested. The page counts the others and prints the
+Only photos whose picture is on this machine can be shown. The page counts the others and prints the
 command that brings Immich's small copies for these days alone:
 
 ```bash
@@ -1411,6 +1413,8 @@ so a page linked or bookmarked opens where it was.
   lacks is asked, never made up: a chapter with no organisation asks *Where did you work from 2019 to
   2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
   that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
+- **Your typical year** (`/life/typical-year`, linked from the top of Life): what the years have in common, from
+  photos alone when there is no track ([the typical year](year.md#the-typical-year)). Never on an exported site.
 - **Chapters the record suggests** (`/life/chapters`, linked from *This chapter* and from an empty
   *What I did*): the record cut where you moved home, where a long trip began and where the track went
   quiet, as `logbook lab chapters` reads it, oldest first. One you have not named is a suggestion in

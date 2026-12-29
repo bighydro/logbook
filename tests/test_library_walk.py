@@ -28,7 +28,7 @@ import phone_width
 import pytest
 import shelves_record
 from four_years import ASTRID
-from library_record import BERGEN_WINTER, library_record
+from library_record import BERGEN_WINTER, PHOTO_B, library_record
 from orgs_record import TODAY, evidence_record, settle
 from persona import persona_record
 from timing import within
@@ -100,6 +100,7 @@ ROUTES = frozenset(
         "/people/ID/journeys",
         "/people/ID/book",
         "/life/chapters",
+        "/life/typical-year",
         "/manifest",
         "/manifest/people",
         "/org/ID",
@@ -338,7 +339,12 @@ def _acts(years: Logbook, manifest: Logbook, shelf_of_ideas: Logbook) -> list[Ac
         Act(  # a journey's photo review: what it taught
             site,
             serve.JOURNEY_PHOTOS_PATH,
-            {"back": f"/journeys/{first}/{last}/photos", "text": "Go in winter.", "act": "learn"},
+            {"back": f"/journeys/{first}/{last}/photos?view=hearts", "text": "Go in winter.", "act": "learn"},
+        ),
+        Act(  # and the heart on one of its photos
+            site,
+            serve.HEART_PATH,
+            {"back": f"/journeys/{first}/{last}/photos?day=2022-02-01", "photo": PHOTO_B, "act": "heart"},
         ),
         Act(site, serve.PEOPLE_REVIEW_PATH, {"id": person.id, "year": "2025", "act": "merge"}),
         Act(site, serve.PEOPLE_REVIEW_PATH, {"id": person.id, "year": "2025", "act": "reject"}),

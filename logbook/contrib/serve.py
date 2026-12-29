@@ -237,6 +237,7 @@ from . import (
     timeline_page,
     together,
     trip_page,
+    typical_year,
     voyage,
     week_close,
     week_page,
@@ -292,6 +293,7 @@ RECORD_PAGES = frozenset(
     | {SHELVES}  # the shelves listed, the front page before Today
     | {"/life"}  # the Life door (`door_life`)
     | {voyage.PATH, voyage.TWIN, voyage.MAP_PATH}  # the voyage, on the Life door (`voyage`)
+    | {typical_year.PATH}  # what the years have in common (`typical_year`)
     | {life_chapters.PATH}  # the chapters the record suggests (`life_chapters`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
@@ -328,6 +330,7 @@ REVIEW_PATH = "/places/review"  # the Places page's writes: POST only, from this
 NAME_PATH = "/journeys/name"  # the Journeys page's form: `add --trip`; likewise
 JOURNEY_SIGN_PATH = journey_sign.POST  # a journey's signing page: `day sign --journey ID --expect DIGEST`
 JOURNEY_PHOTOS_PATH = journey_photos.POST  # a journey's photo review: words on a photo, what it taught
+HEART_PATH = journey_photos.HEART  # and the heart on a photo, which the page's own script may send
 PEOPLE_REVIEW_PATH = "/people/review"  # the People page's queue: `people review --accept`, `--reject`
 MANIFEST_REVIEW = "/manifest/review"  # the Manifest's queue: `review org --accept`, `--name`, `--reject`
 MANIFEST_STATUS = "/manifest/status"  # an org's page: `status org ORG DISPOSITION`
@@ -344,11 +347,13 @@ WRITE_PATHS = (
     NAME_PATH,
     JOURNEY_SIGN_PATH,
     JOURNEY_PHOTOS_PATH,
+    HEART_PATH,
     PEOPLE_REVIEW_PATH,
     *MANIFEST_PATHS,
     *IDEAS_PATHS,
     LABEL_ANSWER,
 )
+BY_SCRIPT = (LABEL_ANSWER, HEART_PATH)  # the acts a page's own script may send (`phone.by_script`)
 DAY_ACT = re.compile(r"^/day/(\d{4}-\d{2}-\d{2})/(reflect|sign)$")  # the Day's two acts: POST only, likewise
 REFLECT, HEAR, SIGN = "reflect", "hear", "sign"  # the acts a Day's forms name
 DREAM = "dream"  # the evening's *Dream the day so far*, posted to the Day's reflect route (`Site._dream`)
@@ -522,6 +527,13 @@ LABEL_SCRIPT_HASH = (
 LABEL_CSP = CSP.replace(
     "default-src 'none';", "default-src 'none'; media-src blob:; connect-src 'self';"
 ).replace("style-src", f"script-src '{LABEL_SCRIPT_HASH}'; style-src")
+PHOTOS_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(journey_photos.SCRIPT.encode("utf-8")).digest()).decode()
+)
+# the photo review: its photos from this machine, and its script, which sends a heart to this server
+PHOTOS_CSP = DAY_IMAGES.replace("img-src 'self';", "img-src 'self'; connect-src 'self';").replace(
+    "style-src", f"script-src '{PHOTOS_SCRIPT_HASH}'; style-src"
+)
 LABEL_STYLE = """
 video.scene{display:block;width:100%;max-height:62vh;background:#000;border-radius:16px}
 form.label{display:grid;gap:.6rem;margin:1rem 0;font-size:1.25rem}
@@ -972,8 +984,8 @@ class Site:
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
-        if PHOTOS_PAGE_PATH.match(path) is not None:  # its photos, no script
-            csp = DAY_IMAGES
+        if PHOTOS_PAGE_PATH.match(path) is not None:  # its photos, and its script
+            csp = DAY_IMAGES if self.static else PHOTOS_CSP
         if path == LABEL_PATH:  # the game's keys and its scene's video
             csp = LABEL_CSP
         if path == CUT_PATH:  # the cut's player, its photos and maps
@@ -985,7 +997,7 @@ class Site:
         if path == "/":  # Today: its fonts and its memory's thumbnail from here, the Day's forms
             csp = DOOR_CSP if self._records() else doors.CSP
         if (
-            path == "/life" or path == life_chapters.PATH or path in door_gear.FRAMED
+            path in ("/life", life_chapters.PATH, typical_year.PATH) or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
         if path == voyage.PATH:  # the voyage: the doors' policy, its map, and its one script
@@ -1231,8 +1243,8 @@ class Site:
                 f" /day/YYYY-MM-DD/reflect and /day/YYYY-MM-DD/sign, {STAR_PATH} and {WITH_PATH}, a"
                 " week's to /week/YYYY-Www/close",
             )
-        if path == LABEL_ANSWER and asked is not None and phone.by_script(asked):
-            # the game's answers, sent by its own script from the browser's waiting list: as its form's,
+        if path in BY_SCRIPT and asked is not None and phone.by_script(asked):
+            # the game's answers and a photo's heart, sent by the page's own script: as its form's,
             # and every other check stands (the Origin, the Host, the login, never Funnel)
             asked = asked._replace(dest=())
         # through Tailscale Serve (or any proxy): the phone's checks, or nothing
@@ -1253,6 +1265,7 @@ class Site:
                 " pages or `logbook day sign --journey`",
                 JOURNEY_PHOTOS_PATH: "a journey's story is told from this machine only, through the server's"
                 " own pages",
+                HEART_PATH: "a photo is given a heart from this machine only, through the server's own pages",
                 PEOPLE_REVIEW_PATH: "a person is merged or told apart from this machine only, through the"
                 " server's own pages or `logbook people review`",
                 STAR_PATH: "a line is starred from this machine only, through the server's own pages or"
@@ -1299,6 +1312,7 @@ class Site:
                 NAME_PATH: self._write_name,
                 JOURNEY_SIGN_PATH: self._write_journey_sign,
                 JOURNEY_PHOTOS_PATH: self._write_journey_photos,
+                HEART_PATH: self._write_heart,
                 PEOPLE_REVIEW_PATH: self._write_review,
             }
             with self._write_lock, self._review_lock, self.lb.writer(command="logbook serve", wait=False):
@@ -1749,9 +1763,6 @@ class Site:
                 return self._error(409, str(e))
         if RELIVE_BACK.match(form.get("back", "")) is not None:  # a star from a journey's relive page
             return Response(303, b"", location=form["back"])
-        if journey_photos.BACK.match(form.get("back", "")) is not None:  # from a journey's photo review
-            anchor = f"m-{line}" if "?day=" in form["back"] else journey_photos.CHOOSE
-            return Response(303, b"", location=f"{form['back']}#{anchor}")
         anchor = PHOTOS if form.get("from") == PHOTOS else _row_id(line)
         back = f"/day/{day}" + ("?open=1" if form.get("open") == "1" else "") + f"#{anchor}"
         return Response(303, b"", location=back)
@@ -1833,6 +1844,29 @@ class Site:
             return self._error(409, f"{e}; nothing was written; go back and read the page again")
         except ValueError as e:  # ReviewError, a bad day
             return self._error(400, str(e))
+
+    def _write_heart(self, form: Mapping[str, str]) -> Response:
+        """The heart on a photo of the photo review (`journey_photos.write_heart`): a 303 to the page, or
+        with `reply=json` (the page's script, sending from the browser's waiting list) a 200. What is
+        refused, a photo gone (409) or a form that is not one (400), is `{"error", "keep": false}` then,
+        so the browser stops sending it; the Library's one 409 (`_busy`) is no JSON, and it tries again."""
+        as_json = form.get("reply") == "json"
+
+        def answer(status: int, said: Mapping[str, Any]) -> Response:
+            body = json.dumps(said, ensure_ascii=False).encode("utf-8")
+            return Response(status, body, f"{JSON_TYPE}; charset=utf-8")
+
+        self.current()
+        try:
+            back = journey_photos.write_heart(self, form)
+        except HeadMoved as e:  # read again and it is written: the browser keeps it
+            return self._error(409, f"{e}; nothing was written; go back and read the page again")
+        except ValueError as e:  # Gone, ReviewError, a star refused
+            status = 409 if isinstance(e, journey_photos.Gone) else 400
+            return (
+                answer(status, {"error": str(e), "keep": False}) if as_json else self._error(status, str(e))
+            )
+        return answer(200, {"saved": True}) if as_json else Response(303, b"", location=back)
 
     def _write_review(self, form: Mapping[str, str]) -> Response:
         """The People page's review queue: `act` `merge` accepts the proposal `id` through
@@ -2509,6 +2543,8 @@ class Site:
             return voyage.page(self, params, self._voyage(params))
         if path == "/life/chapters" and not self.static:  # `life_chapters.PATH`; never on an exported site
             return life_chapters.page(self)
+        if path == "/life/typical-year" and not self.static:  # `typical_year.PATH`; never on an exported site
+            return typical_year.page(self)
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
             return self.page_gear(path, params)
         raise NotFound(f"no page at {path}")
@@ -4350,7 +4386,7 @@ class Site:
         if named:
             parts.append(self._evidence([("named", [named["line"]], None)], "the name"))
         parts.append(journey_sign.line(self, data["id"], str(data["until"])))
-        parts.append(journey_photos.link(self, start, end))
+        parts.append(journey_photos.link(self, start, end, str(data["until"])))
         if row["draft"] is not None:
             parts.append(_draft_folded(row["draft"]))
         if row["draft_withheld"] is not None:  # the policy no longer allows it: the row, never the text
