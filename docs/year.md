@@ -39,11 +39,12 @@ Each finding is one rule, and says nothing unless a second look agrees:
 | the return | the spot away from home in most years | it stands alone at the top |
 | at home | the longest time with no day abroad | half as long again as the next, no silence over 30 days in it |
 | first times | the year with most new countries | three or more, more than any other year, the first two years left out |
-| furthest | the furthest from home | two days there, so one wrong point says nothing |
+| furthest | the furthest from the nearest of that year's homes | two days there, so one wrong point says nothing; the homes of the years beside it give the same answer, so a move is not a journey |
 
-It names no person, ranks nothing, and never points out a place that stopped appearing: the reason may
-be a loss, and you did not ask. Countries are as coarse as `rollup countries` says they are. A rule read
-it; it may be wrong, and you decide.
+It looks for no person and ranks nothing. A sentence does use your own place names, so a place you
+called after somebody ("Ola's cabin") shows that name. It never points out a place that stopped
+appearing: the reason may be a loss, and you did not ask. Countries are as coarse as `rollup
+countries` says they are. A rule read it; it may be wrong, and you decide.
 
 ## What a Year is
 
