@@ -195,6 +195,35 @@ def test_a_contacts_file_gives_each_field_a_line_and_reads_twice_without_harm(
     assert again["facts"] == 0 and again["batch"] is None and lb.meta["seq"] == seq
 
 
+CONNECTIONS = """Notes:
+"When exporting your connection data, you may notice that some of the email addresses are missing."
+
+First Name,Last Name,URL,Email Address,Company,Position,Connected On
+Per Olav,Hansen Lie,https://www.linkedin.com/in/per-hansen-1,,Nordmann Havbris,Head of Boats,14 Mar 2024
+Per,Hansen,https://www.linkedin.com/in/per-hansen-2,,Fjordkiosk,Owner,15 Mar 2024
+"""
+
+
+def test_linkedin_speaks_of_a_placed_profile_and_never_by_the_name(
+    lb: Logbook, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "Connections.csv"
+    path.write_bytes(CONNECTIONS.encode("utf-8"))
+    nobody = json.loads(run(capsys, "facts", "--from-linkedin", str(path), "--dry-run", "--json"))
+    assert nobody["facts"] == 0 and nobody["cards"] == {"cards": 2, facts.NOBODY: 2}
+    lb.append_many([resolution(IOS, ("handle", "linkedin:per-hansen-1"), PER["id"], PER["name"])])
+    say(lb, PER, "company", "Nordmann Verft", facts.CONTACTS)
+    say(lb, PER, "family", "Hansen", facts.CONTACTS)
+    data = json.loads(run(capsys, "facts", "--from-linkedin", str(path), "--json"))
+    assert data["facts"] == 4 and data["batch"].startswith("linkedin-")
+    k = person(lb, PER).known()
+    assert k["given"].value == "Per Olav"  # the columns as given, never the joined name split
+    assert k["family"].value == "Hansen"  # your contacts go first for a name
+    assert k["company"].value == "Nordmann Havbris"  # the profile for what changes
+    assert [o.value for o in k["company"].others] == ["Nordmann Verft"]
+    assert json.loads(run(capsys, "facts", "--from-linkedin", str(path), "--json"))["facts"] == 0
+
+
 def test_undo_takes_a_whole_file_back_and_only_that(
     lb: Logbook, cards: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

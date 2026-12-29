@@ -125,7 +125,8 @@ Kari Nordmann
 ```
 
 **Which source wins.** Your own word, always. Then what the person says of themselves, then your
-contacts, then your calendar; within one source the newest. What loses is kept beside it. 1 January is
+contacts, then a LinkedIn profile they keep, then your calendar; within one source the newest. For company,
+role and city the profile goes before your contacts, which nobody brings up to date. What loses is kept beside it. 1 January is
 what services write when they know no birthday, so from anybody but you it counts as not known.
 
 **From your contacts.** Export your address book as a `.vcf` file and read it:
@@ -138,6 +139,10 @@ logbook people facts --undo contacts-8f1c00000000             # take the whole f
 
 A card counts for a person when its addresses and numbers belong to exactly one person the record names.
 A card of nobody, or of two people, is counted and left alone; no person is made or joined here.
+
+**From LinkedIn.** `logbook people facts --from-linkedin Connections.csv [--dry-run]` reads first name, last
+name, company and position the same way, of the people whose LinkedIn profile you have joined to them (`people
+review`); a name alone joins nobody.
 
 **The questions.** `logbook people questions` asks at most five at a time, one per person, whoever you
 heard from last first: where two sources disagree, where a birthday looks like a placeholder, where a last

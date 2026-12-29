@@ -22,7 +22,7 @@ This profile is one line for one field of one person, saying who said it. Severa
 | `field` | string | MUST | `given`, `family`, `called`, `birthday`, `company`, `role`, `city` or `met` (how they met) |
 | `value` | string | MUST | the value; a birthday is `YYYY-MM-DD`, or `--MM-DD` with no year |
 | `verdict` | string | MUST | `is`, or `not`: the owner says this value is wrong. Only the owner says `not` |
-| `basis` | string | MUST | who said it: `owner`, `person`, `contacts` or `calendar` |
+| `basis` | string | MUST | who said it: `owner`, `person`, `contacts`, `profile` (a profile the person keeps on a network) or `calendar` |
 | `evidence` | array of string | MAY | ids of the lines it was read from |
 | `logbook_head` | hex sha256 | MAY | the head it was read against |
 | `extra` | object | MAY | `batch`: the act that wrote it, one answer or one file, so the act can be undone whole |
@@ -37,18 +37,18 @@ As a JSON Schema:
   "field":{"enum":["given","family","called","birthday","company","role","city","met"]},
   "value":{"type":"string","minLength":1},
   "verdict":{"enum":["is","not"]},
-  "basis":{"enum":["owner","person","contacts","calendar"]},
+  "basis":{"enum":["owner","person","contacts","profile","calendar"]},
   "evidence":{"type":"array","items":{"type":"string"}},
   "logbook_head":{"type":"string"},"extra":{"type":"object"}}}
 ```
 
 ## Rules
 
-1. **The order of the bases decides.** For one field of one person a reader takes the standing line with the first basis of `owner`, `person`, `contacts`, `calendar`, and within one basis the last in chain order. It MUST be able to show the others that say something else.
+1. **The order of the bases decides.** For one field of one person a reader takes the standing line with the first basis of `owner`, `person`, `contacts`, `profile`, `calendar`, and within one basis the last in chain order. For `company`, `role` and `city`, which change in a life, `profile` goes before `contacts`. It MUST be able to show the others that say something else.
 2. **The owner's word is never overruled**, by a later line of any other basis or by an import repeated.
 3. **`not` takes a value out of the running**, whoever said it and whenever, until the owner says `is` of that value. A value is the same with case and spacing aside; a birthday with no year is the same as that day in any year.
 4. **1 January is empty.** A birthday on 1 January whose basis is not `owner` MUST be read as not known: services write it for no date.
-5. **A hint is not a fact.** A profile name, the domain of an address, a country code, or the day the owner wished somebody well MUST NOT be written as this profile. A reader MAY make a question of it.
+5. **A hint is not a fact.** A chat's display name, the domain of an address, a country code, or the day the owner wished somebody well MUST NOT be written as this profile. A reader MAY make a question of it.
 6. **Retraction** (RFC 0003) applies; nothing is ever deleted.
 7. **It stays home.** An export MUST leave these lines out unless its kinds name `person-fact`. They are about somebody who was never asked.
 8. Nothing requires the line. A record with none is complete.

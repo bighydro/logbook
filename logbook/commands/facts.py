@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 FACTS = "facts"  # `people facts NAME | --from-contacts FILE [--dry-run] | --undo BATCH [--dry-run]`
 QUESTIONS = "questions"  # `people questions [--yes ID | --say ID ANSWER | --dont-know ID]`
 FORMS = (FACTS, QUESTIONS)
-FACTS_FLAGS = ("from_contacts", "undo")
+FACTS_FLAGS = ("from_contacts", "from_linkedin", "undo")
 QUESTIONS_FLAGS = ("yes", "say", "dont_know")
 
 
@@ -29,6 +29,12 @@ def people_arguments(s: argparse.ArgumentParser) -> None:
         metavar="FILE",
         help="facts: read an address book's .vcf export: names, birthday, company, role and city of the"
         " people the record names, each a line of its own; with --dry-run, only the counts",
+    )
+    s.add_argument(
+        "--from-linkedin",
+        metavar="FILE",
+        help="facts: read LinkedIn's Connections.csv, or the export: names, company and position of the"
+        " people whose LinkedIn profile the record has placed; with --dry-run, only the counts",
     )
     s.add_argument(
         "--undo",
@@ -68,11 +74,11 @@ def people_form(a: argparse.Namespace) -> None:
 def _facts(lb: Logbook, a: argparse.Namespace) -> None:
     from ..contrib import facts
 
-    asked = [a.place, a.from_contacts, a.undo]
+    asked = [a.place, a.from_contacts, a.from_linkedin, a.undo]
     if sum(x is not None for x in asked) != 1:
-        raise facts.FactError("say one of NAME, --from-contacts FILE and --undo BATCH")
+        raise facts.FactError("say one of NAME, --from-contacts FILE, --from-linkedin FILE and --undo BATCH")
     if a.dry_run and a.place is not None:
-        raise facts.FactError("--dry-run goes with --from-contacts and --undo")
+        raise facts.FactError("--dry-run goes with --from-contacts, --from-linkedin and --undo")
     if a.undo is not None:
         gone = facts.undo(lb, a.undo, a.dry_run)
         if a.json:
@@ -80,8 +86,8 @@ def _facts(lb: Logbook, a: argparse.Namespace) -> None:
             return
         print(f"{'would take back' if a.dry_run else 'took back'} {_plural(len(gone), 'fact')} of {a.undo}")
         return
-    if a.from_contacts is not None:
-        _from_contacts(lb, a)
+    if a.from_contacts is not None or a.from_linkedin is not None:
+        _from_file(lb, a)
         return
     with lb.index() as idx:
         person = facts.find(facts.people(lb, idx), a.place)
@@ -107,11 +113,14 @@ def _said(k: reader.Known) -> str:
     return text
 
 
-def _from_contacts(lb: Logbook, a: argparse.Namespace) -> None:
+def _from_file(lb: Logbook, a: argparse.Namespace) -> None:
     from ..contrib import facts
 
-    found = facts.from_contacts(lb, Path(a.from_contacts))
-    batch = f"contacts-{found.head[:12]}"
+    if a.from_linkedin is not None:
+        found, name = facts.from_linkedin(lb, Path(a.from_linkedin)), "linkedin"
+    else:
+        found, name = facts.from_contacts(lb, Path(a.from_contacts)), "contacts"
+    batch = f"{name}-{found.head[:12]}"
     by_field = {name: sum(d.field == name for d in found.drafts) for name in facts.FIELDS}
     people = len({d.person.entity for d in found.drafts})
     if not a.dry_run and found.drafts:

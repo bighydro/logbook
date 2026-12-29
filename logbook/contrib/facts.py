@@ -10,20 +10,24 @@ one field of one person (`FIELDS`), saying who said it (`basis`).
 1. `owner`: the owner's own word, an answer to a question. Nothing overrules it.
 2. `person`: what the person says of themselves, a signature, the address they write from.
 3. `contacts`: the owner's address book.
-4. `calendar`: another list the owner keeps, a birthday calendar.
+4. `profile`: a profile the person keeps on a network, LinkedIn's. For what changes in a life (`CHANGING`: the
+   company, the role, the city) it goes before the address book, which nobody brings up to date.
+5. `calendar`: another list the owner keeps, a birthday calendar.
 
 Within one basis the newest line wins. What loses is kept and shown beside it, never deleted. An owner's
-`not` (`verdict`) takes a value out of the running, whoever said it. Everything weaker than these four, a
-profile name, a domain, the day the owner wished somebody a happy birthday, is no fact: it is a **hint**,
-it is never written, and it can only become a question.
+`not` (`verdict`) takes a value out of the running, whoever said it. Everything weaker than these five, a
+chat's display name, a domain, the day the owner wished somebody a happy birthday, is no fact: it is a
+**hint**, it is never written, and it can only become a question.
 
 **Never guessed.** 1 January is what services write for no birthday, so from anybody but the owner it is
 read as empty (`placeholder`) and asked about. A missing surname stays missing.
 
 **From a contacts file** (`from_contacts`): a vCard export of the address book. A card is a person's when
 its addresses and numbers belong to exactly one person of the record; a card of nobody's, or of two, is
-counted and left alone. What the record already holds is not written twice. Every line of one run carries
-the same `extra.batch`, and `undo` retracts a batch whole.
+counted and left alone. What the record already holds is not written twice.
+`from_linkedin` reads LinkedIn's `Connections.csv` the same way. A row is a person's when the record has
+placed its profile's handle (`linkedin:<name>`): by the handle alone, never by the name. Every line of one
+run carries the same `extra.batch`, and `undo` retracts a batch whole.
 
 **The questions** (`questions`): at most `ROUND` at a time, the people heard from last first, one per
 person. Each says what the record found (`why`) and what the answer opens (`opens`), and the round ends.
@@ -51,15 +55,23 @@ from ..core.index import HAS_FTS5, Index
 from ..core.resolve import Ref
 from ..core.store import RETRACTION, Logbook, now_utc, retractions, uuid7
 from . import people_review
+from .adapters import Unreadable, linkedin
 from .adapters.ios_contacts import DIAL_PREFIX_ENV
 from .adapters.takeout import contacts as vcards
 
 KIND, SCHEMA, TIER = "person-fact", "person-fact/v1", 2
 FIELDS = ("given", "family", "called", "birthday", "company", "role", "city", "met")
-OWNER, PERSON, CONTACTS, CALENDAR = "owner", "person", "contacts", "calendar"
-BASES = (OWNER, PERSON, CONTACTS, CALENDAR)  # the order that decides
+OWNER, PERSON, CONTACTS, PROFILE, CALENDAR = "owner", "person", "contacts", "profile", "calendar"
+BASES = (OWNER, PERSON, CONTACTS, PROFILE, CALENDAR)  # the order that decides
+CHANGING = ("company", "role", "city")  # where a profile goes before the address book
 IS, NOT = "is", "not"
-SOURCES = {OWNER: "manual", PERSON: "person-facts", CONTACTS: "contacts-file", CALENDAR: "person-facts"}
+SOURCES = {
+    OWNER: "manual",
+    PERSON: "person-facts",
+    CONTACTS: "contacts-file",
+    PROFILE: "linkedin",
+    CALENDAR: "person-facts",
+}
 BIRTHDAY = re.compile(r"(?:\d{4}|-)-\d{2}-\d{2}")  # YYYY-MM-DD, or --MM-DD with no year
 JUNK = frozenset({"multiple companies"})  # what an old import wrote for a company it did not know
 STATE = Path("state") / "person-questions.json"
@@ -202,6 +214,11 @@ def _is_placeholder(fact: Fact) -> bool:
     return fact.field == "birthday" and fact.value.endswith("-01-01") and fact.basis != OWNER
 
 
+def _rank(fact: Fact) -> int:
+    order = (OWNER, PERSON, PROFILE, CONTACTS, CALENDAR) if fact.field in CHANGING else BASES
+    return order.index(fact.basis)
+
+
 def decide(facts: Sequence[Fact], name: str) -> Known:
     """The field `name` of one person, from their standing facts, by the order of `BASES`."""
     mine = [f for f in facts if f.field == name]
@@ -213,9 +230,7 @@ def decide(facts: Sequence[Fact], name: str) -> Known:
 
     running = [f for f in mine if f.verdict == IS and not refused(f.value)]
     placeholder = next((f for f in reversed(running) if _is_placeholder(f)), None)
-    ranked = sorted(
-        (f for f in running if not _is_placeholder(f)), key=lambda f: (BASES.index(f.basis), -f.seq)
-    )
+    ranked = sorted((f for f in running if not _is_placeholder(f)), key=lambda f: (_rank(f), -f.seq))
     if not ranked:
         return Known(name, None, None, placeholder=placeholder)
     top = ranked[0]
@@ -387,13 +402,49 @@ def from_contacts(lb: Logbook, path: Path) -> Reading:
                 counts[SEVERAL if hit else NOBODY] += 1
                 continue
             person = everyone[next(iter(hit))]
-            for name, value in card_facts(card).items():
-                if any(
-                    f.field == name and f.basis == CONTACTS and f.value == value for f in person.facts
-                ) or any(d.person is person and d.field == name and d.value == value for d in drafts):
-                    counts[ALREADY] += 1
-                else:
-                    drafts.append(Draft(person, name, value, CONTACTS))
+            _add(drafts, counts, person, card_facts(card), CONTACTS)
+    return Reading(drafts, dict(counts), head)
+
+
+def _add(
+    drafts: list[Draft], counts: Counter[str], person: Person, given: Mapping[str, str], basis: str
+) -> None:
+    """A draft per field in `given` the record does not hold from this basis yet."""
+    for name, value in given.items():
+        if any(f.field == name and f.basis == basis and f.value == value for f in person.facts) or any(
+            d.person is person and d.field == name and d.value == value for d in drafts
+        ):
+            counts[ALREADY] += 1
+        else:
+            drafts.append(Draft(person, name, value, basis))
+
+
+def from_linkedin(lb: Logbook, path: Path) -> Reading:
+    """What LinkedIn's `Connections.csv` (the file, or the export's zip or folder) says of the people whose
+    profile's handle the record has placed: first and last name, each its own column, company and position."""
+    if not linkedin.sniff(path):
+        raise FactError(f"{path} is no LinkedIn export with a Connections.csv")
+    head = str(lb.meta["head"])
+    with lb.index() as idx:
+        everyone = people(lb, idx)
+    owners = {ref: person for person in everyone.values() for ref in person.refs}
+    try:
+        with linkedin._Export(path) as export:
+            files = export.rows(linkedin.CONNECTIONS)
+    except (*linkedin.READ_ERRORS, Unreadable) as e:
+        raise FactError(f"{path} could not be read ({type(e).__name__})") from None
+    counts: Counter[str] = Counter()
+    drafts: list[Draft] = []
+    for row in (row for rows in files for row in rows):
+        counts[CARDS] += 1
+        slug = linkedin._slug(row.get("url", ""))
+        found = None if slug is None else owners.get(("handle", f"{linkedin.NAME}:{slug}"))
+        if found is None:
+            counts[NOBODY] += 1
+            continue
+        columns = {"given": "first name", "family": "last name", "company": "company", "role": "position"}
+        given = {name: " ".join(row.get(column, "").split()) for name, column in columns.items()}
+        _add(drafts, counts, found, {name: value for name, value in given.items() if value}, PROFILE)
     return Reading(drafts, dict(counts), head)
 
 
@@ -481,8 +532,14 @@ WORDS = {
     "city": "city",
     "met": "first meeting",
 }
-FROM = {OWNER: "you", PERSON: "their own words", CONTACTS: "your contacts", CALENDAR: "your calendar"}
-SAYS = {b: f"{who} {'says' if b == CALENDAR else 'say'}" for b, who in FROM.items()}
+FROM = {
+    OWNER: "you",
+    PERSON: "their own words",
+    CONTACTS: "your contacts",
+    PROFILE: "their LinkedIn profile",
+    CALENDAR: "your calendar",
+}
+SAYS = {b: f"{who} {'says' if b in (PROFILE, CALENDAR) else 'say'}" for b, who in FROM.items()}
 OPENS = {
     "family": "They can be found by their full name, and never be mixed up with another {name}.",
     "birthday": "Their day comes up before it is past.",
