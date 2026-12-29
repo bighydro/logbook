@@ -151,7 +151,7 @@ def people_of(rd: Reading, trip: trips.Trip) -> list[dict[str, Any]]:
     evidence = [
         p
         for stay in away
-        for p in present.present(stay, rd.lines, rd.identities, rd.places, rd.owner, rd.voice_gate)
+        for p in present.present(stay, rd.witnesses, rd.identities, rd.places, rd.owner, rd.voice_gate)
         if p.status == present.CONFIRMED
     ]
     rows = []

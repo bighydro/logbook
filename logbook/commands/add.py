@@ -1500,6 +1500,16 @@ def attach_arguments(sub: Subparsers) -> None:
     v.add_argument("--json", action="store_true", help="the counts as JSON")
     v.set_defaults(fn=cmd_attach)
     v = verbs.add_parser(
+        "immich-faces",
+        help="ask your Immich server who is in each photo now, and write what differs from the record as one"
+        " faces/v1 line a day (RFC 0052): person ids, never names; the key needs asset.read alone",
+    )
+    v.add_argument("--since", metavar="YYYY-MM-DD", help="only the photos from this local day on")
+    v.add_argument("--until", metavar="YYYY-MM-DD", help="only the photos to this local day, itself included")
+    v.add_argument("--dry-run", action="store_true", help="ask Immich and count what differs; write nothing")
+    v.add_argument("--json", action="store_true", help="the counts as JSON")
+    v.set_defaults(fn=cmd_attach)
+    v = verbs.add_parser(
         "immich-marks",
         help="the favourites and the album of a stretch of days, between the photo review and your Immich"
         " (RFC 0051): asks, and says what your marks would change there; --write changes it, nothing is"
@@ -1556,6 +1566,9 @@ def cmd_attach(a: argparse.Namespace) -> None:
     if a.verb == "immich-previews":
         _immich_previews(lb, a)
         return
+    if a.verb == "immich-faces":
+        _immich_faces(lb, a)
+        return
     if a.verb == "immich-marks":
         _immich_marks(lb, a)
         return
@@ -1597,6 +1610,47 @@ def cmd_attach(a: argparse.Namespace) -> None:
     if report.refused:
         n = len(report.refused)
         print(f"{_plural(n, 'file')} refused: the bytes in the backup are not the ones the line names")
+        sys.exit(1)
+
+
+def _immich_faces(lb: Logbook, a: argparse.Namespace) -> None:
+    """`import attachments immich-faces [--since DAY] [--until DAY] [--dry-run] [--json]`
+    (`contrib/immich_faces.py`): exits 2 for a bad day or without the Immich variables, 1 when the run
+    stopped before the end."""
+    from ..contrib import immich_faces
+    from ..contrib.adapters import immich
+
+    command = "import attachments immich-faces"
+    bounds: dict[str, str | None] = {"since": a.since, "until": a.until}
+    for name, given in bounds.items():
+        try:
+            bounds[name] = None if given is None else date.fromisoformat(given).isoformat()
+        except ValueError:
+            print(f"{command}: --{name} takes a local day, YYYY-MM-DD, not {given!r}", file=sys.stderr)
+            sys.exit(2)
+    if _say_disabled(lb, immich.NAME):
+        return
+    config = immich.configure(os.environ)
+    if config is None:
+        print(f"{command}: set {' and '.join(immich.ENV)}, as for `logbook sync immich`", file=sys.stderr)
+        sys.exit(2)
+    print(f"{command}: asking {config.url} who is in the photos; nothing is changed there", file=sys.stderr)
+    tally = immich_faces.run(
+        lb,
+        config,
+        bounds["since"],
+        bounds["until"],
+        a.dry_run,
+        say=lambda message: print(message, file=sys.stderr),
+    )
+    if a.json:
+        print(json.dumps({"dry_run": a.dry_run, **tally.as_dict()}, indent=2))
+    else:
+        for text in immich_faces.rows(tally, a.dry_run):
+            print(text)
+    if tally.stopped is not None:
+        if a.json:
+            print(f"{command}: stopped: {tally.stopped}", file=sys.stderr)
         sys.exit(1)
 
 

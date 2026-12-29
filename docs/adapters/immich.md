@@ -19,13 +19,36 @@ Make the key in Immich → Account settings → API keys, with only the permissi
 
 | Permission | What uses it |
 |---|---|
-| `asset.read` | `logbook sync immich` (the walk, `POST /api/search/metadata`) and `setup places review --ask-photos` (`GET /api/assets/{id}`) |
+| `asset.read` | `logbook sync immich` (the walk, `POST /api/search/metadata`), `setup places review --ask-photos` and `import attachments immich-faces` (`GET /api/assets/{id}`) |
 | `asset.view` | `logbook import attachments immich-previews` (`GET /api/assets/{id}/thumbnail?size=preview`) |
 | `album.read` | `logbook import attachments immich-marks` (`GET /api/albums`), which writes only with a second key ([RFC 0051](../rfcs/0051-photo-review.md)) |
 | `asset.statistics` | optional: lets `sync` say `x of N` before the first walk |
 
 Never `asset.download` (the original) or anything that writes: nothing here asks for an original, and this
 key changes nothing in your library. Only `immich-marks --write` does, with a key of its own.
+
+## Faces: who is in the photos now
+
+`logbook sync immich` reads a photo once. Immich finds the faces in it later, and when you merge two people
+there the photo does not count as changed, so the record keeps no face, or the id of someone Immich no
+longer has. This pass asks again:
+
+```bash
+logbook import attachments immich-faces --dry-run            # asks, and counts what differs; writes nothing
+logbook import attachments immich-faces                      # the whole record
+logbook import attachments immich-faces --since 2026-06-01   # every night, the last weeks
+```
+
+For each day whose photos differ from what the record says, it writes one `faces/v1` line
+([RFC 0052](https://github.com/bighydro/logbook/blob/main/rfcs/0052-faces-v1.md)): the photos, and Immich's person ids for each. Ids alone, never
+a name; the photo lines are never rewritten, and nothing is changed in Immich. A person's page, a stay's
+company, the trips and the photo review read the faces of now. An id becomes a person when you say whose it
+is, as any other: `logbook people` knows them by `provider_id:immich:<id>`.
+
+- **A face is a proposal.** It never says that someone was there, only that a photo of that day shows them.
+- **Nothing new, nothing written.** A second run over the same days adds no line. A line you retract is not
+  written again until Immich says something else.
+- **Deleted in Immich.** A photo no longer on the server keeps what the record last said of it.
 
 ## Previews: seeing the photo on the Day page
 

@@ -34,7 +34,19 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from . import attachments, crossing, day_start, drafts, heard, peoples_mail, policy, previews, sealing, stars
+from . import (
+    attachments,
+    crossing,
+    day_start,
+    drafts,
+    faces,
+    heard,
+    peoples_mail,
+    policy,
+    previews,
+    sealing,
+    stars,
+)
 from .chain import ENVELOPE_FIELDS, Line, canonical_json, compute_hash, is_sealed, parse_line
 from .export import SCHEMA as PACKAGE_SCHEMA
 from .export import entry, parse_day
@@ -331,7 +343,9 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     by_entry = within - len(lines)
     crossing_ids = {str(line["id"]) for line in lines}
     lines = [
-        line for line in lines if stars.beside(line, crossing_ids) and previews.beside(line, crossing_ids)
+        line
+        for line in lines
+        if stars.beside(line, crossing_ids) and previews.beside(line, crossing_ids) and faces.crosses(line)
     ]
     sealed = sum(1 for line in lines if int(line["seq"]) in sealed_seqs)
     # the crossing's rules, then what was heard (RFC 0046), are applied after the sealed lines are
