@@ -130,7 +130,12 @@ are as they always were.
    stay — and **proposed** — a face the photo library tagged, by id or by the name it gave it
    (`extra.faces`; a person only when the name is exactly a resolution line's label, else as
    written), an attendee of an all-day entry. The owner is never their own company. A move
-   carries attachments but no company. A line you starred (`logbook star`) is marked `★` where it
+   carries attachments but no company. Who was only on a call with you that hour is named apart, `on a
+   call` (`with.on_call` in the JSON), and is nobody's company, on the Day, a place, a trip or `people`:
+   the far end of a recorded call and everyone listed on it, a Meet conference, an entry that names no
+   place and carries a meeting link, an entry or a recording such a call ran beside for at least half of
+   it, a note that says `call with <name>`. A meeting's summary written by a model confirms nobody.
+   A line you starred (`logbook star`) is marked `★` where it
    is listed, your goal, review and chapter rows among them.
 3. **Unplaced** — the day's events, transcripts, notes, mail and calls that fall inside no stay or
    move: what the calendar planned where the track has nothing, or what happened while the tracker

@@ -509,12 +509,9 @@ def test_a_stretch_day_with_no_stay_is_stated_at_noon(lb: Logbook) -> None:
     assert day.at is None and item.line is not None and item.line["at"] == utc("2026-05-20", "12:00")
 
 
-def test_a_meet_call_is_read_as_meeting_notes_and_an_answered_day_leaves_no_evidence(
+def test_a_meet_call_asks_about_nobody_and_an_answered_day_leaves_no_evidence(
     lb: Logbook, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ola = _asked(_queue(capsys, "--from", MEET_DAY, "--to", MEET_DAY))["Ola Nordmann"]
-    assert ola["evidence"] == "in the meeting notes of 'Crew sync'" and ola["days"] == [MEET_DAY]
-    _run(capsys, "with", MEET_DAY, "Ola")
     assert _queue(capsys, "--from", MEET_DAY, "--to", MEET_DAY)["people"] == []
     # Thursday's meeting notes were Ola's only evidence of the week: answered, he is not asked again
     _run(capsys, "with", "2026-06-11", "Ola")

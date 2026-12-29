@@ -73,7 +73,7 @@ def person(reading: Reading, name: str) -> dict[str, Any]:
         found = [
             p
             for p in present.present(
-                stay, reading.lines, reading.identities, reading.places, reading.owner, reading.voice_gate
+                stay, reading.witnesses, reading.identities, reading.places, reading.owner, reading.voice_gate
             )
             if p.person == who.entity
         ]
@@ -82,7 +82,7 @@ def person(reading: Reading, name: str) -> dict[str, Any]:
         # of a face that rides along with it, so the page and the rollup say one number
         days |= {days_of.get(p.line, _day(stay, reading)) for p in found if p.status == present.CONFIRMED}
         for c in present.company(
-            stay, reading.lines, reading.identities, reading.places, reading.owner, reading.voice_gate
+            stay, reading.witnesses, reading.identities, reading.places, reading.owner, reading.voice_gate
         ):
             if c.person != who.entity:
                 continue
@@ -261,7 +261,7 @@ def _people(visits: Sequence[stays.Segment], reading: Reading) -> list[dict[str,
     found: dict[tuple[str | None, str], dict[str, Any]] = {}
     for stay in visits:
         for c in present.company(
-            stay, reading.lines, reading.identities, reading.places, reading.owner, reading.voice_gate
+            stay, reading.witnesses, reading.identities, reading.places, reading.owner, reading.voice_gate
         ):
             if c.status != present.CONFIRMED:
                 continue

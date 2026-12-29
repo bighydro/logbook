@@ -7,12 +7,12 @@ import json
 import sys
 from zoneinfo import ZoneInfo
 
-from ..core import day_start, keepers
+from ..core import day_start, faces, keepers
 from ..core.chain import Line
 from ..core.export import parse_day
 from ..core.index import Index, local_date
 from ..core.resolve import identities_from
-from ..core.store import Logbook
+from ..core.store import Logbook, retractions
 from .common import _clock, _plural
 
 
@@ -69,7 +69,12 @@ def _keepers_people(
         if isinstance(ref := (line.get("payload") or {}).get("photo"), dict) and ref.get("line")
     }
     photos = idx.by_ids(photo_ids)
-    identities = identities_from([*idx.retractions(), *idx.resolutions()])
+    marks = idx.retractions()
+    if photos:  # who their library says is in them now (RFC 0052)
+        days = sorted(local_date(str(line["at"]), tz, start) for line in photos.values())
+        now = faces.Faces.of(idx, days[0], days[-1], retractions(marks))
+        photos = {id_: now.on(line) for id_, line in photos.items()}
+    identities = identities_from([*marks, *idx.resolutions()])
     rows = keepers.people_by_month(found, photos, identities, tz, start)
     if a.json:
         print(json.dumps({"people": rows}, indent=2, ensure_ascii=False))

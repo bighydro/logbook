@@ -115,6 +115,7 @@ CUT_SHORT = "the file ends inside this line (cut short)"  # a month file a crash
 # -- one writer at a time (#234) ----------------------------------------------------------------------
 LOCK_FILE = PurePath("state") / "writer.lock"  # in the record folder, beside the sync watermarks
 LOCK_POLL_S = 0.5  # how often a waiting writer looks again
+SETTLE_S = 60.0  # how long `verify` waits for a writer between a line and logbook.json to name the line
 COMMAND = "logbook"  # the words this process was run with, for the lock file; `cli.main` sets it
 WAIT = True  # a second writer waits; `--no-wait` makes it refuse
 WRITING = "another logbook command is writing to this record ({command}, since {since})"
@@ -791,7 +792,10 @@ class Logbook:
         one is listed in the walk and is not an error, a present one that does not hash to its name
         is (a sealed one is opened when the line could be, the identity here and `keyed` not False).
         `verify` and `doctor` pass one; a caller that only needs the chain does not, and reads no
-        attachment."""
+        attachment. A walk takes minutes and holds no lock, so lines may be appended meanwhile: the
+        files are held to the `logbook.json` read at the start, and when they go past it, to the one
+        that names the new lines (`_as_named`), whose seq and head are then those returned. Only a
+        tail that no writer comes to name is an error."""
         meta = self.meta
         self._check_format(meta)
         kept = 0 if warnings is None else len(warnings)
@@ -801,32 +805,100 @@ class Logbook:
         tally = {} if counts is None else counts
         unreadable: list[str] = []  # lines that are not one (SPEC §3, truncation), by file and line
 
-        def walked(lines: Iterator[Line]) -> Iterable[Line]:
-            return lines if walk is None else walk.through(lines)
+        start = (int(meta["seq"]), str(meta["head"]))
+        named = [start]  # what the files are held to: `_as_named` moves it when the record grew
+
+        def walked(lines: Iterator[Line], after: Callable[[int], Iterator[Line]]) -> Iterable[Line]:
+            held = self._as_named(lines, after, named, unreadable)
+            return held if walk is None else walk.through(held)
+
+        def merged_after(until: int) -> Iterator[Line]:
+            return (line for _file, _offset, line in self.located_after(start[0], until))
+
+        def sorted_after(until: int) -> Iterator[Line]:
+            return (line for line in self._lines_by_seq(None, []) if start[0] < _seq_of(line) <= until)
 
         try:
             seq, head, errors = verify_lines(
-                walked(self.lines(progress, unreadable)), warnings, opener, tally
+                walked(self.lines(progress, unreadable), merged_after), warnings, opener, tally
             )
         except UnsortedFile:  # not written by this code; SPEC §3 orders by seq regardless
             if warnings is not None:
                 del warnings[kept:]
             tally.clear()
             unreadable.clear()
+            named[:] = [start]
             if walk is not None:
                 walk.again()
             seq, head, errors = verify_lines(
-                walked(self._lines_by_seq(progress, unreadable)), warnings, opener, tally
+                walked(self._lines_by_seq(progress, unreadable), sorted_after), warnings, opener, tally
             )
         errors.extend(unreadable)
-        if meta["seq"] != seq or meta["head"] != head:
+        if named[0] != (seq, head):
             errors.append(
-                f"logbook.json says seq={meta['seq']} head={meta['head'][:12]}…, "
+                f"logbook.json says seq={named[0][0]} head={named[0][1][:12]}…, "
                 f"files say seq={seq} head={head[:12]}…"
             )
         if walk is not None:
             errors.extend(walk.check(self.root, [] if opener is None else self.identities))
         return seq, head, errors
+
+    def _as_named(
+        self,
+        lines: Iterator[Line],
+        after: Callable[[int], Iterator[Line]],
+        named: list[tuple[int, str]],
+        unreadable: list[str],
+    ) -> Iterator[Line]:
+        """For `verify`: `lines`, in chain order, as `logbook.json` names them, while others may write.
+        `named` holds the (seq, head) it named before the files were listed; every line up to that seq
+        was on disk by then (SPEC §3, write order), so those are given as they come. A line past it, or
+        one cut short once those are all read, was either written since or left by a crash, and
+        `logbook.json` tells which (`_named_since`). Written since: `named` becomes what it says now, and
+        the new lines are read again up to there with `after`, because of several written during the walk
+        it may have met one and missed another (one to a month already read). Left by a crash: every line
+        is given as it was found, for `verify` to say so."""
+        start, last = named[0], (0, GENESIS)
+        for line in lines:
+            if _seq_of(line) > start[0]:
+                now = self._named_since(start)
+                if now[0] <= start[0]:
+                    yield line
+                    yield from lines
+                    return
+                for _ in lines:  # to their end: every month file is told to `progress`
+                    pass
+                break
+            yield line
+            last = (_seq_of(line), str(line.get("hash")))
+        else:
+            if last != start or not any(CUT_SHORT in problem for problem in unreadable):
+                return
+            now = self._named_since(start)
+            if now[0] <= start[0]:
+                return
+        if last == start:  # whole up to there: a line cut short is one that was being written
+            unreadable[:] = [problem for problem in unreadable if CUT_SHORT not in problem]
+        named[0] = now
+        try:
+            yield from after(now[0])
+        except ValueError as e:  # a line that is not one, among the new ones
+            if str(e) not in unreadable:
+                unreadable.append(str(e))
+
+    def _named_since(self, start: tuple[int, str]) -> tuple[int, str]:
+        """The (seq, head) `logbook.json` names now, for a reader that found the files past `start`. While
+        it still says `start` and another writer holds the lock, that writer may be between its lines and
+        `logbook.json`: looked at again for up to SETTLE_S. The lock is looked at before the file, so
+        with no writer there an unmoved `logbook.json` is the answer."""
+        deadline = time.monotonic() + SETTLE_S
+        while True:
+            writing = self.writing()
+            meta = self.meta
+            now = (int(meta["seq"]), str(meta["head"]))
+            if now != start or not writing or time.monotonic() >= deadline:
+                return now
+            time.sleep(LOCK_POLL_S)
 
     # -- writing -------------------------------------------------------------
     @contextlib.contextmanager

@@ -47,7 +47,8 @@ What a Day shows, in order:
    page's line standing for the backfill's (`events.backfilled`), where `show` lists both.
    Who was there (`present.company`) is split into confirmed — declared in a
    note, speaking in a transcript, attending a timed calendar entry — and proposed — a face in a
-   photo, an attendee of an all-day entry; never the owner.
+   photo, an attendee of an all-day entry; never the owner. Who was only on a call is neither: they
+   are named apart, under `on_call` (`present.on_call`), a key only a row with such a call has.
 3. Unplaced: the day's events, transcripts, notes, mail and calls that fall inside no row — what
    the calendar planned where the track has nothing, or what happened while the tracker was
    silent. On a day no stay or move places (no location was imported, or it holds none), the
@@ -819,10 +820,12 @@ def _finish(
         aboard=entry["aboard"],
     )
     entry["attached"] = _attached(start, end, lines, stands_for, rd)
-    companions = (
-        []
+    companions, called = (
+        ([], [])
         if entry["kind"] == stays.MOVE
-        else present.company(span, lines, rd.identities, rd.places, owner, rd.voice_gate)
+        else present.company_and_on_call(
+            span, rd.faces.over(lines), rd.identities, rd.places, owner, rd.voice_gate
+        )
     )  # with is a stay's relation: a photo from the train attaches to the move, nobody is with you on it
     entry["with"] = {
         "confirmed": [c.to_json() for c in companions if c.status == present.CONFIRMED],
@@ -831,6 +834,8 @@ def _finish(
     unnamed = 0 if entry["kind"] == stays.MOVE else present.unnamed_at(span, lines, rd.identities)
     if unnamed:  # RFC 0038 §3.4: counted, never named; the key only on a stay that has them
         entry["with"]["unnamed"] = unnamed
+    if called:  # in contact, not there; the key only on a stay that has them
+        entry["with"]["on_call"] = [c.to_json() for c in called]
     if entry["kind"] == stays.MOVE:
         entry["flights"] = _covering(flights, start, end)
         if not entry["airports"]:
@@ -1449,6 +1454,19 @@ def company_of_day(data: Mapping[str, Any]) -> list[dict[str, Any]]:
     return list(found.values())
 
 
+def on_call_of_day(data: Mapping[str, Any]) -> list[str]:
+    """The names of everyone the owner was only on a call with on the day, each once, in the day's
+    order; nobody who was with them at any row, or whom the owner stated there."""
+    there = {str(c["person"] or str(c["name"]).casefold()) for c in company_of_day(data)}
+    found: dict[str, str] = {}
+    for entry in data["timeline"]:
+        for c in (entry.get("with") or {}).get("on_call") or []:
+            key = str(c.get("person") or str(c["name"]).casefold())
+            if key not in there:
+                found.setdefault(key, str(c["name"]))
+    return list(found.values())
+
+
 def company_text(company: Sequence[Mapping[str, Any]]) -> str:
     """`Kari Nordmann, Ola Nordmann (you said)`: the day's company, the owner's word marked."""
     return ", ".join(str(c["name"]) + (f" ({STATED})" if c["stated"] else "") for c in company)
@@ -1707,6 +1725,8 @@ def _entry_rows(
         if proposed:
             text = f"{text}{DOT}proposed {proposed}" if text else f"proposed {proposed}"
         yield f"{inner}{'with':<12} {text}"
+    if company and company.get("on_call"):
+        yield f"{inner}{present.ON_CALL:<12} {', '.join(companion_text(c) for c in company['on_call'])}"
 
 
 def sources_text(item: Mapping[str, Any]) -> str:

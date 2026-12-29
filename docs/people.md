@@ -90,7 +90,8 @@ lines that name them included, so it is 2 in practice and 3 when a transcript wa
   together.
 - **Days together**: the confirmed set of the with module (`present`, the rules of
   `trips` and `rollup people`): an attendee of a timed calendar entry held at one of your stays, a
-  speaker of a recording made inside it, a note written there that says "with <name>". The day is
+  speaker of a recording made inside it, a note written there that says "with <name>". Someone
+  who was only on a call was not there ([the Day](day.md)): a contact, and no day together. The day is
   the evidence line's own. A tagged face and an all-day entry's attendee are proposals, not a day
   together. `logbook with DAY NAME [--at HH:MM]` writes that note for you when no source saw them:
   one line per person, `with <name>`, at the clock you give (noon without one), so the stay it falls

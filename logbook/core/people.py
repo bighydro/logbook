@@ -11,13 +11,14 @@ channel and every shared day; the **days together**, the confirmed set of the wi
 (`present`: an attendee of a timed entry held at the stay, a speaker of a recording made there, a
 note written there that says "with <name>"; a tagged face and an all-day entry are proposals and
 not a day together); the **nights under one roof**, the nights whose overnight stay the person was
-confirmed at on that day; the **places** shared, by days there; the **birthday** when a standing
-resolution line of one of their refs carries one (`payload.extra.birthday`, `YYYY-MM-DD` or
-`--MM-DD`, as a contacts adapter writes it); and the **last real contact**: the latest message,
-answered call or day together. A mail is a channel and never a real contact — a newsletter is a
-mail too, and the record cannot tell them apart; a missed call, a tagged face and an all-day entry
-are not one either. The **tier** of a person is the highest tier of their evidence, the resolution
-lines that name them included (SPEC §4); the report's is the highest of its people.
+confirmed at on that day (who was only on a call was not there, `present.on_call`); the **places**
+shared, by days there; the **birthday** when a standing resolution line of one of their refs carries
+one (`payload.extra.birthday`, `YYYY-MM-DD` or `--MM-DD`, as a contacts adapter writes it); and the
+**last real contact**: the latest message, answered call, recorded call or conference, or day
+together. A mail is a channel and never a real contact — a newsletter is a mail too, and the record
+cannot tell them apart; a missed call, a tagged face and an all-day entry are not one either. The
+**tier** of a person is the highest tier of their evidence, the resolution lines that name them
+included (SPEC §4); the report's is the highest of its people.
 
 `person <name-or-ref>` is one page: the same numbers, then the timeline of the shared days, most
 recent first, each with where, the evidence and whether the night was spent under one roof. The
@@ -42,7 +43,20 @@ from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import attribution, day_start, kept, machine, policy, present, reading, resolve, speakers, stays, trips
+from . import (
+    attribution,
+    day_start,
+    faces,
+    kept,
+    machine,
+    policy,
+    present,
+    reading,
+    resolve,
+    speakers,
+    stays,
+    trips,
+)
 from . import places as named_places
 from .chain import Line
 from .day_start import DayStart
@@ -311,9 +325,12 @@ def read(
         known = _people_of(identities, resolve.standing([*marks, *resolutions]), owner)
         gather = _Gather(known, identities, owner, days, first, last)
         evidence: list[Line] = []
+        # a line `admit` refuses is not read; a faces line is asked as any other (RFC 0052)
+        now = faces.Faces.of(idx, first, spill, retracted, admit=admit)
         for channel in CHANNELS:
             kind = KIND_OF[channel]
-            evidence.extend(gather.stream(channel, _standing(idx, kind, first, spill, retracted, admit)))
+            lines = _standing(idx, kind, first, spill, retracted, admit)
+            evidence.extend(gather.stream(channel, map(now.on, lines) if channel == "faces" else lines))
         evidence.extend(gather.stream("notes", _standing(idx, "note", first, spill, retracted, admit)))
     gather.finish_messages()
     _together(known, evidence, track, identities, owner, tz, first, last, airports)
@@ -601,6 +618,8 @@ def _names_someone(line: Line) -> bool:
     not kept for the stays."""
     payload = line.get("payload") or {}
     kind = line.get("kind")
+    if present.may_be_a_call(line):
+        return True  # it tells the entries and recordings beside it apart, whoever it names
     if kind == "event":
         return bool(payload.get("attendees"))
     if kind == "transcript":
@@ -651,7 +670,12 @@ def _together(
     for stay in track.stays:
         stay_day = track.day_start.day(stay.start).isoformat()
         where = None
-        for p in present.present(stay, near.near(stay), identities, track.places, owner):
+        there, called = present.there_and_on_call(stay, near.near(stay), identities, track.places, owner)
+        for p in called:  # in contact, and no day together: a call as a `call/v1` is one
+            day = days_of.get(p.line, stay_day)
+            if p.person is not None and p.person in people and first <= day <= last:
+                people[p.person].contact(day, CALL, p.line)
+        for p in there:
             if p.status != present.CONFIRMED or p.person is None or p.person not in people:
                 continue
             day = days_of.get(p.line, stay_day)
@@ -865,7 +889,8 @@ MARGIN_DAYS = 3  # the last days read, whose stays and nights a later point may 
 LOOKBACK_DAYS = 32  # the owner's track read before those days when they are read again
 LOOKBACK_MOST = 512  # a stay longer than this before them: the whole record is read again
 TRACKED = ("message", "call", "mail", "event", "transcript", "photo", "note", "location", "flight")
-OVERLAY = ("retraction", "resolution")  # one of these appended: everyone is someone else, read again
+# one of these appended: everyone is someone else, or on other photos (RFC 0052), read again
+OVERLAY = ("retraction", "resolution", faces.KIND)
 EVIDENCE_KINDS = ("event", "transcript", "photo", "note")  # the kinds the days together read
 
 
@@ -965,10 +990,11 @@ def _whole(
         seq, head = idx.indexed()
         _marks, retracted, identities, owner, known = _context(lb, idx)
         gather = _Gather(known, identities, owner, days, first, last)
+        now = faces.Faces.of(idx, first, spill, retracted, through=seq)
         evidence: list[Line] = []
         for channel in CHANNELS:
-            lines = _standing(idx, KIND_OF[channel], first, spill, retracted)
-            evidence.extend(gather.stream(channel, _through(lines, seq)))
+            lines = _through(_standing(idx, KIND_OF[channel], first, spill, retracted), seq)
+            evidence.extend(gather.stream(channel, map(now.on, lines) if channel == "faces" else lines))
         evidence.extend(
             gather.stream("notes", _through(_standing(idx, "note", first, spill, retracted), seq))
         )
@@ -1025,11 +1051,12 @@ def _forward(
         known = _people_from(memo["people"])
         gather = _Gather(known, identities, owner, days, first, last)
         gather.chats = _chats_from(memo["chats"])
+        now = faces.Faces.of(idx, start, spill, retracted, through=seq)
         gather.unnamed = set(memo["unnamed"])
         gather.not_yet_named = int(memo["not_yet_named"])
         for channel in CHANNELS:
-            lines = _standing(idx, KIND_OF[channel], start, spill, retracted, after=since)
-            gather.stream(channel, _through(lines, seq))
+            lines = _through(_standing(idx, KIND_OF[channel], start, spill, retracted, after=since), seq)
+            gather.stream(channel, map(now.on, lines) if channel == "faces" else lines)
         for person in known.values():  # in the order the whole reading meets them (`_whole`)
             person.channels = {name: person.channels[name] for name in CHANNELS if name in person.channels}
     kept = _gathered(gather)

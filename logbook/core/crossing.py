@@ -38,6 +38,7 @@ from . import (
     attachments,
     day_start,
     drafts,
+    faces,
     heard,
     peoples_mail,
     policy,
@@ -414,7 +415,11 @@ def select(lb: Logbook, req: Request) -> Selection:
     ]
     held_by_entry -= len(lines)
     beside = {str(line["id"]) for line in lines}
-    lines = [line for line in lines if stars.beside(line, beside) and previews.beside(line, beside)]
+    lines = [
+        line
+        for line in lines
+        if stars.beside(line, beside) and previews.beside(line, beside) and faces.crosses(line)
+    ]
     last = standing([*retraction_lines, *resolution_lines])
     overlay, held = _overlay(lines, last, req.tiers)
     found, missing = blobs(lb, lines)

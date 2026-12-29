@@ -50,6 +50,21 @@ not company through that recording's participants either, since they were not th
 to the owner, or the owner's by `from_me`, is the owner; one bound unnamed is a person counted
 (`unnamed_at`) and never named; one not yet named is nobody's company.
 
+**On a call is not there.** Being in contact and being at the stay are two things, and evidence of the
+first never confirms the second. A person is named `on_call`, never `present`, by:
+
+- the far end of a recorded call, and every participant of a recording that has one (a voice on the
+  `system` channel): the source lists who took part, not where, so only a voice the owner bound on the
+  microphone's side was there;
+- a conference (`conference`: a line of `sync meet`), its attendees and its transcript's participants;
+- a calendar entry that names no place and carries a meeting link (`ONLINE`), which one held at the
+  stay may carry too, since calendars add links on their own;
+- an entry that names no place, or a recording with no far end, at least half of which one of the above
+  ran beside (`_beside`): the same call, seen by a source that does not say it was one;
+- a note that says so (`CALLED`: "call with Ola", "on the phone with Ola").
+
+A note a model derived (a meeting's summary, `extra.derived`) is not the owner's word and names nobody.
+
 Confirmed is what the calendar, a recording or the owner's own words say; a face is a library's
 guess, by id or by name, and stays proposed until the owner says otherwise, and so are the
 attendees of an all-day entry located at the stay: it names no hour. Names resolve through the
@@ -70,13 +85,14 @@ from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import attribution, machine, policy
+from . import attribution, machine, policy, speakers
 from .chain import Line
 from .places import Place, distance_m
 from .resolve import Identity, Ref
 from .stays import Segment, instant
 
 CONFIRMED, PROPOSED = "confirmed", "proposed"
+ON_CALL = "on a call"  # in contact and not there: only `on_call` lists it
 SOURCES = ("circle", "calendar", "transcript", "note", "photo")
 EVIDENCE_KINDS = ("event", "transcript", "note", "photo")  # the kinds the sources above read
 ACCEPTED, TENTATIVE, TRANSCRIPT, NOTE, PHOTO, ALL_DAY = 0.8, 0.6, 0.9, 1.0, 0.5, 0.3
@@ -87,6 +103,13 @@ NAME = r"[A-ZÆØÅÄÖÜ][\w'\-]*"
 WITH = re.compile(rf"\bwith\s+({NAME}(?:\s+(?:(?:and|og|&)\s+)?{NAME})*)")  # with Ola Nordmann and Kari
 AND = re.compile(r"\s+(?:and|og|&)\s+")
 PERSON_TYPES = (None, "person")
+ONLINE = re.compile(  # a meeting link, in an entry's notes, url or details
+    r"https?://(?:[\w-]+\.)*(?:meet\.google\.com|zoom\.us|teams\.(?:microsoft|live)\.com|webex\.com"
+    r"|whereby\.com|meet\.jit\.si|facetime\.apple\.com)/",
+    re.IGNORECASE,
+)
+CALLED = re.compile(r"\b(?:calls?|on the phone|facetime|zoom|google meet)\s+$", re.IGNORECASE)  # … with Ola
+BESIDE = 0.5  # the part of an entry or a recording a call must cover to be the same call
 
 
 @dataclass(frozen=True)
@@ -97,7 +120,7 @@ class Presence:
     name: str  # the label, else the ref's value or the name as written
     ref: Ref | None  # the source-native ref, when the evidence carried one
     confidence: float
-    status: str  # confirmed or proposed
+    status: str  # confirmed or proposed; on a call only from `on_call`
     source: str  # calendar, transcript, note, photo (circle: not yet)
     reason: str
     line: str  # the evidence line's id
@@ -222,9 +245,15 @@ def from_calendar(
     tiers: Collection[int] | None = None,
 ) -> list[Presence]:
     found = []
+    lines = list(lines)
+    calls = [line for line in lines if may_be_a_call(line)]
     for line in lines:
         if line.get("kind") != "event" or not _held_at(stay, line, places):
             continue
+        called = conference(line) or (
+            _event_coordinates(line.get("payload") or {}, places) is None
+            and (_linked(line) or _beside(line, calls))
+        )
         payload = line.get("payload") or {}
         title = str(payload.get("title") or "an event")
         all_day = payload.get("all_day") is True
@@ -247,7 +276,7 @@ def from_calendar(
                 confidence, status, reason = ALL_DAY, PROPOSED, f"attendee of {title} (all day)"
             else:
                 confidence = ACCEPTED if response == "accepted" else TENTATIVE
-                status, reason = CONFIRMED, f"attendee of {title}"
+                status, reason = ON_CALL if called else CONFIRMED, f"attendee of {title}"
             found.append(Presence(person, name, ref, confidence, status, "calendar", reason, str(line["id"])))
     return found
 
@@ -263,6 +292,7 @@ def from_transcript(
     voices = attribution.Voices(identities, tiers=tiers)  # a name learned above the gate: no name
     lines = list(lines)
     heard_again = _superseded_transcripts(lines)
+    calls = [line for line in lines if may_be_a_call(line)]
     for line in lines:
         if (
             line.get("kind") != "transcript"
@@ -274,25 +304,20 @@ def from_transcript(
         title = str(payload.get("title") or "a recording")
         far: set[str] = set()  # who was the far end of this call: not there, whatever else names them
         spoke: set[str] = set()  # who a voice of the line is: read from the voice, ahead of rule 2
+        called = _a_call(line) or _beside(line, calls)
         for heard in voices.of(line):
             if heard.state != attribution.PERSON or heard.entity is None:
                 continue  # the owner, the unnamed (`unnamed_at`), a voice not yet named
-            if heard.far_end:
-                far.add(heard.entity)
-                continue
-            if heard.withheld:  # a name learned above the gate: nobody a reader can name, nor its line
-                spoke.add(heard.entity)
-                continue
-            if not heard.name:
-                continue  # a person no line gives a label: nobody a reader can name
-            spoke.add(heard.entity)
+            (far if heard.far_end else spoke).add(heard.entity)
+            if heard.withheld or not heard.name:
+                continue  # a name learned above the gate, or none: nobody a reader can name, nor its line
             found.append(
                 Presence(
                     heard.entity,
                     heard.name,
                     (attribution.SPEAKER, heard.ref),
                     heard.reads_as(),
-                    CONFIRMED,
+                    ON_CALL if heard.far_end else CONFIRMED,
                     "transcript",
                     f"spoke in {title}",
                     str(line["id"]),
@@ -324,7 +349,7 @@ def from_transcript(
                     label,
                     ref,
                     TRANSCRIPT,
-                    CONFIRMED,
+                    ON_CALL if called else CONFIRMED,
                     "transcript",
                     f"spoke in {title}",
                     str(line["id"]),
@@ -344,8 +369,13 @@ def from_notes(
     for line in lines:
         if line.get("kind") != "note" or not _inside(stay, line):
             continue
-        text = str((line.get("payload") or {}).get("text") or "")
+        payload = line.get("payload") or {}
+        extra = payload.get("extra")
+        if isinstance(extra, dict) and extra.get("derived") is True:
+            continue  # a model's words, not the owner's
+        text = str(payload.get("text") or "")
         for match in WITH.finditer(text):
+            called = CALLED.search(text[: match.start()]) is not None
             for name in AND.split(match.group(1)):
                 name = name.strip()
                 if not name:
@@ -359,9 +389,9 @@ def from_notes(
                         label,
                         None,
                         NOTE,
-                        CONFIRMED,
+                        ON_CALL if called else CONFIRMED,
                         "note",
-                        f"note says with {name}",
+                        f"note says {'call ' if called else ''}with {name}",
                         str(line["id"]),
                     )
                 )
@@ -442,13 +472,34 @@ def present(
     """Everyone the evidence puts at the stay, one entry per piece of evidence, sources in the
     order of `SOURCES`, lines in the order given. `places` (places.json) geocodes a calendar
     entry's location; `owner` is left out, never their own company. `tiers`, the reading's gate:
-    a voice whose name was learned above it names nobody (`attribution.Voices`)."""
+    a voice whose name was learned above it names nobody (`attribution.Voices`). Who was only on a
+    call is not listed (`on_call`)."""
+    return _split(_evidence(stay, lines, identities, places, owner, tiers))[0]
+
+
+def _evidence(
+    stay: Segment,
+    lines: Sequence[Line],
+    identities: Mapping[Ref, Identity],
+    places: Sequence[Place],
+    owner: Owner | None,
+    tiers: Collection[int] | None,
+) -> list[Presence]:
     found: list[Presence] = []
     for source in FROM:
         found.extend(
             p for p in source(stay, lines, identities, places, tiers) if owner is None or not owner.holds(p)
         )
     return found
+
+
+def _split(found: Iterable[Presence]) -> tuple[list[Presence], list[Presence]]:
+    """The evidence of being there, and the evidence of a call alone."""
+    there: list[Presence] = []
+    called: list[Presence] = []
+    for p in found:
+        (called if p.status == ON_CALL else there).append(p)
+    return there, called
 
 
 def company(
@@ -460,10 +511,58 @@ def company(
     tiers: Collection[int] | None = None,
 ) -> list[Companion]:
     """`present` merged per person (by entity id, else by name): confirmed before proposed, then
-    by confidence, then by first evidence."""
+    by confidence, then by first evidence. Who was only on a call is not company (`on_call`)."""
+    return _merged(present(stay, lines, identities, places, owner, tiers))
+
+
+def there_and_on_call(
+    stay: Segment,
+    lines: Sequence[Line],
+    identities: Mapping[Ref, Identity],
+    places: Sequence[Place] = (),
+    owner: Owner | None = None,
+    tiers: Collection[int] | None = None,
+) -> tuple[list[Presence], list[Presence]]:
+    """`present`, and beside it the evidence of who was in contact by a call during the stay, from one
+    reading of the lines; a person confirmed at the stay is not also on the call."""
+    there, called = _split(_evidence(stay, lines, identities, places, owner, tiers))
+    here = {_key(p) for p in there if p.status == CONFIRMED}
+    return there, [p for p in called if _key(p) not in here]
+
+
+def company_and_on_call(
+    stay: Segment,
+    lines: Sequence[Line],
+    identities: Mapping[Ref, Identity],
+    places: Sequence[Place] = (),
+    owner: Owner | None = None,
+    tiers: Collection[int] | None = None,
+) -> tuple[list[Companion], list[Companion]]:
+    """`company` and `on_call`, from one reading of the lines (the Day's)."""
+    there, called = there_and_on_call(stay, lines, identities, places, owner, tiers)
+    return _merged(there), _merged(called)
+
+
+def on_call(
+    stay: Segment,
+    lines: Sequence[Line],
+    identities: Mapping[Ref, Identity],
+    places: Sequence[Place] = (),
+    owner: Owner | None = None,
+    tiers: Collection[int] | None = None,
+) -> list[Companion]:
+    """Who was in contact by a call during the stay and not there, merged per person as `company` is."""
+    return company_and_on_call(stay, lines, identities, places, owner, tiers)[1]
+
+
+def _key(p: Presence) -> tuple[str | None, str]:
+    return p.person, "" if p.person else p.name.casefold()
+
+
+def _merged(found: Iterable[Presence]) -> list[Companion]:
     merged: dict[tuple[str | None, str], list[Presence]] = {}
-    for p in present(stay, lines, identities, places, owner, tiers):
-        merged.setdefault((p.person, "" if p.person else p.name.casefold()), []).append(p)
+    for p in found:
+        merged.setdefault(_key(p), []).append(p)
     companions = []
     for group in merged.values():
         best = min(group, key=lambda p: (p.status != CONFIRMED, -p.confidence))
@@ -478,7 +577,7 @@ def company(
                 tuple(dict.fromkeys(p.line for p in group)),
             )
         )
-    order = {CONFIRMED: 0, PROPOSED: 1}
+    order = {CONFIRMED: 0, PROPOSED: 1, ON_CALL: 2}
     companions.sort(key=lambda c: (order[c.status], -c.confidence))
     return companions
 
@@ -554,6 +653,65 @@ class Evidence:
                 found.setdefault(str(line.get("id")), line)
             day += timedelta(days=1)
         return sorted(found.values(), key=lambda line: int(line.get("seq", 0)))
+
+
+# -- a call -----------------------------------------------------------------------------------------------
+
+
+def conference(line: Line) -> bool:
+    """Whether the line is a video conference's own (`sync meet`: its event, its transcript)."""
+    extra = (line.get("payload") or {}).get("extra")
+    return line.get("source") == "meet" or (isinstance(extra, dict) and bool(extra.get("conference")))
+
+
+def _linked(line: Line) -> bool:
+    """Whether a calendar entry carries a meeting link."""
+    payload = line.get("payload") or {}
+    extra = payload.get("extra")
+    details = extra.values() if isinstance(extra, dict) else ()
+    return any(
+        isinstance(text, str) and ONLINE.search(text) is not None
+        for text in (payload.get("location"), payload.get("notes"), payload.get("url"), *details)
+    )
+
+
+def _a_call(line: Line) -> bool:
+    """Whether the line by itself says it was a call: a conference's, a recording with a far end, or a
+    timed entry with a meeting link and no place."""
+    payload = line.get("payload") or {}
+    if conference(line):
+        return True
+    if line.get("kind") == "transcript":
+        return any(attribution.far_end(voice) for voice in speakers.voices(payload))
+    return (
+        line.get("kind") == "event"
+        and payload.get("all_day") is not True
+        and _linked(line)
+        and (payload.get("location") in (None, "") or ONLINE.search(str(payload["location"])) is not None)
+    )
+
+
+def may_be_a_call(line: Line) -> bool:
+    """Whether a line that names nobody still says a call ran beside others (`_beside`), so a reader that
+    keeps only the lines that name someone keeps it too."""
+    return line.get("kind") in ("event", "transcript") and _a_call(line)
+
+
+def _beside(line: Line, calls: Iterable[Line]) -> bool:
+    """Whether another of `calls` (`may_be_a_call`) covers at least `BESIDE` of this line."""
+    at, end = instant(line.get("at")), instant(line.get("end"))
+    if at is None or end is None or end <= at:
+        return False
+    whole = (end - at).total_seconds()
+    for other in calls:
+        if other is line:
+            continue
+        since, until = instant(other.get("at")), instant(other.get("end"))
+        if since is None or until is None:
+            continue
+        if (min(end, until) - max(at, since)).total_seconds() >= BESIDE * whole:
+            return True
+    return False
 
 
 # -- helpers ----------------------------------------------------------------------------------------------
