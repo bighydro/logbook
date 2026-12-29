@@ -58,7 +58,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from ..core import day_start, keepers, notes, previews, resolve, stars, stays
+from ..core import day_start, faces, keepers, notes, previews, resolve, stars, stays
 from ..core.chain import Line, is_sealed
 from ..core.store import RETRACTION, HeadMoved, Logbook, now_utc, retractions
 from . import day_photos, journey_sign, journeys, photo_library, progress
@@ -359,6 +359,8 @@ def read(
             for line in idx.by_kind(day_photos.KIND, first, until)
             if str(line["id"]) not in gone and not is_sealed(line)
         ]
+        # with who their library says is in them now (RFC 0052)
+        photos = faces.Faces.of(idx, first, until, retracted).over(photos)
         by_id = {str(line["id"]): line for line in photos}
         beside = previews.by_photo(idx.by_kind(previews.KIND, first, until), by_id, retracted)
         starred = stars.standing(idx.by_kind(keepers.KIND, first, until), retracted)

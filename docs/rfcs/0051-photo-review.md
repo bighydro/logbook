@@ -54,6 +54,6 @@ Without a shelf for the days (`--album NAME` makes one) the review is as above, 
 
 ## Open questions
 
-1. **People named after the sync.** A library can recognise a person long after the photo was read, and need not mark the photo as changed. The record then never learns it, since a photo is written once. A line beside the photo, as RFC 0049 does for its pixels, would carry it.
+1. **People named after the sync.** A library can recognise a person long after the photo was read, and need not mark the photo as changed. The record then never learns it, since a photo is written once. A line beside the photo, as RFC 0049 does for its pixels, would carry it. *Answered 2026-12-29 by [RFC 0052](https://github.com/bighydro/logbook/blob/main/rfcs/0052-faces-v1.md): one line a day, which this page reads.*
 2. **Whole hours apart.** The same photo can carry instants a time zone apart in two libraries. It is shown twice today.
 3. **A model's draft of the story.** `dream journey` reads the days' notes, so it can draft from the owner's words. Should this page show that draft?

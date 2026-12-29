@@ -43,7 +43,20 @@ from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import attribution, day_start, kept, machine, policy, present, reading, resolve, speakers, stays, trips
+from . import (
+    attribution,
+    day_start,
+    faces,
+    kept,
+    machine,
+    policy,
+    present,
+    reading,
+    resolve,
+    speakers,
+    stays,
+    trips,
+)
 from . import places as named_places
 from .chain import Line
 from .day_start import DayStart
@@ -312,9 +325,12 @@ def read(
         known = _people_of(identities, resolve.standing([*marks, *resolutions]), owner)
         gather = _Gather(known, identities, owner, days, first, last)
         evidence: list[Line] = []
+        # a line `admit` refuses is not read; a faces line is asked as any other (RFC 0052)
+        now = faces.Faces.of(idx, first, spill, retracted, admit=admit)
         for channel in CHANNELS:
             kind = KIND_OF[channel]
-            evidence.extend(gather.stream(channel, _standing(idx, kind, first, spill, retracted, admit)))
+            lines = _standing(idx, kind, first, spill, retracted, admit)
+            evidence.extend(gather.stream(channel, map(now.on, lines) if channel == "faces" else lines))
         evidence.extend(gather.stream("notes", _standing(idx, "note", first, spill, retracted, admit)))
     gather.finish_messages()
     _together(known, evidence, track, identities, owner, tz, first, last, airports)
@@ -873,7 +889,8 @@ MARGIN_DAYS = 3  # the last days read, whose stays and nights a later point may 
 LOOKBACK_DAYS = 32  # the owner's track read before those days when they are read again
 LOOKBACK_MOST = 512  # a stay longer than this before them: the whole record is read again
 TRACKED = ("message", "call", "mail", "event", "transcript", "photo", "note", "location", "flight")
-OVERLAY = ("retraction", "resolution")  # one of these appended: everyone is someone else, read again
+# one of these appended: everyone is someone else, or on other photos (RFC 0052), read again
+OVERLAY = ("retraction", "resolution", faces.KIND)
 EVIDENCE_KINDS = ("event", "transcript", "photo", "note")  # the kinds the days together read
 
 
@@ -973,10 +990,11 @@ def _whole(
         seq, head = idx.indexed()
         _marks, retracted, identities, owner, known = _context(lb, idx)
         gather = _Gather(known, identities, owner, days, first, last)
+        now = faces.Faces.of(idx, first, spill, retracted, through=seq)
         evidence: list[Line] = []
         for channel in CHANNELS:
-            lines = _standing(idx, KIND_OF[channel], first, spill, retracted)
-            evidence.extend(gather.stream(channel, _through(lines, seq)))
+            lines = _through(_standing(idx, KIND_OF[channel], first, spill, retracted), seq)
+            evidence.extend(gather.stream(channel, map(now.on, lines) if channel == "faces" else lines))
         evidence.extend(
             gather.stream("notes", _through(_standing(idx, "note", first, spill, retracted), seq))
         )
@@ -1033,11 +1051,12 @@ def _forward(
         known = _people_from(memo["people"])
         gather = _Gather(known, identities, owner, days, first, last)
         gather.chats = _chats_from(memo["chats"])
+        now = faces.Faces.of(idx, start, spill, retracted, through=seq)
         gather.unnamed = set(memo["unnamed"])
         gather.not_yet_named = int(memo["not_yet_named"])
         for channel in CHANNELS:
-            lines = _standing(idx, KIND_OF[channel], start, spill, retracted, after=since)
-            gather.stream(channel, _through(lines, seq))
+            lines = _through(_standing(idx, KIND_OF[channel], start, spill, retracted, after=since), seq)
+            gather.stream(channel, map(now.on, lines) if channel == "faces" else lines)
         for person in known.values():  # in the order the whole reading meets them (`_whole`)
             person.channels = {name: person.channels[name] for name in CHANNELS if name in person.channels}
     kept = _gathered(gather)

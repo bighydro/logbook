@@ -372,6 +372,54 @@ def previews(config: Config, asset_ids: Iterable[str]) -> Iterator[tuple[str, Pr
         yield asset_id, got
 
 
+def faces(config: Config, first: str, last: str) -> dict[str, tuple[str, ...]]:
+    """asset id → the person ids Immich gives it now, for every asset with a face taken from the day
+    `first` to the day before `last` (UTC days). An asset that is not in it has no face Immich knows, or was
+    taken on another day; one with a face Immich gives to nobody is there with no id. The walk of `pull`,
+    under the same `asset.read`: a page of up to `MAX_PAGE_SIZE` at a time, by capture."""
+    found: dict[str, tuple[str, ...]] = {}
+    body: dict[str, Any] = {
+        "filter": {
+            "takenAt": {"gte": f"{first}T00:00:00.000Z", "lt": f"{last}T00:00:00.000Z"},
+            "hasPeople": {"eq": True},
+        },
+        "orderBy": {"field": "fileCreatedAt", "direction": "asc"},
+        "size": MAX_PAGE_SIZE,
+        "withPeople": True,
+    }
+    post: Callable[[Config, dict[str, Any]], dict[str, Any]] = _post
+    while True:
+        page = post(config, dict(body))["assets"]
+        items: list[dict[str, Any]] = list(page.get("items", []))
+        fresh = [asset for asset in items if asset["id"] not in found]
+        found.update((str(asset["id"]), _people(asset)) for asset in fresh)
+        cursor = page.get("nextCursor")
+        if not cursor or not items:
+            return found
+        if not fresh and cursor == body.get("cursor"):  # as in `pull`: one stamp longer than a page
+            raise ValueError(f"immich: more than {MAX_PAGE_SIZE:,} assets share one fileCreatedAt")
+        body["cursor"] = cursor
+
+
+def people_of(config: Config, asset_id: str) -> tuple[str, ...] | None:
+    """The person ids Immich gives one asset now (`GET /api/assets/{id}`), None when the server holds no
+    such asset or has it in its trash; never sooner than `1 / LOOKUPS_PER_S` after the last one. Any other
+    failure raises OSError."""
+    _sleep(1.0 / LOOKUPS_PER_S)
+    try:
+        doc = _get(config, ASSET + quote(asset_id, safe=""))
+    except HTTPError as e:
+        e.close()
+        if e.code in NO_SUCH_ASSET:
+            return None
+        raise
+    return None if doc.get("isTrashed") else _people(doc)
+
+
+def _people(asset: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(str(p["id"]) for p in asset.get("people") or [] if p.get("id")))
+
+
 def _metadata_pending(asset: dict[str, Any]) -> bool:
     """True for an upload Immich's metadata job has not reached: no dimensions on the asset and
     an EXIF row holding nothing but the file size (or no EXIF row at all). After the job every

@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import assets, attribution, day_start, places, policy, present, resolve, stays
+from . import assets, attribution, day_start, faces, places, policy, present, resolve, stays
 from .chain import Line
 from .day_start import DayStart
 from .export import day_range
@@ -81,6 +81,8 @@ class Reading:
     points: list[stays.Point] | None = None  # read from the index (`read(kinds=)`): every subject's points
     kinds: tuple[str, ...] | None = None  # the kinds `lines` holds (`read(kinds=)`); None: every kind
     window: tuple[datetime, datetime] | None = None  # the instants the reading holds, its start and end
+    # who the libraries say is in the window's photos now (RFC 0052), through the reading's gate
+    faces: faces.Faces = field(default_factory=faces.Faces)
     # every identity, whatever its tier: the voices hold a name above their gate themselves (`voices`)
     every: dict[resolve.Ref, resolve.Identity] | None = None
 
@@ -147,7 +149,13 @@ class Reading:
     def evidence(self) -> present.Evidence:
         """The window's evidence lines by the days they touch, grouped once: who was at a stay is asked
         for every trip and chapter of a long reading, and walks the lines of that stay's days."""
-        return present.Evidence(self.lines, self.tz)
+        return present.Evidence(self.witnesses, self.tz)
+
+    @functools.cached_property
+    def witnesses(self) -> list[Line]:
+        """`lines` as the with module reads them: each photo with the faces its library gives it now
+        (RFC 0052, `faces.Faces.on`). For who was there alone: a line exported or shown is `lines`'."""
+        return self.faces.over(self.lines)
 
     @functools.cached_property
     def corrected(self) -> tuple[Line, ...]:
@@ -328,7 +336,8 @@ def read(
             points = [p for track in tracks.values() for p in track if p.at < end]
         marks = idx.retractions()  # from every file: a retraction applies wherever its line is
         resolutions = idx.resolutions()
-    retracted = retractions(marks)
+        retracted = retractions(marks)
+        now = faces.Faces.of(idx, first, spill, retracted, tiers)
     window = [
         line
         for line in found
@@ -378,6 +387,7 @@ def read(
         day_start=bounds,
         owner=owner,
         retracted=retracted,
+        faces=now,
         tiers=None if tiers is None else tuple(int(t) for t in tiers),
         nights_after=nights_after,
         points=points,
