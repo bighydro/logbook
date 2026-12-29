@@ -168,6 +168,24 @@ def test_a_face_found_after_the_sync_reaches_every_reader_and_the_photo_line_sta
     assert _run(capsys)[1]["lines"] == 0, "the same answer is not written twice"
 
 
+def test_the_day_proposes_a_face_found_after_the_sync(
+    lb: Logbook, server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The Day's own company (`present.company_and_on_call`) is read from the faces of now."""
+
+    def proposed(day: str) -> set[str | None]:
+        cli.main(["day", day, "--json"])
+        found = json.loads(capsys.readouterr().out)
+        return {who["person"] for entry in found["timeline"] for who in entry["with"]["proposed"]}
+
+    late = next(x for x in _photos(lb) if x["payload"]["file_name"] == "IMG_161800.HEIC")
+    day = str(late["at"])[:10]
+    assert KARI_ID not in proposed(day)
+    server.people[late["payload"]["asset_id"]] = [FACE]
+    _run(capsys)
+    assert KARI_ID in proposed(day)
+
+
 def test_a_merge_in_immich_replaces_the_day_s_line(
     lb: Logbook, server: Server, capsys: pytest.CaptureFixture[str]
 ) -> None:
