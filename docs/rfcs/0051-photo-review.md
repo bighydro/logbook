@@ -44,6 +44,16 @@ The review ends in a curated photo library, not in ten photos. The marks are the
 
 Without a shelf for the days (`--album NAME` makes one) the review is as above, and *Keep* is a star.
 
+## Amendment, 2026-12-29: one photo, one heart
+
+The first real trip made the page slow and hard to read: a journey derived from its whole track at every opening, a page loaded anew at every tap, and four choices beside each photo. Where this differs from the rules above, this stands.
+
+19. **One photo at a time.** The page shows one photo of each moment, large, in the order of rule 5, up to 400 moments. The owner does one thing, a heart, or goes on. The others of the moment are on the day's page.
+20. **One heart.** Without a shelf it is a star. With one it is a *favourite* and a place in the album together, so rule 12's two marks are one act; the pass that tells Immich is unchanged. Taking a heart off takes back the favourite and an album place not told yet. A photo already in the album stays there.
+21. **Going on is no answer.** It is remembered in the browser alone, and *Not this one* leaves this page. What the Day's review passed over still counts (rule 6).
+22. **The page's script sends the heart**, and only that, to this server, under every check a form has (the Origin, the Host, the phone's login). While the record is busy the heart waits in the browser and is sent again. The same heart twice writes once.
+23. **Only what is shown is worked out.** Choosing derives no journey and names nobody. The words, the lessons, the names from faces and the way to the signature are under *Your hearts*.
+
 ## Example (synthetic)
 
 ```json

@@ -1,6 +1,6 @@
 """The photo review of a journey (`logbook.contrib.journey_photos`, `/journeys/FIRST/LAST/photos`): one
-photo once whichever library it came from, about ten suggested over the days of any stretch, the owner's
-*Keep*, *Not this one* and words, and what a trip taught them. On the four synthetic years
+photo once whichever library it came from, one photo of each moment shown, one at a time, the
+owner's heart and words, and what a trip taught them. On the four synthetic years
 (`library_record.py`), whose Bergen winter of 2022 is 89 days long. Nobody and nothing here exists."""
 
 from __future__ import annotations
@@ -20,13 +20,14 @@ from library_record import BERGEN, BERGEN_WINTER, PHOTO_A, PHOTO_B, library_reco
 from persona import photo, utc
 from test_immich_previews import jpeg
 
-from logbook.contrib import journey_photos, library_build, progress, serve
+from logbook.contrib import journey_photos, library_build, phone, progress, serve
 from logbook.core import attachments, day_start, keepers, notes
 from logbook.core.store import Logbook
 
 FIRST, LAST = "2022-01-03", "2022-03-31"
 JOURNEY = f"/journeys/{FIRST}/{LAST}"
 PAGE = f"{JOURNEY}/photos"
+HEARTS = f"{PAGE}?view=hearts"
 HERE = f"http://{walk.LOOPBACK}:8765"
 
 
@@ -155,16 +156,12 @@ def test_the_suggestion_is_spread_over_the_days_and_the_weeks() -> None:
     assert days == ["2022-02-01", "2022-02-20", "2022-02-02", "2022-02-01", "2022-02-01"]
 
 
-def test_a_burst_weighs_as_one_picture_and_the_others_come_from_other_bursts() -> None:
+def test_a_burst_weighs_as_one_picture() -> None:
     sunset = [_taken("2022-02-01", "18:00", file_name=f"SUN_{n}.HEIC") for n in range(30)]
     dinner = [_taken("2022-02-01", f"20:{m:02}") for m in range(0, 12, 2)]
     found = journey_photos.moments(_shots(*sunset, *dinner))
     order = journey_photos.ranked(found, "2022-02-01")
     assert [len(found[n]) for n in order] == [6, 30]
-    mixed = found[0] + found[1]
-    beside = journey_photos.beside_of(mixed, mixed[0])
-    assert len({s.at for s in beside[:3]}) == 3, "three different pictures, not three of the sunset"
-    assert mixed[0] not in beside and len(beside) == journey_photos.BESIDE
 
 
 def test_screenshots_videos_and_received_files_are_counted_and_never_suggested(lb: Logbook) -> None:
@@ -177,51 +174,91 @@ def test_screenshots_videos_and_received_files_are_counted_and_never_suggested(l
     )
     data = journey_photos.read(lb, FIRST, LAST)
     assert data["counts"]["aside"] == {"videos": 1, "screenshots": 1, "received": 1}
-    assert [p["at"] for p in data["suggested"]] == [utc("2022-02-10", "10:00")]
+    assert [p["at"] for p in data["shown"]] == [utc("2022-02-10", "10:00")]
     assert data["counts"]["without_picture"] == 2, "the record's two photos have no pixels here"
 
 
 # -- the page ---------------------------------------------------------------------------------------------
 
 
+def _shown(page: str) -> list[dict[str, Any]]:
+    """The photos the page's script shows, from the list the page carries."""
+    found = re.search(r'<script type="application/json" id="photos">(.*?)</script>', page, re.S)
+    assert found is not None
+    photos: list[dict[str, Any]] = json.loads(found.group(1))["photos"]
+    return photos
+
+
 def test_the_journey_s_page_leads_here_and_the_page_says_how_to_fetch_pictures(lb: Logbook) -> None:
     site = _site(lb)
-    assert f'href="{PAGE}"' in _text(site, JOURNEY)
-    page = _text(site)
+    here = f"/journeys/{FIRST}/2022-04-01/photos"  # its days and its return day
+    assert f'href="{here}"' in _text(site, JOURNEY)
+    page = _text(site, here)
     assert "2 photos, 2 moments." in _words(page)
     assert "immich-previews --since 2022-01-03 --until 2022-04-01" in page
-    assert phone_width.problems(page) == []
+    assert '<div id="one"' not in page and phone_width.problems(page) == []
 
 
-def test_keep_not_this_one_and_take_it_out(lb: Logbook) -> None:
-    _add(lb, *(_taken("2022-02-10", f"10:0{n}", lb) for n in range(3)))
+def test_one_photo_of_each_moment_and_a_heart_put_on_and_taken_off(lb: Logbook) -> None:
+    _add(lb, *(_taken("2022-02-10", f"10:0{n}", lb) for n in range(3)), _taken("2022-02-11", "10:00", lb))
     site = _site(lb)
-    (first,) = journey_photos.read(lb, FIRST, LAST)["suggested"]
-    assert first["of"] == 3 and len(first["beside"]) == 2
-    form = {"day": first["day"], "line": first["id"], "back": f"{PAGE}?most=10"}
-    turned = _post(site, serve.STAR_PATH, **form, act=serve.PASS)
-    assert (turned.status, turned.location) == (303, f"{PAGE}?most=10#choose")
-    (second,) = journey_photos.read(lb, FIRST, LAST)["suggested"]
-    assert second["id"] != first["id"], "another of the same moment"
-    assert _post(site, serve.STAR_PATH, **{**form, "line": second["id"]}, act="star").status == 303
-    data = journey_photos.read(lb, FIRST, LAST)
-    assert [p["id"] for p in data["kept"]] == [second["id"]] and data["suggested"] == []
     page = _text(site)
-    assert f'src="/photo/{second["id"]}"' in page and phone_width.problems(page) == []
-    out = _post(site, journey_photos.POST, act="out", back=PAGE, photo=second["id"])
-    assert (out.status, out.location) == (303, f"{PAGE}#story")
+    big, small = _shown(page)
+    assert (big["of"], small["of"], big["heart"]) == (3, 1, False), "the larger moment first"
+    assert big["src"] == f"/photo/{big['id']}" and big["more"] == f"{PAGE}?day=2022-02-10#m-{big['id']}"
+    assert phone_width.problems(page) == [] and "Your hearts (0)" in page
+    form = {"photo": big["photo"], "back": PAGE}
+    on = _post(site, serve.HEART_PATH, **form, act="heart")
+    assert (on.status, on.location) == (303, PAGE)
+    head = Logbook(lb.root).meta["head"]
+    assert _post(site, serve.HEART_PATH, **form, act="heart", reply="json").status == 200
+    assert Logbook(lb.root).meta["head"] == head, "a heart sent twice is one"
+    assert [(p["id"], p["heart"]) for p in _shown(_text(site))] == [(big["id"], True), (small["id"], False)]
+    hearts = _text(site, HEARTS)
+    assert f'src="/photo/{big["id"]}"' in hearts and phone_width.problems(hearts) == []
+    off = _post(site, serve.HEART_PATH, photo=big["photo"], back=HEARTS, act="unheart")
+    assert (off.status, off.location) == (303, f"{HEARTS}#m-{big['id']}")
     assert journey_photos.read(lb, FIRST, LAST)["kept"] == []
-    again = _post(site, journey_photos.POST, act="out", back=PAGE, photo=second["id"])
-    assert again.status == 409, "a page older than the record"
+    head = Logbook(lb.root).meta["head"]
+    assert _post(site, serve.HEART_PATH, **form, act="unheart").status == 303
+    assert Logbook(lb.root).meta["head"] == head
 
 
-def test_a_moment_gives_way_after_two_are_turned_down(lb: Logbook) -> None:
-    _add(lb, *(_taken("2022-02-10", f"10:0{n}", lb) for n in range(5)))
+def test_the_script_hears_what_it_may_drop(lb: Logbook) -> None:
+    (id_,) = _add(lb, _taken("2022-02-10", "10:00", lb))
     site = _site(lb)
+    form = {"photo": id_, "back": PAGE, "act": "heart", "reply": "json"}
+    for bad in ({"photo": "nobody"}, {"photo": ""}, {"act": "star"}, {"back": "//example.org"}):
+        refused = _post(site, serve.HEART_PATH, **{**form, **bad})
+        assert refused.status in (400, 409) and json.loads(refused.body)["keep"] is False
+    note = next(str(x["id"]) for x in lb.lines() if x["kind"] == "location")
+    assert _post(site, serve.HEART_PATH, **{**form, "photo": note}).status == 400
+    assert not [x for x in _kinds(lb, "keeper") if (x["payload"] or {}).get("photo") == id_]
+
+
+def test_a_heart_is_sent_by_the_page_s_script_and_nothing_else_is(lb: Logbook) -> None:
+    (id_,) = _add(lb, _taken("2022-02-10", "10:00", lb))
+    site = _site(lb)
+    asked = phone.Asked((HERE,), ("127.0.0.1:8765",), (), ("empty",), site=("same-origin",))
+    form = {"photo": id_, "back": PAGE, "act": "heart"}
+    sent = lambda path, given, by: site.write(path, given, walk.LOOPBACK, HERE, asked=by).status  # noqa: E731
+    assert sent(serve.HEART_PATH, form, asked._replace(site=("cross-site",))) == 403
+    assert sent(serve.HEART_PATH, form, asked) == 303
+    learned = {"act": "learn", "back": HEARTS, "text": "No."}
+    assert sent(serve.JOURNEY_PHOTOS_PATH, learned, asked) == 403
+    response = site.respond(PAGE, "")
+    assert f"script-src '{serve.PHOTOS_SCRIPT_HASH}'" in response.csp and "connect-src 'self'" in response.csp
+
+
+def test_a_photo_passed_over_gives_way_and_after_two_the_moment_does(lb: Logbook) -> None:
+    _add(lb, *(_taken("2022-02-10", f"10:0{n}", lb) for n in range(5)))
+    seen = []
     for _ in range(journey_photos.ASKED):
-        (p,) = journey_photos.read(lb, FIRST, LAST)["suggested"]
-        _post(site, serve.STAR_PATH, day=p["day"], line=p["id"], back=f"{PAGE}?most=10", act=serve.PASS)
-    assert journey_photos.read(lb, FIRST, LAST)["suggested"] == []
+        (p,) = journey_photos.read(lb, FIRST, LAST)["shown"]
+        seen.append(p["id"])
+        form = {"day": p["day"], "line": p["id"], "act": serve.PASS}
+        assert _post(_site(lb), serve.STAR_PATH, **form).status == 303
+    assert len(set(seen)) == 2 and journey_photos.read(lb, FIRST, LAST)["shown"] == []
 
 
 def test_both_libraries_favourites_are_kept_once_and_taken_out_together(lb: Logbook) -> None:
@@ -235,8 +272,8 @@ def test_both_libraries_favourites_are_kept_once_and_taken_out_together(lb: Logb
     lb.append_many([keepers.draft(x, keepers.MEMORY) for x in lines])
     data = journey_photos.read(lb, FIRST, LAST)
     (kept,) = data["kept"]
-    assert len(kept["starred"]) == 2 and data["counts"]["doubles"] == 1
-    _post(_site(lb), journey_photos.POST, act="out", back=PAGE, photo=",".join(kept["starred"]))
+    assert len(kept["lines"]) == 2 and data["counts"]["doubles"] == 1
+    _post(_site(lb), serve.HEART_PATH, act="unheart", back=HEARTS, photo=",".join(kept["lines"]))
     assert journey_photos.read(lb, FIRST, LAST)["kept"] == []
 
 
@@ -245,17 +282,17 @@ def test_both_libraries_favourites_are_kept_once_and_taken_out_together(lb: Logb
 
 def test_words_on_a_photo_are_a_private_note_that_can_change_and_go(lb: Logbook) -> None:
     site = _site(lb)
-    _post(site, serve.STAR_PATH, day="2022-02-01", line=PHOTO_B, back=f"{PAGE}?most=10", act="star")
+    _post(site, serve.HEART_PATH, photo=PHOTO_B, back=PAGE, act="heart")
     said = _post(
         site,
         journey_photos.POST,
         act="tell",
-        back=PAGE,
+        back=HEARTS,
         photo=PHOTO_B,
         id=PHOTO_B,
         text=" The ferry\r\nwas late. ",
     )
-    assert (said.status, said.location) == (303, f"{PAGE}#p-{PHOTO_B}")
+    assert (said.status, said.location) == (303, f"{HEARTS}#m-{PHOTO_B}")
     (note,) = [x for x in _kinds(lb, "note") if notes.labelled(x, notes.CAPTION)]
     assert note["tier"] == 2 and note["at"] == utc("2022-02-01", "12:00")
     assert note["payload"]["text"] == "The ferry\nwas late." and note["payload"]["extra"] == {
@@ -267,38 +304,41 @@ def test_words_on_a_photo_are_a_private_note_that_can_change_and_go(lb: Logbook)
     journey_photos.tell(Logbook(lb.root), PHOTO_B, "It sailed at noon.")
     (kept,) = journey_photos.read(lb, FIRST, LAST)["kept"]
     assert kept["words"]["text"] == "It sailed at noon."
-    assert "It sailed at noon." in _text(site) and "was late" not in _text(site)
+    assert "It sailed at noon." in _text(site, HEARTS) and "was late" not in _text(site, HEARTS)
     journey_photos.tell(Logbook(lb.root), PHOTO_B, "")
     assert journey_photos.read(lb, FIRST, LAST)["kept"][0]["words"] is None
 
 
 def test_a_lesson_is_kept_on_its_days_changed_and_taken_back(lb: Logbook) -> None:
     site = _site(lb)
-    done = _post(site, journey_photos.POST, act="learn", back=PAGE, text="Go in winter.")
-    assert (done.status, done.location) == (303, f"{PAGE}#learned")
+    done = _post(site, journey_photos.POST, act="learn", back=HEARTS, text="Go in winter.")
+    assert (done.status, done.location) == (303, f"{HEARTS}#learned")
     (lesson,) = journey_photos.read(lb, FIRST, LAST)["lessons"]
     assert lesson["text"] == "Go in winter."
     assert journey_photos.read(lb, "2022-03-28", LAST)["lessons"] == [], "a winter's lesson is not a week's"
     assert journey_photos.read(lb, "2022-01-01", "2022-12-31")["lessons"] == [lesson]
     _post(
-        site, journey_photos.POST, act="learn", back=PAGE, line=lesson["line"], text="Go in winter, by sea."
+        site, journey_photos.POST, act="learn", back=HEARTS, line=lesson["line"], text="Go in winter, by sea."
     )
     (changed,) = journey_photos.read(lb, FIRST, LAST)["lessons"]
     assert changed["text"] == "Go in winter, by sea."
-    old = _post(site, journey_photos.POST, act="learn", back=PAGE, line=lesson["line"], text="Older page.")
+    old = _post(site, journey_photos.POST, act="learn", back=HEARTS, line=lesson["line"], text="Older page.")
     assert old.status == 409
-    _post(site, journey_photos.POST, act="learn", back=PAGE, line=changed["line"], text=" ")
+    _post(site, journey_photos.POST, act="learn", back=HEARTS, line=changed["line"], text=" ")
     assert journey_photos.read(lb, FIRST, LAST)["lessons"] == []
-    assert _post(site, journey_photos.POST, act="learn", back=PAGE, text=" ").status == 400
+    assert _post(site, journey_photos.POST, act="learn", back=HEARTS, text=" ").status == 400
 
 
 def test_a_name_from_a_face_is_a_proposal_and_an_unnamed_face_says_nothing(lb: Logbook) -> None:
     draft = _taken("2022-02-10", "10:00", lb, people=["face-1"], faces=1)
     draft["payload"]["extra"] = {"faces": ["Astrid Bakke"], "place": {"city": "Bergen", "country": "Norway"}}
     _add(lb, draft)
-    (p,) = journey_photos.read(lb, FIRST, LAST)["suggested"]
+    (p,) = journey_photos.read(lb, FIRST, LAST)["shown"]
     assert [w["name"] for w in p["people"]] == ["Astrid Bakke"] and p["place"] == "Bergen, Norway"
-    page = _text(_site(lb))
+    site = _site(lb)
+    assert "Astrid Bakke" not in _text(site), "nobody is named while choosing"
+    _post(site, serve.HEART_PATH, photo=p["id"], back=PAGE, act="heart")
+    page = _text(site, HEARTS)
     assert "Astrid Bakke proposed, from the faces" in _words(page) and "face-1" not in page
 
 
@@ -390,12 +430,12 @@ def test_a_gated_page_and_an_exported_one_have_no_review(lb: Logbook) -> None:
     for site in (_site(lb, tiers=(1, 2)), _exported(lb)):
         assert "/photos" not in _text(site, JOURNEY)
         assert site.respond(PAGE, "").status == 404 and site.respond(f"{PAGE}.json", "").status == 404
-        assert _post(site, journey_photos.POST, act="learn", back=PAGE, text="No.").status == 400
+        assert _post(site, journey_photos.POST, act="learn", back=HEARTS, text="No.").status == 400
 
 
 def test_a_form_from_elsewhere_is_refused_and_the_page_is_never_built_ahead(lb: Logbook) -> None:
     site = _site(lb)
-    form = {"act": "tell", "back": PAGE, "photo": PHOTO_A, "text": "No."}
+    form = {"act": "tell", "back": HEARTS, "photo": PHOTO_A, "text": "No."}
     assert site.write(journey_photos.POST, form, walk.LOOPBACK, "https://example.org").status == 403
     for back in ("//example.org", f"{PAGE}?x=1", "/people"):
         assert _post(site, journey_photos.POST, **{**form, "back": back}).status == 400
