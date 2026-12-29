@@ -434,6 +434,7 @@ AFTER_THE_TABLE = (
     "/journeys/2022-01-03/2022-03-31/photos.json",
     "/journeys/photos",
     "/journeys/photos/of",
+    "/journeys/photos/heart",
     "/places/0a1b",
     "/shelves",
     "/timeline",

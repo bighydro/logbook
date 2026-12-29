@@ -1143,6 +1143,11 @@ class Index:
         ).fetchall()
         return self._read(found)
 
+    def retracted(self) -> frozenset[str]:
+        """The id of every retracted line, from the `supersedes` column alone: the keys of
+        `store.retractions` of `retractions()`, with no line read."""
+        return frozenset(str(id_) for (id_,) in self.db.execute(RETRACTED))
+
     def resolutions(self, opened: bool = True) -> list[Line]:
         """Every resolution line (RFC 0006), in chain order (the (kind, at) index). Served by the
         `kind` column every index has had, so a record indexed before this method exists needs
