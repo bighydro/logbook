@@ -226,8 +226,9 @@ def days_of(
 
 
 # the kinds of line that are about the record, not about a day: a crossing (the line each export appends,
-# dated the day it ran), a retraction, a resolution (the name overlay) and a migration
-BOOKKEEPING = frozenset({"crossing", RETRACTION, "resolution", "migration"})
+# dated the day it ran), a retraction, a resolution (the name overlay), what is known of a person (RFC 0053,
+# dated the day it was written down) and a migration
+BOOKKEEPING = frozenset({"crossing", RETRACTION, "resolution", "person-fact", "migration"})
 
 
 def record_span(lb: Logbook, tiers: Sequence[int] | None = None) -> tuple[str, str] | None:

@@ -50,12 +50,12 @@ As a JSON Schema:
 4. **1 January is empty.** A birthday on 1 January whose basis is not `owner` MUST be read as not known: services write it for no date.
 5. **A hint is not a fact.** A chat's display name, the domain of an address, a country code, or the day the owner wished somebody well MUST NOT be written as this profile. A reader MAY make a question of it.
 6. **Retraction** (RFC 0003) applies; nothing is ever deleted.
-7. **It stays home.** An export MUST leave these lines out unless its kinds name `person-fact`. They are about somebody who was never asked.
+7. **It stays home.** An export MUST leave these lines out unless its kinds name `person-fact`; a page that has no kinds to name (`export share day`, RFC 0025) MUST leave them out always, and a model that is told a day MUST NOT be told them. They are about somebody who was never asked, and a file read in one go puts hundreds of them on one day.
 8. Nothing requires the line. A record with none is complete.
 
 ## Readers
 
-`logbook people facts` and `logbook people questions` (`logbook.contrib.facts`). The crossing (`logbook.core.crossing`) leaves the kind home by rule 7. The person page and the Library's People door do not read it yet: they show `extra.birthday` as before.
+`logbook people facts` and `logbook people questions` (`logbook.contrib.facts`). The crossing (`logbook.core.crossing`) leaves the kind home by rule 7, and so do the shared day (`logbook.core.share`), the dream's material (`logbook.contrib.dream`) and the exported pages; a day package names the line and never its payload. `serve mcp`, the owner's own door for an agent on the same machine, answers with it within its ceiling, as it does with every line. The person page and the Library's People door do not read it yet: they show `extra.birthday` as before.
 
 ## Example (synthetic)
 

@@ -297,7 +297,8 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     0049). What a podcast or a video said (`heard`, RFC 0046) is on the page only when the entry of `to`
     says `"heard": true`. A draft follows the entry it was written under, as every crossing holds it
     (`drafts.held_by_entry`, R4): one its entry no longer allows (missing, lowered, expired) stays home
-    and is counted in `held_back`, whatever `max_tier`. The crossing's two other rules hold the page as
+    and is counted in `held_back`, whatever `max_tier`, and so does what is known of a person
+    (`crossing.NAMED_ONLY`, RFC 0053). The crossing's two other rules hold the page as
     they hold a package (review R4), through its own functions: a line whose day is not signed stays home
     (`crossing.SignedGate`, RFC 0034; `share_day` refuses an unsigned day before this), and a mail no
     person is on (`crossing.peoples_mail_only`, RFC 0045), each counted apart and in `held_back`. A
@@ -328,6 +329,9 @@ def select(lb: Logbook, day: str, max_tier: int, to: str | None = None) -> Selec
     entries = drafts.allowed(lb.root)
     within = len(lines)
     lines = [line for line in lines if not drafts.held_by_entry(line, entries)]
+    # what is known of a person (RFC 0053) is dated the day it was written down and is nobody's day: a page
+    # has no `--kinds` to name it with, so it never goes
+    lines = [line for line in lines if line.get("kind") not in crossing.NAMED_ONLY]
     by_entry = within - len(lines)
     crossing_ids = {str(line["id"]) for line in lines}
     lines = [
