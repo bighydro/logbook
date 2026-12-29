@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.7.0 — 2026-12-30
+
+### Changed
+- `logbook serve --built` leaves half an hour between two rebuilds that only new lines ask for. With
+  `sync --quick` every ten minutes and a page open, one rebuild followed the other without a pause. An
+  act on a page, and the end of the 06:00 close, are still built for at once, and every page's footer
+  says when it was built.
+- The photo review (`/journeys/FIRST/LAST/photos`) shows one large photo at a time with one heart and
+  *Next*. A heart is saved without loading the page again, and waits in the browser while the record is
+  busy. The page no longer works out the journey from its track each time it opens, which made it slow on
+  a long trip. Your words and lessons moved to *Your hearts*. With an Immich album the heart is both the
+  favourite and the place in the album.
+
+### Added
+- `logbook show year typical` and `/life/typical-year` (linked from Life): what your years have in common,
+  in plain sentences, and your years week by week. It needs no track: a folder of your own photos that know
+  where they were taken is enough. It looks for no person (your own place names are shown as you wrote
+  them), never points out a place that stopped appearing, and asks no server ([docs/year.md](docs/year.md)).
+- `logbook import attachments immich-faces` asks your Immich who is in each photo now, and writes what
+  differs from the record as one `faces/v1` line a day (RFC 0052, draft): person ids, never names. Immich
+  finds faces after a photo is synced and merges people later, and the record never learned it. A person's
+  page, a stay's company, the trips and the photo review read the faces of now; the photo lines are never
+  rewritten. `--dry-run` writes nothing, and the key needs `asset.read` alone.
+- `people review` proposes the accounts your LinkedIn export says you connected with, by their name there.
+- `people facts NAME`: first and last name, birthday, company, role and city, each with where it comes from; your
+  own word always wins (`person-fact/v1`, RFC 0053, draft).
+- `people facts --from-contacts FILE.vcf [--dry-run]` reads them from an address book's export, for people the
+  record already names; `--undo BATCH` takes a file or an answer back.
+- `people facts --from-linkedin Connections.csv` reads names, company and position of the people whose LinkedIn
+  profile the record has placed.
+- `people questions`: at most five at a time, where the sources disagree or a last name is missing, each saying
+  what the answer opens.
+
+### Fixed
+- "Who was there" no longer names people you were only on a call with. The far end of a recorded call and
+  everyone listed on it, a Meet conference, a calendar entry with a meeting link and no place, and a note
+  that says "call with" count as contact, not company: on the Day they stand on a line of their own, `on
+  a call`, and on a place, a trip and `people` they are no day together. Nothing in the record changes.
+- `people review`: two profiles of one name on LinkedIn, Instagram, Telegram or X are two people waiting, no
+  longer one; and a name alone never joins such a profile to somebody by a rule: it is yours to decide (`profile`).
+- An owner's own bridge id (`@ines:beeper.com`) in `policy/owner.json` is compared by its name, never by its server.
+- `verify`, and the record check of `doctor` that ends a `sync`, no longer call a record damaged because
+  a line was written while they read it. On a long record the reading takes minutes; a line another
+  command appended meanwhile was reported as "logbook.json says seq=N, files say seq=N+1". The new
+  lines are now checked with the others. A tail no writer comes to name, a fork and a line that does
+  not verify are reported as before.
+
 ## 1.6.1 — 2026-12-27
 
 ### Changed
