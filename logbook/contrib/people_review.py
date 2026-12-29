@@ -96,13 +96,13 @@ SOURCE = people_merge.SOURCE
 METHOD = people_merge.METHOD
 KINDS = ("mail", "message", "transcript", "event")  # the lines a counterpart is observed on
 REF_KINDS = ("email", "phone", "handle", "provider_id")  # an identifier a resolution line can carry
-HANDLE_SERVICES = ("github",)  # `<service>:<login>` handles: a person's own, keyed as a number is
+HANDLE_SERVICES = review_rules.HANDLE_SERVICES  # `<service>:<login>`: a person's own, keyed as a number is
 TABLE = "observed_people"  # the view of the person rows of `observed_entities` (RFC 0037)
 OBSERVED_KIND = "person"
 # 2: an agent is never observed (`logbook.core.machine`); 3: a service's handle is a key (`github:<login>`)
 # 4: the owner's addresses and numbers are left out as `people merge` compares them (case aside, E.164)
-# 5: an owner's plus-alias is the owner's
-TABLE_VERSION = "5"
+# 5: an owner's plus-alias is the owner's; 6: a profile on a network, or a bridge's id for one, is a key
+TABLE_VERSION = "6"
 COLUMNS = (
     "key_kind",
     "key_value",
@@ -119,7 +119,7 @@ COLUMNS = (
     "samples",
 )
 SAMPLES = 3  # line ids kept per observed person, as evidence
-KEPT_FILE, KEPT_VERSION = "people-observed.json", 4  # each kind's observed people, beside the index
+KEPT_FILE, KEPT_VERSION = "people-observed.json", 5  # each kind's observed people, beside the index
 OVERLAY = (RETRACTION, "resolution")  # what changes who is who: every line read again
 ROW_ORDER = (
     "key_kind", "key_value", "entity", "labels", "refs", "sources", "kinds", "days", "first", "last", "count",
@@ -264,8 +264,11 @@ def _phone_key(ref: Ref, prefix: str) -> Ref | None:
 
 def _handle_key(ref: Ref) -> Ref | None:
     """A `handle` a service names (`github:<login>`), case aside: a person's own identifier on that
-    service, as a number is on the phone network; None for any other handle (a chat's own id)."""
+    service, as a number is on the phone network, and so is the id a chat bridge gives that account
+    (`@instagramgo_<id>:<server>`, `review_rules.BRIDGED`); None for any other handle (a chat's own id)."""
     kind, value = ref
+    if kind == "handle" and review_rules.BRIDGED.match(value.strip()):
+        return ("handle", value.strip().casefold())
     service, sep, login = value.strip().partition(":")
     if kind != "handle" or not sep or service.casefold() not in HANDLE_SERVICES or not login.strip():
         return None
@@ -273,8 +276,11 @@ def _handle_key(ref: Ref) -> Ref | None:
 
 
 def _bare_handle(ref: Ref) -> Ref | None:
-    """A service's handle without its service (`github:ines` → `ines`), as `policy/owner.json` may list it."""
-    return ("handle", ref[1].partition(":")[2].casefold()) if _handle_key(ref) is not None else None
+    """A service's handle without its service (`github:ines` → `ines`), as `policy/owner.json` may list it; a
+    bridge's id has none."""
+    if _handle_key(ref) is None or review_rules.BRIDGED.match(ref[1].strip()):
+        return None
+    return ("handle", ref[1].partition(":")[2].casefold())
 
 
 def _actor_name(payload: Mapping[str, Any]) -> str | None:
