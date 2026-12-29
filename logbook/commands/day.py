@@ -25,6 +25,7 @@ from ..contrib import (
     questions,
     reflect,
     sign_again,
+    typical_year,
     week_paper,
     year_poster,
 )
@@ -192,7 +193,11 @@ def _show_reader(a: argparse.Namespace) -> None:
 
     if a.day in ("year", "trip"):
         if a.name is None:
-            what = "the calendar year, YYYY" if a.day == "year" else "a trip id, or any day inside the trip"
+            what = (
+                "the calendar year, YYYY, or typical"
+                if a.day == "year"
+                else "a trip id, or any day inside the trip"
+            )
             print(f"show {a.day}: {what} is needed", file=sys.stderr)
             sys.exit(2)
     elif a.name is not None:
@@ -1589,6 +1594,19 @@ def cmd_days(a: argparse.Namespace) -> None:
         sys.exit(2)
 
 
+def _typical_year(lb: Logbook, a: argparse.Namespace) -> None:
+    """`show year typical [--json]`: what the years have in common (`logbook.contrib.typical_year`)."""
+    if a.poster or a.print or a.sheet or a.html:
+        print("year: typical is text or --json; its page is /life/typical-year in `serve`", file=sys.stderr)
+        sys.exit(2)
+    try:
+        data = typical_year.read(lb, _airports(a.airports))
+    except ValueError as e:
+        print(f"year: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(data, indent=2, ensure_ascii=False) if a.json else "\n".join(typical_year.rows(data)))
+
+
 def cmd_year(a: argparse.Namespace) -> None:
     """`year YYYY [--html PATH] [--json]`: the Year — days per country, nights, the trips, the
     flights, the places by nights, the people by days together, health and keepers by month, and
@@ -1596,6 +1614,9 @@ def cmd_year(a: argparse.Namespace) -> None:
     the year's days (`logbook.core.year`). `--html` writes one self-contained page. Nothing is written
     to the record."""
     lb = Logbook.find()
+    if a.year == typical_year.TYPICAL:
+        _typical_year(lb, a)
+        return
     if a.poster and a.print:
         print("year: --poster is one sheet and --print a Volume; give one", file=sys.stderr)
         sys.exit(2)

@@ -1,0 +1,1 @@
+- `logbook show year typical` and `/life/typical-year` (linked from Life): what your years have in common, in plain sentences, and your years week by week. It needs no track: a folder of your own photos that know where they were taken is enough. It names no person, never points out a place that stopped appearing, and asks no server ([docs/year.md](docs/year.md)).
