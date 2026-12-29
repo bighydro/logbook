@@ -100,6 +100,7 @@ ROUTES = frozenset(
         "/people/ID/journeys",
         "/people/ID/book",
         "/life/chapters",
+        "/life/typical-year",
         "/manifest",
         "/manifest/people",
         "/org/ID",

@@ -648,7 +648,7 @@ def _body(data: Mapping[str, Any]) -> str:
         out.append("<h2>Months with a place of their own</h2>\n<dl>\n")
         for m in (m for m in data["months"] if m["usual"] != HOME):
             out.append(f"<dt>{m['month']}</dt><dd>{escape(month_text(m))}</dd>\n")
-        out.append(f"</dl>\n<p>{rest_text(data)}</p>\n")
+        out.append(f'</dl>\n<p class="rest">{rest_text(data)}</p>\n')
     if data["findings"]:
         out.append("<p>Which of these would surprise somebody who knows you? Tell them.</p>\n")
     out.append(f'<p class="prov">{escape(basis(data))} A rule read this; it may be wrong, you decide.</p>\n')
@@ -664,7 +664,8 @@ def _weeks_svg(years: Sequence[Mapping[str, Any]]) -> str:
         '<p class="key"><span class="home"></span>home <span class="away"></span>away, same country '
         '<span class="abroad"></span>abroad <span class="none"></span>no record</p>\n'
         f'<div class="grid" tabindex="0" role="region" aria-label="Your years, week by week">'
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="A square a week for each year">\n'
+        f'<div class="wide"><svg viewBox="0 0 {width} {height}" role="img"'
+        ' aria-label="A square a week for each year">\n'
     ]
     for m in range(12):
         out.append(f'<text x="{left + m * 53 * step / 12:.0f}" y="12">{MONTHS[m][:3]}</text>')
@@ -676,7 +677,7 @@ def _weeks_svg(years: Sequence[Mapping[str, Any]]) -> str:
                 f'<rect class="{kind or "none"}" x="{left + w * step}" y="{top}"'
                 ' width="10" height="14" rx="2"/>'
             )
-    out.append("</svg></div>\n")
+    out.append("</svg></div></div>\n")
     return "".join(out)
 
 
@@ -687,7 +688,8 @@ border-top:1px solid var(--line, #E3DED3)}
 .typical ol.findings li:first-child{border-top:0;padding-top:0}
 .typical h2{margin:0 0 12px}
 .typical .grid{overflow-x:auto;margin:0 0 44px}
-.typical svg{display:block;min-width:640px;width:100%;height:auto}
+.typical .wide{min-width:640px}
+.typical svg{display:block;width:100%;max-width:100%;height:auto}
 .typical svg text{font:11px var(--mono, ui-monospace, monospace);fill:var(--pencil, #62666D)}
 .typical .home{fill:#BFD0C6;background:#BFD0C6}.typical .away{fill:#5E8C78;background:#5E8C78}
 .typical .abroad{fill:#C2542D;background:#C2542D}
@@ -697,7 +699,7 @@ border-top:1px solid var(--line, #E3DED3)}
 .typical .key span:first-child{margin-left:0}
 .typical dl{display:grid;grid-template-columns:7rem 1fr;gap:8px 12px;margin:0 0 8px;max-width:44rem}
 .typical dt{color:var(--pencil, #62666D)}.typical dd{margin:0}
-.typical dl+p{margin:0 0 32px}
+.typical p.rest{margin:0 0 32px}
 .typical a{display:inline-flex;align-items:center;min-height:44px}
 @media(max-width:600px){.typical h1{font-size:46px}.typical ol.findings li{font-size:22px}}
 """
