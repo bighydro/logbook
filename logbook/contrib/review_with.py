@@ -10,8 +10,8 @@ stretch rather than once a stay. The evidence is the with module's, each piece o
   in a chat, by AirDrop or through a shared album never proposes anyone;
 - **calendar invitees**, the entries held at the stay: *invited to 'Lofoten crew'*;
 - **the voices and participants of a recording**: *spoke in 2 calls*; of a meeting note-taker's
-  transcript (Granola, Meet), whose attendees are kept as its participants: *in the meeting notes of
-  'Boat plans'*.
+  transcript (Granola), whose attendees are kept as its participants: *in the meeting notes of
+  'Boat plans'*. Who was only on a call was not there, and is never asked about (`present.on_call`).
 
 A day the owner already answered is not asked again: a `with` note naming the person on that day (the
 owner's word), or a note at the stay that says *with* them. A person the owner said `not-with` for a
@@ -65,7 +65,7 @@ from .who_was_there import CompanyError
 
 SHOWN = 10  # the people a queue lists; the rest are counted
 TITLES = 2  # the titles named in a sentence of evidence; the rest are counted
-MEETING_PROVIDERS = frozenset({"granola", "meet"})  # a meeting note-taker's transcripts
+MEETING_PROVIDERS = frozenset({"granola"})  # a meeting note-taker's transcripts
 EN_DASH = "\N{EN DASH}"
 ANSWERS = "--accept N[,N] (every day of it) · --accept N --days D,D · --not NAME"
 NUMBERS = "--accept 1,3"  # the form a name given to --accept is told
