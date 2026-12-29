@@ -137,7 +137,8 @@ NOTE_CHARS = 1500  # a note's text in the material, at most
 MESSAGES_PER_COUNTERPART = 25  # the texts given per counterpart; the count is always whole
 # never material; `heard` (RFC 0046): the listen or watch it belongs to is, and a text that lands
 # later is no reason to dream a day again
-EXCLUDED_KINDS = frozenset({"retraction", "signed-day", drafts.KIND, "crossing", "heard"})
+# about the record rather than a day; what is known of a person (RFC 0053) is told to no model
+EXCLUDED_KINDS = frozenset({"retraction", "signed-day", drafts.KIND, "crossing", "heard", "person-fact"})
 DEFAULT_LANGUAGE = "en"
 DOT = " \u00b7 "
 HEAD_MOVED = (

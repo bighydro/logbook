@@ -55,6 +55,8 @@ def people_arguments(sub: Subparsers) -> None:
         " drift: who you used to see and have drifted from; nearby PLACE: who has been seen where you go;"
         " mail: which mail is a person's (someone the record names sent it to you, or you sent it to one)"
         " and which is other mail, counted, never an address or a name (RFC 0045);"
+        " facts NAME: first and last name, birthday, company, role, city, each with where it comes from;"
+        " questions: at most five at a time, where the sources disagree or say nothing;"
         " gifts [NAME]: the gifts you gave and were given, `add gift` writes them;"
         " ingest NAME, ask NAME QUESTION: the relationship reader, experimental: a question answered by the"
         " model of LOGBOOK_DREAM_ENDPOINT under the `relationship` entry of policy/crossing.json, from the"
@@ -66,7 +68,8 @@ def people_arguments(sub: Subparsers) -> None:
     s.add_argument(
         "name",
         nargs="?",
-        metavar="NAME|merge|review|drift|nearby|mail|gifts|ingest|ask|not-with|lives-with|lives-in|city",
+        metavar="NAME|merge|review|facts|questions|drift|nearby|mail|gifts|ingest|ask|not-with|lives-with|"
+        "lives-in|city",
         help="one person's page: a name, an entity id, an email address, a phone number or kind:value;"
         " `merge`: the same person named twice or more, proposals with the evidence, merged only when told;"
         " `review`: the observed people not yet placed, proposed against the canonical ones, numbered,"
@@ -221,6 +224,9 @@ def people_arguments(sub: Subparsers) -> None:
     from .who import people_arguments as who_arguments
 
     who_arguments(s)
+    from . import facts
+
+    facts.people_arguments(s)
     g = s.add_mutually_exclusive_group()
     g.add_argument(
         "--priority",
@@ -265,15 +271,18 @@ def cmd_people(a: argparse.Namespace) -> None:
     the index (`logbook.core.people`). The window is the whole record, or one year, clipped to the days
     the record has a line on. Nothing is written. `people NAME` is one person's page (`cmd_person`);
     `people merge` the duplicates (`_people_merge`)."""
-    from . import who
+    from . import facts, who
 
-    if (a.ceiling is not None and a.name != ASK) or (a.dry_run and a.name not in (ASK, REVIEW, MERGE, TIDY)):
+    dry = (ASK, REVIEW, MERGE, TIDY, facts.FACTS)
+    if (a.ceiling is not None and a.name != ASK) or (a.dry_run and a.name not in dry):
         print(
             "people: --ceiling and --dry-run go with `people ask NAME QUESTION`; --dry-run also with"
-            " `people review --auto`, `--create-above` and `--undo-auto`, `merge --pair` and `tidy`",
+            " `people review --auto`, `--create-above` and `--undo-auto`, `merge --pair`, `tidy` and"
+            " `facts`",
             file=sys.stderr,
         )
         sys.exit(2)
+    facts.refuse_flags(a)
     if a.name != TIDY and (a.move is not None or a.tidy_name):
         print("people: --move and --name go with `people tidy`", file=sys.stderr)
         sys.exit(2)
@@ -293,6 +302,12 @@ def cmd_people(a: argparse.Namespace) -> None:
         cmd_people_mail(a)
         return
     who.refuse_people_flags(a)
+    if a.name in facts.FORMS:
+        if a.question is not None or a.since is not None or a.until is not None:
+            print(f"people {a.name}: takes no window and no question", file=sys.stderr)
+            sys.exit(2)
+        facts.people_form(a)
+        return
     if a.name in (INGEST, ASK):
         _relationship(Logbook.find(), a)
         return

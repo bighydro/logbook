@@ -110,6 +110,58 @@ lines that name them included, so it is 2 in practice and 3 when a transcript wa
   a channel and never a real contact: a newsletter is a mail too, and the record cannot tell it from
   a letter. A missed call, a tagged face and an all-day entry are not one either.
 
+## What is known of a person
+
+`logbook people facts NAME` is one person, field by field, each with where it comes from: first and last
+name, nickname, birthday, company, role, city and first meeting ([RFC 0053](https://github.com/bighydro/logbook/blob/main/rfcs/0053-person-fact-v1.md)).
+A field nobody has said is `not known`; nothing is guessed.
+
+```
+Kari Nordmann
+  first name    Kari  (your contacts, 2026-07-01)
+  last name     Nordmann  (your contacts, 2026-07-01)
+  nickname      not known
+  birthday      12 March  (you, 2026-07-02)
+  company       Nordmann Verft  (your contacts, 2026-07-01); your calendar says Fjordkiosk
+```
+
+**Which source wins.** Your own word, always. Then what the person says of themselves, then your
+contacts, then a LinkedIn profile they keep, then your calendar; within one source the newest. For company,
+role and city the profile goes before your contacts, which nobody brings up to date. What loses is kept beside it. 1 January is
+what services write when they know no birthday, so from anybody but you it counts as not known.
+
+**From your contacts.** Export your address book as a `.vcf` file and read it:
+
+```bash
+logbook people facts --from-contacts contacts.vcf --dry-run   # counts, no names; nothing written
+logbook people facts --from-contacts contacts.vcf             # one line per fact, each naming its batch
+logbook people facts --undo contacts-8f1c00000000             # take the whole file back
+```
+
+A card counts for a person when its addresses and numbers belong to exactly one person the record names.
+A card of nobody, or of two people, is counted and left alone; no person is made or joined here.
+
+**From LinkedIn.** `logbook people facts --from-linkedin Connections.csv [--dry-run]` reads first name, last
+name, company and position the same way, of the people whose LinkedIn profile you have joined to them (`people
+review`); a name alone joins nobody.
+
+**The questions.** `logbook people questions` asks at most five at a time, one per person, whoever you
+heard from last first: where two sources disagree, where a birthday looks like a placeholder, where a last
+name is missing, and where you wished somebody a happy birthday around the same day in two years or more
+and the record holds another day or none. Each says what the answer opens. Then it ends.
+
+```bash
+logbook people questions                                # the round
+logbook people questions --yes 3f0c9a1d2b7e             # as it suggests
+logbook people questions --say 3f0c9a1d2b7e "12 March"  # in your words
+logbook people questions --dont-know 3f0c9a1d2b7e       # left open, and not asked again
+```
+
+An answer is your word. The values it rules out are written as your `not`, so the next import cannot bring
+them back. Every answer prints the batch that takes it back. There is no score. A fact crosses to nobody
+unless `--kinds person-fact` names it. The wishes are found through the search table, so a sealed record,
+which has none, asks nothing from them.
+
 ## The person page
 
 ```
