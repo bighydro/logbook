@@ -184,6 +184,12 @@ def close(
     written = review_rules.path_of(lb.root).exists()
     placed, rejected, would, for_you = place(lb)
     count = build(lb, render, now)
+    from . import facts
+
+    try:  # the day's questions about people, ready when the page is opened (`facts.round_today`)
+        facts.round_today(Logbook(lb.root), now)
+    except (ValueError, OSError) as e:  # never the close's failure: whoever asks first reads them
+        say(f"people questions: not read ahead ({type(e).__name__})")
     line = line_of(placed, would, for_you, written)
     closed = Closed(placed, rejected, would, for_you, count, line)
     at = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")

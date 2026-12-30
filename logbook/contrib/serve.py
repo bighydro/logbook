@@ -210,6 +210,7 @@ from . import (
     entities,
     entity_review,
     entity_status,
+    facts,
     friendship_book,
     gaps,
     held_mail,
@@ -225,6 +226,7 @@ from . import (
     phone,
     photo_library,
     places_review,
+    questions_page,
     reflect,
     relive,
     relive_cut,
@@ -333,6 +335,8 @@ NAME_PATH = "/journeys/name"  # the Journeys page's form: `add --trip`; likewise
 JOURNEY_SIGN_PATH = journey_sign.POST  # a journey's signing page: `day sign --journey ID --expect DIGEST`
 JOURNEY_PHOTOS_PATH = journey_photos.POST  # a journey's photo review: words on a photo, what it taught
 HEART_PATH = journey_photos.HEART  # and the heart on a photo, which the page's own script may send
+QUESTIONS_PATH = "/people/questions"  # the day's questions about people (`questions_page.PATH`), always live
+QUESTIONS_ANSWER = "/people/questions/answer"  # its forms: POST only, as every act's
 PEOPLE_REVIEW_PATH = "/people/review"  # the People page's queue: `people review --accept`, `--reject`
 MANIFEST_REVIEW = "/manifest/review"  # the Manifest's queue: `review org --accept`, `--name`, `--reject`
 MANIFEST_STATUS = "/manifest/status"  # an org's page: `status org ORG DISPOSITION`
@@ -351,6 +355,7 @@ WRITE_PATHS = (
     JOURNEY_PHOTOS_PATH,
     HEART_PATH,
     PEOPLE_REVIEW_PATH,
+    QUESTIONS_ANSWER,
     *MANIFEST_PATHS,
     *IDEAS_PATHS,
     LABEL_ANSWER,
@@ -1271,6 +1276,8 @@ class Site:
                 HEART_PATH: "a photo is given a heart from this machine only, through the server's own pages",
                 PEOPLE_REVIEW_PATH: "a person is merged or told apart from this machine only, through the"
                 " server's own pages or `logbook people review`",
+                QUESTIONS_ANSWER: "a question about a person is answered from this machine only, through the"
+                " server's own pages or `logbook people questions`",
                 STAR_PATH: "a line is starred from this machine only, through the server's own pages or"
                 " `logbook star` and `logbook unstar`",
                 WITH_PATH: "company is stated from this machine only, through the server's own pages or"
@@ -1317,6 +1324,7 @@ class Site:
                 JOURNEY_PHOTOS_PATH: self._write_journey_photos,
                 HEART_PATH: self._write_heart,
                 PEOPLE_REVIEW_PATH: self._write_review,
+                QUESTIONS_ANSWER: self._write_answer,
             }
             with self._write_lock, self._review_lock, self.lb.writer(command="logbook serve", wait=False):
                 return acts[path](form)
@@ -1902,6 +1910,18 @@ class Site:
             return self._error(400, str(e))
         return Response(303, b"", location=back)
 
+    def _write_answer(self, form: Mapping[str, str]) -> Response:
+        """The questions page's forms (`questions_page.write`): an answer, don't know or an undo, a 303 to
+        the page. A question no longer of the day's round, or an answer that is none, is a 400, and
+        nothing is written."""
+        if not questions_page.readable(self):
+            return self._error(404, f"no page at {QUESTIONS_PATH}")
+        self.current()
+        try:
+            return Response(303, b"", location=questions_page.write(self, form))
+        except facts.FactError as e:
+            return self._error(400, f"{e}; nothing was written")
+
     def current(self) -> dict[str, Any]:
         """`logbook.json` as it is now. When its head has moved since the last request (a sync
         appended while the server runs), the index is brought to the new head here, once, under a
@@ -2105,6 +2125,8 @@ class Site:
         (`/assets`, `/gaps`) or a path with no page. The server keeps a page by its tag (`_keep`), so
         anything a page comes to read beside the chain must be digested here (`_beside`): what the tag
         does not name, a kept page never reads again until the head moves."""
+        if path == QUESTIONS_PATH:  # the round moves with an answer that writes no line
+            return None
         if (
             path not in RECORD_PAGES
             and DAY_PATH.match(path) is None
@@ -2499,6 +2521,8 @@ class Site:
             return self.page_cut(params)
         if path == "/people":
             return self.page_people(params)
+        if path == QUESTIONS_PATH and questions_page.readable(self):  # never on an exported site
+            return questions_page.page(self, params)
         if (m := PERSON_PATH.match(path)) is not None:
             return self.page_person(unquote(m.group(1)), params)
         if (m := PERSON_JOURNEYS_PATH.match(path)) is not None:
@@ -2884,7 +2908,7 @@ class Site:
         ribbon = day_rhythm.ribbon(data, marks.lines, span, now if live else None, ticks)
         pieces["the-day"] = ribbon
         pieces["so-far"] = ribbon
-        directory = self._day_reading(("directory",), lambda: people.directory(self.lb))
+        directory = self._day_reading(("directory",), self._directory)
         intention = None  # kept on the Sunday before (RFC 0043 §8): under For, in ink, with its Sunday
         if morning and (self.tiers is None or notes.TIER in self.tiers):
             intention = self._day_reading(
@@ -4835,6 +4859,13 @@ class Site:
         )
 
     # -- /people -------------------------------------------------------------------------------------------
+    def _directory(self) -> people.Report:
+        """Who the record names, each with the birthday their facts decide (RFC 0053), but on an exported
+        site, which says none of them."""
+        found = people.directory(self.lb)
+        if self.static:
+            return found
+        return facts.with_birthdays(found, facts.birthdays(questions_page.everyone(self), self.tiers))
 
     def page_people(self, params: Mapping[str, str] | None = None) -> str:
         """The People door (RFC 0047 §4.3, `door_people`): everyone by closeness, each person a thread,

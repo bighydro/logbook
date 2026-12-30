@@ -55,7 +55,7 @@ As a JSON Schema:
 
 ## Readers
 
-`logbook people facts` and `logbook people questions` (`logbook.contrib.facts`). The crossing (`logbook.core.crossing`) leaves the kind home by rule 7, and so do the shared day (`logbook.core.share`), the dream's material (`logbook.contrib.dream`) and the exported pages; a day package names the line and never its payload. `serve mcp`, the owner's own door for an agent on the same machine, answers with it within its ceiling, as it does with every line. The person page and the Library's People door do not read it yet: they show `extra.birthday` as before.
+`logbook people facts` and `logbook people questions` (`logbook.contrib.facts`). The crossing (`logbook.core.crossing`) leaves the kind home by rule 7, and so do the shared day (`logbook.core.share`), the dream's material (`logbook.contrib.dream`) and the exported pages; a day package names the line and never its payload. `serve mcp`, the owner's own door for an agent on the same machine, answers with it within its ceiling, as it does with every line. The Library shows it on a person's page, never on an exported site, and asks the day's questions at `/people/questions` (`logbook.contrib.questions_page`); a birthday a fact decides goes before one a resolution line carries (`extra.birthday`), wherever the Library shows a birthday.
 
 ## Example (synthetic)
 

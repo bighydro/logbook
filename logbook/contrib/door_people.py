@@ -13,7 +13,8 @@ is the whole thread on its own page: the person's page's rows of facts (the days
 last real contact, the drift) with their evidence, the days together as a strip over the years and
 counted by year, every moment the card leaves out, the promises and the coming anniversaries as the
 person's page listed them, what was said (the words only when asked, `?said=1`, as an
-org's money is), the places shared, and in pencil what a model drafted about them. The review queue
+org's money is), what is known of them with where it comes from (`questions_page.known`, RFC 0053; never on
+an exported site), the places shared, and in pencil what a model drafted about them. The review queue
 of `people review` stays at the foot of `/people`, exactly as it was.
 
 **Closeness** is the order and nothing else (RFC 0047 §4.3): the people the owner lives with first,
@@ -222,9 +223,22 @@ def everyone(site: Site) -> person_page.Everyone | None:
     (`Site.shared`, the same key the person pages used); through the page's gate when it has one: the
     people read through it, the contacts and the promises of the lines it reads alone."""
     if site.tiers is None:
-        return site.shared(("everyone",), lambda: person_page.everyone(site.lb, site.airports))
+        return site.shared(
+            ("everyone",), lambda: _with_facts(site, person_page.everyone(site.lb, site.airports))
+        )
     tiers = tuple(int(t) for t in site.tiers)
-    return site.shared(("everyone", tiers), lambda: _gated(site, tiers))
+    return site.shared(("everyone", tiers), lambda: _with_facts(site, _gated(site, tiers)))
+
+
+def _with_facts(site: Site, found: person_page.Everyone | None) -> person_page.Everyone | None:
+    """`found` with the birthdays the people's facts decide (RFC 0053), but on an exported site, where what
+    is known of a person never goes."""
+    if found is None or site.static:
+        return found
+    from . import facts, questions_page
+
+    days = facts.birthdays(questions_page.everyone(site), site.tiers)
+    return found._replace(report=facts.with_birthdays(found.report, days))
 
 
 def _gated(site: Site, tiers: tuple[int, ...]) -> person_page.Everyone | None:
@@ -1038,6 +1052,9 @@ def page(site: Site, params: Mapping[str, str]) -> str:
         parts.append(_card(site, found, selected, params.get("at") or None))
         parts.append("</div>\n")
         parts.append(_this_week_html(site, found))
+        from . import questions_page  # it reads this module: imported here, never at its import
+
+        parts.append(questions_page.invitation(site))
         parts.append(_everyone_else(site, rest, year, int(listed)))
         parts.append(_shelf(site, found))
     if not site.static and day_rhythm.reads_up_to(REVIEW_TIER, site.tiers):
@@ -1238,11 +1255,12 @@ def _pills(site: Site, t: Thread, first: str = "") -> str:
     return f'<p class="pills">{first}{years}{shared}</p>\n'
 
 
-def _known_by(p: people.Person) -> str:
+def _known_by(p: people.Person, told: bool = False) -> str:
     """How the record knows them: the addresses its resolution lines bind to them, and the birthday one
-    carries; at the foot of the whole thread, set small."""
+    carries unless what is known of them (`questions_page.known`, `told`) says it; at the foot of the whole
+    thread, set small."""
     rows = [(REF_WORDS.get(kind, kind), str(value)) for kind, value in p.refs if kind in REF_WORDS]
-    if p.birthday:
+    if p.birthday and not told:
         rows.append(("Birthday", date_words(p.birthday) if len(p.birthday) == 10 else p.birthday.lstrip("-")))
     if not rows:
         return ""
@@ -1578,10 +1596,11 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     near = near_of(site, found, entity)
     p = near.person
     t = thread(site, found, near, RECENT, words=True)
-    from . import stories_page, together  # they read this module: imported here, never at its import
+    from . import questions_page, stories_page, together  # they read this module: never at its import
 
     shared = together.places_of(site, p.entity)  # no line read: the people are read already
     told = stories_page.section(site, p.entity)
+    known = questions_page.known(site, p.entity)
     at = params.get("at") or None
     out = [
         '<div class="door-people one">\n',
@@ -1592,6 +1611,7 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
         _pills(site, t),
         _book_link(site, p.entity),
         _facts(site, found, t),
+        known,
         told,
         _strip(site, p, _years(site, t)),
         together.sections(site, shared),
@@ -1623,11 +1643,15 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     else:
         out.append('<p class="empty">None yet: a day together somewhere puts it here.</p>\n')
     out.append("</section>\n")
-    out.append(_known_by(p))
+    out.append(_known_by(p, "<dt>Birthday</dt>" in known))
     out.append("</div>\n</div>\n")
     out.append("</div>\n")
     return doors.page(
-        site, doors.PEOPLE, p.name, "".join(out), style_=STYLE + (stories_page.PERSON_STYLE if told else "")
+        site,
+        doors.PEOPLE,
+        p.name,
+        "".join(out),
+        style_=STYLE + (stories_page.PERSON_STYLE if told else "") + (questions_page.STYLE if known else ""),
     )
 
 
