@@ -554,6 +554,18 @@ def _folds(
     reads the same as every line (`kept.read_on`: no retraction or resolution since, which change who is
     who); a kind with a line since that supersedes another, or into an earlier month, is read again
     from its every line (`kept.unread`). The second are few, and read each time."""
+    with kept.alone(kept.path(lb, KEPT_FILE)):
+        return _read_folds(lb, idx, retracted, identities, owner)
+
+
+def _read_folds(
+    lb: Logbook,
+    idx: Index,
+    retracted: frozenset[str],
+    identities: Mapping[Ref, Identity],
+    owner: present.Owner,
+) -> list[dict[Ref, Observed]]:
+    """`_folds`, in this process's turn."""
     days = day_start.of(lb.meta)  # a line's day under the record's day_start (RFC 0036)
     prefix = os.environ.get(DIAL_PREFIX_ENV, "").strip()
     path = kept.path(lb, KEPT_FILE)

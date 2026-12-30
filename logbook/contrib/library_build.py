@@ -1289,9 +1289,10 @@ class _Renderer:
     def __enter__(self) -> _Renderer:
         if self.apart:
             voice = self.site.voice
+            context = multiprocessing.get_context("spawn")
             self.pool = concurrent.futures.ProcessPoolExecutor(
                 self.workers,
-                mp_context=multiprocessing.get_context("spawn"),
+                mp_context=context,
                 initializer=_start_worker,
                 initargs=(
                     str(self.site.lb.root),
@@ -1301,6 +1302,7 @@ class _Renderer:
                     self.site.airports,
                     None if voice is None else (voice.hear is not None, voice.missing),
                     f"{store.COMMAND} (a Library build worker)",
+                    {name: context.Lock() for name in kept.BY_ONE},
                 ),
             )
         return self
@@ -1407,16 +1409,20 @@ def _start_worker(
     airports: Airports | None = None,
     voice: tuple[bool, str | None] | None = None,
     command: str | None = None,
+    turns: Mapping[str, contextlib.AbstractContextManager[Any]] | None = None,
 ) -> None:
     """A build worker's site: the record at `root`, on the clock as the build began, through its gate,
     with the server's airports table and its voice as a page shows it (`voice`: whether a Day hears a
     recording, and why not; a page never hears one, so the worker's form only says it can). `command`
-    is what its locks name (`store.COMMAND`): the command that started the build, as a worker of it."""
+    is what its locks name (`store.COMMAND`): the command that started the build, as a worker of it.
+    `turns` are the locks the build's workers share, so one of them reads what they all
+    need (`kept.alone`)."""
     global _WORKER_SITE
     from . import serve
 
     if command:
         store.COMMAND = command
+    kept.take_turns(turns or {})
 
     at = datetime.fromisoformat(now)
     heard = None if voice is None else serve.Voice(_never_heard if voice[0] else None, voice[1])

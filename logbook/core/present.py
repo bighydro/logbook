@@ -82,7 +82,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from . import attribution, machine, policy, speakers
@@ -793,38 +793,35 @@ def _resolve(ref: Ref, identities: Mapping[Ref, Identity]) -> tuple[str | None, 
 def _by_name(name: str, identities: Mapping[Ref, Identity]) -> tuple[str | None, str | None]:
     """The person whose label is `name` (case aside), else the one person whose label's first
     word is `name`'s first word; None when none or several."""
-    wanted = " ".join(name.split()).casefold()
-    labels = _labels(identities)
     person, label = _by_label(name, identities)
     if person is not None:
         return person, label
-    first = wanted.split(" ")[0]
-    loose = {entity: label for entity, label in labels.items() if label.split()[0].casefold() == first}
-    if len(loose) == 1:
-        return next(iter(loose.items()))
-    return None, None
+    first = " ".join(name.split()).casefold().split(" ")[0]
+    return _names(identities).first.get(first) or (None, None)
 
 
 def _by_label(name: str, identities: Mapping[Ref, Identity]) -> tuple[str | None, str | None]:
     """The one person whose label is exactly `name`, case and spacing aside; None when none or
     several. Never a first name alone: the rule for a name nobody wrote at the stay (a face)."""
-    wanted = " ".join(name.split()).casefold()
-    exact = {
-        entity: label
-        for entity, label in _labels(identities).items()
-        if " ".join(label.split()).casefold() == wanted
-    }
-    if len(exact) == 1:
-        return next(iter(exact.items()))
-    return None, None
+    return _names(identities).whole.get(" ".join(name.split()).casefold()) or (None, None)
 
 
-def _labels(identities: Mapping[Ref, Identity]) -> dict[str, str]:
-    """entity → the first label a resolution gives it, for every person the record resolves. Made
-    once for the identities a reader asks with (`_LAST`): a reader of a year asks once per name a
-    transcript or a note speaks, all of them of the one table. The caller never changes it, and
-    nothing changes an identities table once `resolve.identities_from` has made it (the cache knows
-    a table by itself and its size)."""
+class _Names(NamedTuple):
+    """The labels of every person the record resolves, by how a name is looked up: `whole` by the
+    whole label, `first` by its first word (case and spacing aside) → the person and the label as
+    written, or None where several people share it."""
+
+    whole: dict[str, tuple[str, str] | None]
+    first: dict[str, tuple[str, str] | None]
+
+
+def _names(identities: Mapping[Ref, Identity]) -> _Names:
+    """The names of an identities table, each person under the first label a resolution gives them.
+    Made once for the identities a reader asks with (`_LAST`): a reader of the whole record asks
+    once per name a photo, a transcript or a note carries, all of them of the one table, and must
+    not go through every person each time. The caller never changes it, and nothing changes an
+    identities table once `resolve.identities_from` has made it (the cache knows a table by itself
+    and its size)."""
     global _LAST
     last = _LAST
     if last is not None and last[0] is identities and last[1] == len(identities):
@@ -833,13 +830,21 @@ def _labels(identities: Mapping[Ref, Identity]) -> dict[str, str]:
     for who in identities.values():
         if who.entity and who.label and who.type in PERSON_TYPES:
             labels.setdefault(who.entity, who.label)
-    _LAST = (identities, len(identities), labels)
-    return labels
+    names = _Names({}, {})
+    for entity, label in labels.items():
+        words = label.split()
+        if not words:
+            continue
+        whole, first = " ".join(words).casefold(), words[0].casefold()
+        names.whole[whole] = None if whole in names.whole else (entity, label)
+        names.first[first] = None if first in names.first else (entity, label)
+    _LAST = (identities, len(identities), names)
+    return names
 
 
-# the identities `_labels` read last, their size, and the labels: held, so the identities cannot go and
+# the identities `_names` read last, their size, and the names: held, so the identities cannot go and
 # another table take their place under the same id; one table at a time
-_LAST: tuple[Mapping[Ref, Identity], int, dict[str, str]] | None = None
+_LAST: tuple[Mapping[Ref, Identity], int, _Names] | None = None
 
 
 # The lookups other readers of people share (`people`, `keepers`): a ref to the person it resolves to,

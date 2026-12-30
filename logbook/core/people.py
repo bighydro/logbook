@@ -933,12 +933,13 @@ def _kept_reading(lb: Logbook, whole: tuple[str, str], name: str, airports: Airp
         at = (str(path), stamp, whole, *idx.indexed())
     if path is not None and (mine := _HELD.get(name)) is not None and mine[0] == at:
         return mine[1]  # read already in this process, at this head: the readers only read it
-    held = kept.load(path)
-    found = None if held is None else _forward(lb, held, whole, stamp, airports)
-    if found is None:
-        found = _whole(lb, whole, stamp, airports)
-    report, memo = found
-    kept.save(path, memo)  # one that cannot be written: the whole record is read next time
+    with kept.alone(path):
+        held = kept.load(path)
+        found = None if held is None else _forward(lb, held, whole, stamp, airports)
+        if found is None:
+            found = _whole(lb, whole, stamp, airports)
+        report, memo = found
+        kept.save(path, memo)  # one that cannot be written: the whole record is read next time
     if path is not None:
         _HELD[name] = (at, report)
     return report
