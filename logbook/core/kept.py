@@ -26,7 +26,8 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -175,6 +176,36 @@ def save(at: Path | None, data: Mapping[str, Any]) -> None:
     except OSError:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
+
+
+# The whole-record readings every person's page waits for, by the file each is kept in: minutes each on a
+# large record. The processes of one Library build take turns at each (`alone`).
+BY_ONE = (
+    "people-whole.json",
+    "people-to-end.json",
+    "contacts-whole.json",
+    "contacts-to-end.json",
+    "promises-whole.json",
+    "people-observed.json",
+)
+_TURNS: dict[str, AbstractContextManager[Any]] = {}  # in a build's worker: a lock for each of `BY_ONE`
+
+
+def take_turns(turns: Mapping[str, AbstractContextManager[Any]]) -> None:
+    """From here on this process takes turns with the others that hold the same locks (`alone`)."""
+    _TURNS.clear()
+    _TURNS.update(turns)
+
+
+@contextlib.contextmanager
+def alone(at: Path | None) -> Iterator[None]:
+    """Around loading, reading on and saving the kept reading at `at`: in a build's worker (`take_turns`)
+    one process at a time, so when who is who changed one of them reads the whole record and the others
+    wait for what it keeps, instead of each reading every line. Anywhere else, and for a reading that is
+    not kept on the disk (the others could not load it), it waits for nobody."""
+    turn = None if at is None or at in _IN_MEMORY else _TURNS.get(at.name)
+    with turn if turn is not None else contextlib.nullcontext():
+        yield
 
 
 def read_on(idx: Index, held: Mapping[str, Any], files: Mapping[str, str], overlay: Iterable[str]) -> bool:

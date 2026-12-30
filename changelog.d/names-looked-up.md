@@ -1,0 +1,2 @@
+- **People, person pages and promises read a large record faster.** A name written on a photo, in a note or in a transcript is now looked up, instead of being compared with every person the record knows each time. Who is found stays the same.
+- **After a change to who is who, a Library build reads the whole record once for its person pages.** Its workers take turns: one reads, the others load what it kept. Before, each of them read every message, call and photo again at the same time.

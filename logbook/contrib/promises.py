@@ -1554,6 +1554,12 @@ def _kept(lb: Logbook) -> Report:
     the lines appended are read, a backfilled day's among them. The proposals are kept without what
     closed them; the task lines and the signed days that close them are read again every time. The
     result is `extract`'s, proposal for proposal (`tests/test_promises_kept.py`)."""
+    with kept.alone(kept.path(lb, KEPT_FILE)):
+        return _read_kept(lb)
+
+
+def _read_kept(lb: Logbook) -> Report:
+    """`_kept`, in this process's turn."""
     at = kept.path(lb, KEPT_FILE)
     stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__))
     held = kept.load(at)

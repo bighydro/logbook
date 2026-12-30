@@ -197,6 +197,12 @@ def _kept(lb: Logbook, report: people.Report, name: str = KEPT_FILE) -> dict[str
     order the reading met them. A line correcting one of a kind, or one of it in a month file before the
     settled one (a backfill), reads that kind again; a resolution or retraction appended, every kind.
     `tests/test_contacts_kept.py`."""
+    with kept.alone(kept.path(lb, name)):
+        return _read_kept(lb, report, name)
+
+
+def _read_kept(lb: Logbook, report: people.Report, name: str) -> dict[str, Contact]:
+    """`_kept`, in this process's turn."""
     at = kept.path(lb, name)
     stamp = kept.stamp(lb, str(KEPT_VERSION), kept.code_digest(__file__), report.first)
     held = kept.load(at)
