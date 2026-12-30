@@ -247,7 +247,7 @@ def test_every_new_part_is_a_segment_with_evidence_and_the_day_json_carries_it(
     assert code == 0, err
     (line,) = _drafts(lb)
     p = line["payload"]
-    assert p["extra"]["prompt"] == "dream-day/4" and drafts.validate(p) == []
+    assert p["extra"]["prompt"] == "dream-day/5" and drafts.validate(p) == []
     assert p["extra"]["parts"] == [
         "story",
         "story",

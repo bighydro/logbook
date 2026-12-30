@@ -125,6 +125,11 @@ class Faces:
             and (admit is None or admit(line))
             and (through is None or int(line["seq"]) <= through)
         ]
+        return cls.among(standing)
+
+    @classmethod
+    def among(cls, standing: Iterable[Line]) -> Faces:
+        """From the faces lines standing among lines a reader holds already, any other kind passed by."""
         return cls(
             {
                 (one.library, asset, one.tier): people

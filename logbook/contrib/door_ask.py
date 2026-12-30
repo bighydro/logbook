@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode
 
 from ..core import day as day_reader
-from ..core import figures, people, reading, search
+from ..core import drafts, figures, people, reading, search
 from . import day_rhythm, doors, search_page
 
 if TYPE_CHECKING:  # the Site passes itself; serve imports this module, never the other way at import
@@ -263,8 +263,9 @@ def _facts(text: str, standing: str, page: int, last: int, more: bool) -> str:
 
 
 def _owner_first(hits: Sequence[search.Hit]) -> list[search.Hit]:
-    """A day's hits, the owner's own words (`OWN`) first, each part in the day's time order."""
-    return sorted(hits, key=lambda hit: str(hit.line["kind"]) not in OWN)
+    """A day's hits, the owner's own words (`OWN`, never a machine's note) first, each part in the day's
+    time order."""
+    return sorted(hits, key=lambda hit: str(hit.line["kind"]) not in OWN or drafts.is_pencil(hit.line))
 
 
 # -- a moment ---------------------------------------------------------------------------------------------

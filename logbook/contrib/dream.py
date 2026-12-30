@@ -97,7 +97,9 @@ from ..core import day as day_reader
 from ..core import (
     day_start,
     drafts,
+    faces,
     goals,
+    keepers,
     machine,
     notes,
     policy,
@@ -123,14 +125,15 @@ from ..core.index import Index
 from ..core.reading import Reading
 from ..core.resolve import Ref
 from ..core.store import HeadMoved, Logbook, now_utc, retractions
-from . import entities, model_client, questions
+from . import entities, model_client, photo_moments, questions
 from .model_client import Endpoint, Transport
 from .promises import chat_ref
 
 PROMPT_FILE = Path(__file__).with_name("dream-prompt.md")
 # kept under `extra.prompt`, so a draft says which prompt wrote it; 2 added the events, 3 rule 5 (agents),
-# 4 the goodnight story, the lenses, learned, decided, the ideas, the photo, the links and one question
-PROMPT_NAME = "dream-day/4"
+# 4 the goodnight story, the lenses, learned, decided, the ideas, the photo, the links and one question,
+# 5 rule 8 (what is in the photos)
+PROMPT_NAME = "dream-day/5"
 UNSUPPORTED_SHARE = 0.30  # more than this share of segments unsupported: refused, nothing written
 TEXT_CHARS = 400  # a message's text in the material, at most
 NOTE_CHARS = 1500  # a note's text in the material, at most
@@ -153,6 +156,7 @@ LINKS_KEPT = 4  # the links a draft proposes, at most
 DRIVE = "drive"  # the source of Google Drive's events: one line per file per hour, thousands on a busy day
 DRIVE_GIVEN = 12  # of a stretch's Drive events the first given by title, the rest only counted
 PHOTOS_GIVEN = 12  # the photos of the day the material lists, own camera first, starred first
+MOMENTS_GIVEN = 40  # the photo moments of a day the material gives, the ones of most photos kept
 NAMED_GIVEN = 40  # the named ideas and orgs the material lists, each kind, by name
 # why a segment of the answer was dropped, the keys of `extra.dropped_segments`
 DROP_STORY = "story beyond six sentences"
@@ -406,7 +410,11 @@ def material(lb: Logbook, day: str, found: policy.Ceiling, airports: Airports | 
         canonical=known.canonical(lb),
         identities=identities,
         withheld=known.withheld,
-        compared={str(line["id"]): int(line["seq"]) for line in on_day if not kept(line, dreamed)},
+        compared={
+            str(line["id"]): int(line["seq"])
+            for line in on_day
+            if not kept(line, dreamed) and not photo_moments.is_moment(line)
+        },
     )
     made.data = _data(data, on_day, names, made, found.max_tier)
     made.tier = max(made.tier, known.tier_in(made.data))
@@ -571,7 +579,7 @@ def _texts(lines: Iterable[Line]) -> list[str]:
     out = []
     for line in lines:
         payload = line.get("payload") or {}
-        if machine.is_machine(payload):
+        if machine.is_machine(payload) or photo_moments.is_moment(line):
             continue
         for key in ("text", "title", "subject"):
             value = payload.get(key)
@@ -622,6 +630,9 @@ def _data(
         "commitments": _commitments(on_day, names, made),
         "photos": _photos(on_day, made),
     }
+    seen = _moments(on_day, data["timeline"], made)
+    if seen:
+        out["moments"] = seen
     if unplaced_drive:
         out["unplaced_drive"] = {"count": unplaced_drive}
     named = sorted(made.people.items(), key=lambda p: (p[1], p[0]))
@@ -862,15 +873,20 @@ def _sender_ref(payload: Mapping[str, Any]) -> Ref | None:
 def _photos(on_day: Sequence[Line], made: Material) -> list[dict[str, Any]]:
     """The day's photos the photo of the day may be (RFC 0043 §12), the owner's own camera first, then
     the starred, then by time, at most `PHOTOS_GIVEN`: each its reference, the clock, where it came
-    from (`provenance`, RFC 0002) and whether the owner starred it already."""
+    from (`provenance`, RFC 0002) and whether the owner starred it already. Where a machine said what is
+    in the photo moments (`photo_moments`), one photo of each comes before the rest, with it (`seen`), so
+    the photo of the day is chosen from the whole day and by what it shows."""
     stars = starred.standing(on_day)
     found = [line for line in on_day if line.get("kind") == "photo"]
+    moments = photo_moments.standing(on_day)
+    looked = {i: photo_moments.said(x)[0] for x in moments for i in photo_moments.looked_of(x)[:1]}
 
-    def order(line: Line) -> tuple[bool, bool, str, int]:
+    def order(line: Line) -> tuple[bool, bool, bool, str, int]:
         payload = line.get("payload") or {}
         return (
             payload.get("provenance") != "camera",
             str(line["id"]) not in stars,
+            str(line["id"]) not in looked,
             str(line["at"]),
             int(line["seq"]),
         )
@@ -889,9 +905,67 @@ def _photos(on_day: Sequence[Line], made: Material) -> list[dict[str, Any]]:
                 "at": at.strftime("%H:%M"),
                 "provenance": payload.get("provenance") or "other",
                 "starred": str(line["id"]) in stars,
+                **({"seen": looked[str(line["id"])]} if str(line["id"]) in looked else {}),
             }
         )
     return out
+
+
+def _moments(
+    on_day: Sequence[Line], timeline: Sequence[Mapping[str, Any]], made: Material
+) -> list[dict[str, Any]]:
+    """What a machine saw in the day's photos, a moment each (`photo_moments`), with what the record says
+    of it now: the clock, how many photos, where the owner was (the stay or move it lies in) and which
+    canonical people the library's faces are, the ones the entry's tiers name. In time order; of more than
+    `MOMENTS_GIVEN`, the ones of most photos. Empty for a day nobody described."""
+    found = photo_moments.standing(on_day)
+    if len(found) > MOMENTS_GIVEN:
+        most = sorted(found, key=lambda x: (-photo_moments.count_of(x), str(x["at"])))[:MOMENTS_GIVEN]
+        found = [x for x in found if x in most]
+    by_id = {str(line["id"]): line for line in on_day if line.get("kind") == faces.PHOTO_KIND}
+    now = faces.Faces.among(on_day)
+    out = []
+    for line in found:
+        at = stays.instant(line.get("at"))
+        ref = made.ref_of(str(line["id"]))
+        if at is None or ref is None:
+            continue
+        text, things, words = photo_moments.said(line)
+        people = {
+            made.canonical[who]
+            for i in photo_moments.photos_of(line)
+            if i in by_id
+            for person, _name in keepers.on_photo(now.on(by_id[i]), made.identities)
+            if (who := made.person(person)) is not None
+        }
+        item: dict[str, Any] = {
+            "ref": [ref],
+            "at": at.astimezone(made.zone).strftime("%H:%M"),
+            "photos": photo_moments.count_of(line),
+            "seen": text,
+        }
+        if things:
+            item["things"] = things
+        if words:
+            item["words"] = words
+        if people:
+            item["people"] = sorted(people)
+        where = _where_at(timeline, at)
+        if where is not None:
+            item["where"] = where
+        out.append(item)
+    return out
+
+
+def _where_at(timeline: Sequence[Mapping[str, Any]], at: datetime) -> str | None:
+    """The name of the stay an instant lies in, else None: a move or a gap is nowhere."""
+    for entry in timeline:
+        if entry.get("kind") != stays.STAY:
+            continue
+        start, end = stays.instant(entry.get("start")), stays.instant(entry.get("end"))
+        if start is not None and end is not None and start <= at <= end:
+            return entry.get("where")
+    return None
 
 
 def _notes(on_day: Sequence[Line], made: Material) -> list[dict[str, Any]]:
@@ -901,7 +975,9 @@ def _notes(on_day: Sequence[Line], made: Material) -> list[dict[str, Any]]:
             "text": _clip(str((line.get("payload") or {}).get("text") or ""), NOTE_CHARS),
         }
         for line in on_day
-        if line.get("kind") == "note" and (line.get("payload") or {}).get("text")
+        if line.get("kind") == "note"
+        and (line.get("payload") or {}).get("text")
+        and not photo_moments.is_moment(line)
     ]
 
 

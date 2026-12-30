@@ -1,4 +1,9 @@
-# Describing keepers
+# Describing keepers and moments
+
+A keeper is one photo you marked; a [moment](#moments) is the photos you took together, whether you marked
+one or not.
+
+## Keepers
 
 `logbook derive descriptions keepers [--since YYYY-MM-DD] [--limit N] [--photos DIR ...] [--model NAME] [--fetch-model]
 [--dry-run] [--json]` has a local vision model look at each photo you marked a keeper (RFC 0024) and write
@@ -119,7 +124,54 @@ socket is opened while a run is under way.
 ## What it does not do
 
 - It does not pick keepers (RFC 0024 rule 1: a keeper is your act). It describes the ones you marked.
-- It does not describe every photo. The library has thousands; the keepers are the ones worth words.
+- `keepers` does not describe every photo; `moments` covers them all, a few looks for each moment.
 - It does not caption with people or places, as above.
-- It does not read the description back into the Day, the trip or the year pages yet; `show` and `search`
-  do.
+- It does not read a keeper's description back into the Day, the trip or the year pages yet; `show` and
+  `search` do. A moment's note is on the Day under the stay it was taken in, and in the dream.
+
+## Moments
+
+`logbook derive descriptions moments [--since DAY] [--until DAY] [--limit N] [--photos DIR ...] [--model NAME]
+[--fetch-model] [--dry-run] [--json]` does the same for all your photos. It takes every day there are any,
+newest first, puts the photos taken together into one moment, looks at up to three of each, and writes one
+derived note for the moment: what is in it, the visible things, and the words it could read on a sign, a
+menu or a poster.
+
+```bash
+logbook derive descriptions moments --dry-run            # how many photos, moments and looks; nothing written, no engine
+logbook derive descriptions moments --limit 50           # the newest fifty; the next run goes on
+logbook derive descriptions moments                      # every day of the record
+logbook derive descriptions moments --since 2026-06-01   # what the nightly run needs
+```
+
+A **moment** is a run of photos of one day with no pause over 200 seconds and no step over 150 metres (in
+the air only the pause counts). Every photo of yours is in exactly one; the same photo from two libraries
+counts once; videos, screenshots, received and hidden files are in none. Up to three photos are looked at:
+one of each view, where the plate and, seconds later, the people around the table are two views, and a
+favourite always among them.
+
+```json
+{"at":"2026-06-10T07:00:00Z","end":null,"tz":"Europe/Oslo","source":"photo-moment","kind":"note","tier":2,
+ "payload":{"schema":"note/v1","raw_id":"01a0f6a2-068b-7572-94ea-f492e749c3d6:moment:5d41402abc4b2a76",
+  "text":"3 photos, as a machine saw them: Two cups of coffee and a cinnamon bun on a tray. Two people at a table.\nVisible: coffee, bun, table\nWords: KAFFE",
+  "extra":{"derived":true,"engine":"mlx-vlm","model":"mlx-community/Qwen2-VL-2B-Instruct-4bit","prompt":"photo-moment/1",
+   "moment":{"photos":["01a0f6a2-…","01a0f6a3-…","01a0f6a4-…"],"count":3,"looked":["01a0f6a3-…","01a0f6a4-…"],"until":"2026-06-10T07:00:07Z"},
+   "seen":["Two cups of coffee and a cinnamon bun on a tray.","Two people at a table."],
+   "things":["coffee","bun","table"],"words":["KAFFE"]}}}
+```
+
+- **Who, where and what was going on are not in the line.** The model is told none of it, as above, and a
+  reader joins them from the record when it reads: the faces your library knows now, the stay the moment
+  lies in. A face you name next year is on a moment described today. [The dream](dream.md) reads the moments
+  so.
+- **Words are only words.** What a sign says is kept as read, never as a claim of where you were. Anything
+  that looks like an account, a card, a phone number, a mail or a web address is dropped, and so is a phrase
+  with the name of a face on the photos.
+- **Only what is new or changed runs again.** A moment is looked at once. When a photo that synced late joins
+  it, it is looked at again and the new note supersedes the old. A note you retract stays away.
+- **Nothing is dreamed again because of it.** The notes are left out of what the catch-up compares.
+- **A long run is in nobody's way.** Each moment is written by itself, no lock is held while the model looks,
+  a stopped run keeps what it did and the next goes on. The record is read a month at a time.
+- **The pixels must be here**: the photo's own file in the record's store, its preview (`logbook import
+  attachments immich-previews`), or a file under a `--photos` folder. The rest is counted and left for later.
+- **It is not a judgement.** A moment with forty photos is not worth more than one with none.
