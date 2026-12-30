@@ -83,6 +83,62 @@ def test_the_year_of_first_times_and_the_furthest_point(table: typical_year.Tabl
     )
 
 
+def _days(at: tuple[float, float], *days: str) -> Points:
+    return [(d, *at, "photo") for d in days]
+
+
+def _with(*more: Points) -> typical_year.Table:
+    """Kari's days with these over them: a later point of one day replaces the earlier."""
+    return typical_year.table(sorted({p[0]: p for part in (kari(), *more) for p in part}.values()))
+
+
+def test_a_thin_year_among_full_ones_does_not_count() -> None:
+    thin = [(f"2018-{m:02d}-{d:02d}", *OSLO, "photo") for m in range(1, 11) for d in (5, 25)]
+    full = [
+        (f"{y}-{m:02d}-{d:02d}", *OSLO, "photo") for y in YEARS for m in range(1, 13) for d in range(1, 29)
+    ]
+    t = typical_year.table(sorted({p[0]: p for p in [*full, *kari(), *thin]}.values()))
+    assert t.years == [str(y) for y in YEARS], "20 days in ten months, beside years of 300"
+    (one,) = _texts(typical_year.every_year(t))
+    assert "Denmark and Norway" in one, "2018 has no Copenhagen because it has hardly a day"
+    alone = typical_year.table([p for p in full if p[0][8:] in ("05", "25")] + thin)
+    assert "2018" in alone.years, "where every year is that thin, it counts"
+
+
+def test_one_night_does_not_give_a_country_the_month() -> None:
+    nights = _with(*[_days(ROME, f"{y}-05-12") for y in YEARS])
+    assert not [f for f in typical_year.month_abroad(nights) if "Italy" in f.text]
+    assert typical_year.months(nights)[4]["usual"] == "home"
+    stays = _with(*[_days(ROME, f"{y}-05-11", f"{y}-05-12", f"{y}-05-13") for y in YEARS])
+    assert "May means Italy: all 7 years." in _texts(typical_year.month_abroad(stays))
+    assert typical_year.months(stays)[4]["usual"] == "Italy"
+
+
+def test_a_month_belongs_to_the_country_with_most_of_its_days() -> None:
+    lisbon = [_days(LISBON, *(f"{y}-08-{d}" for d in (20, 21, 22))) for y in YEARS]
+    t = _with(*lisbon)  # nine days of Nice in the same month, every year but 2020
+    assert _texts(typical_year.month_abroad(t)) == ["August means France: 6 of 7 years."]
+    assert typical_year.months(t)[7]["usual"] == "France"
+
+
+def test_a_few_days_do_not_make_a_month_the_northernmost() -> None:
+    base = [p for p in kari() if not (p[0][5:7] == "12" and p[0][:4] == "2019")]
+    lone = typical_year.table(sorted([*base, *_days((-33.9, 151.2), "2019-12-09", "2019-12-10")]))
+    assert _texts(typical_year.latitude(lone)) == _texts(typical_year.latitude(typical_year.table(base)))
+
+
+def test_at_a_place_of_your_own_means_there() -> None:
+    cabin = [Place("Cabin", *BERGEN, 200, "other")]
+    (said, *_rest) = _texts(typical_year.same_days(typical_year.table(kari(), cabin)))
+    assert said == "Around 23 June you are at Cabin: all 7 years."
+    spread = [
+        (d, lat + 0.15, lon, s) if (lat, lon) == BERGEN and d[:4] == "2021" else (d, lat, lon, s)
+        for d, lat, lon, s in kari()
+    ]  # one midsummer seventeen kilometres up the coast: the same spot, not the cabin
+    (said, *_rest) = _texts(typical_year.same_days(typical_year.table(spread, cabin)))
+    assert said == "Around 23 June you are near Cabin: all 7 years."
+
+
 def test_the_furthest_is_measured_from_the_nearest_of_two_homes() -> None:
     homes = [Place("Flat", *OSLO, 200, "home"), Place("House", *TOKYO, 200, "home")]
     days = {p[0]: p for p in kari() if p[1:3] == OSLO}
