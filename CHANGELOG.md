@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.8.0 — 2026-12-30
+
+### Changed
+- **People, person pages and promises read a large record faster.** A name written on a photo, in a note or
+  in a transcript is now looked up, instead of being compared with every person the record knows each time.
+  Who is found stays the same.
+- **After a change to who is who, a Library build reads the whole record once for its person pages.** Its
+  workers take turns: one reads, the others load what it kept. Before, each of them read every message, call
+  and photo again at the same time.
+
+### Added
+- `logbook derive descriptions moments`: a vision model on your own machine looks at a few photos of every
+  moment you photographed, on every day of the record, and writes one note for each: what is in it, the visible
+  things and the words it could read. It names nobody and guesses no place; who and where come from the record
+  when it is read. Only new or changed moments run again, a note you retract stays away, and `--dry-run` says
+  how much there is to do ([docs/describe.md](docs/describe.md#moments)).
+- The dream reads those moments (dream-day/5) once the `dream` entry of `policy/crossing.json` says
+  `"photo_moments": true`, and not before: the day's story can say what you ate, saw and did, and the photo
+  of the day is chosen by what it shows. Describing old photos never makes old days be dreamed again.
+- The Library asks at most five questions about people a day, at `/people/questions`: one at a time, each saying
+  what the answer opens, with Undo, and then it ends. The 06:00 close reads them ahead.
+- A person's page shows what is known of them, each with where it comes from, and a birthday you confirmed comes
+  up in This week and on the Day.
+- `/life/stories` (linked from Life): the stories people told you, as they told them, each under the time it is
+  about and with who told whom; and the same story on the page of each person in it. It reads what `logbook add
+  story` already keeps, writes nothing, and is never on an exported site ([docs/serve.md](docs/serve.md)).
+- `logbook add story FILE --about-person NAME` (once for each person, or `about_people:` in the file) says who a
+  story is about, and the story is on their page, also when it only calls them by a first name. It is a new
+  optional field of `story/v1`, `about_people`; stories without it are as they were ([RFC 0028](rfcs/0028-story-v1.md)).
+
+### Fixed
+- `people facts` and `people questions`: a fact about a person is never written below the highest tier of the
+  lines that name them, an alias joined at a higher tier included (RFC 0053).
+- The typical year is stricter: a year with hardly a day in it no longer counts beside full ones, a month
+  belongs to a country only with three days there and more than in any other, and a day somewhere near your
+  own place is "near" it, not "at" it.
+
 ## 1.7.0 — 2026-12-30
 
 ### Changed
