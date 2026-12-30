@@ -5,7 +5,10 @@ Nobody here exists: the review fixture's people (`review_people.py`)."""
 from __future__ import annotations
 
 import html
+import json
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,7 @@ from persona import utc
 from review_people import PEOPLE, jid, review_record
 
 from logbook.contrib import door_people, facts, library_build, people_ahead, questions_page, serve
+from logbook.core import store
 from logbook.core.store import Logbook
 
 KARI, OLA, PER = PEOPLE[1], PEOPLE[2], PEOPLE[3]
@@ -58,7 +62,7 @@ def get(site: serve.Site, target: str = PATH) -> str:
 
 
 def post(site: serve.Site, act: str, question: str, text: str = "") -> serve.Response:
-    return site.write(ANSWER, {"act": act, "id": question, "text": text}, "127.0.0.1", None)
+    return site.write(ANSWER, {"act": act, "id": question, "answer": text}, "127.0.0.1", None)
 
 
 def asked(page: str) -> str:
@@ -189,6 +193,32 @@ def test_every_page_of_the_round_fits_a_phone(lb: Logbook) -> None:
 def test_the_page_is_live_and_never_kept(lb: Logbook) -> None:
     assert library_build.live(PATH, "2026-06-25")
     assert site_of(lb).respond(PATH).etag is None
+
+
+def test_a_busy_record_is_said_and_the_answer_is_kept_in_the_form(lb: Logbook) -> None:
+    site = site_of(lb)
+    question, seq = asked(get(site)), lb.meta["seq"]
+    lock = lb.root.joinpath(*store.LOCK_FILE.parts)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        holder = {"pid": other.pid, "command": "logbook sync", "since": "2026-06-25T09:59:00Z"}
+        lock.write_text(json.dumps(holder), encoding="utf-8")
+        response = post(site, "say", question, "12 March")
+    finally:
+        lock.unlink(missing_ok=True)
+        other.kill()
+        other.wait()
+    page = response.body.decode("utf-8")
+    assert response.status == 409 and serve.BUSY in html.unescape(page)
+    assert "your answer" in page and "12 March" in page
+    assert lb.meta["seq"] == seq and asked(get(site)) == question
+
+
+def test_the_server_does_not_load_the_adapters_for_it() -> None:
+    code = "import sys, logbook.contrib.serve; print([m for m in sys.modules if 'contrib.adapters.' in m])"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, encoding="utf-8", check=True)
+    assert "linkedin" not in done.stdout
 
 
 def test_a_form_from_another_site_is_refused(lb: Logbook) -> None:

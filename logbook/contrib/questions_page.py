@@ -137,7 +137,7 @@ def _question(site: Site, q: facts.Question) -> str:
     label = f"Their {facts.WORDS[q.field]}" if words is None else "Something else"
     hint = escape(HINT.get(q.field, facts.WORDS[q.field]))
     own = (
-        f'<label>{label}<input type="text" name="text" maxlength="{facts.SAID_MAX}" autocomplete="off"'
+        f'<label>{label}<input type="text" name="answer" maxlength="{facts.SAID_MAX}" autocomplete="off"'
         f' placeholder="{hint}" required></label>'
     )
     return (
@@ -199,7 +199,7 @@ def write(site: Site, form: Mapping[str, str]) -> str:
     if act == LEAVE:
         facts.leave(site.lb, question_id, now)
     else:
-        text = form.get("text", "")
+        text = form.get("answer", "")
         if act == SAY and not text.strip():
             raise facts.FactError("the answer is empty")
         facts.answer(site.lb, question_id, text if act == SAY else None, now)

@@ -210,7 +210,6 @@ from . import (
     entities,
     entity_review,
     entity_status,
-    facts,
     friendship_book,
     gaps,
     held_mail,
@@ -226,7 +225,6 @@ from . import (
     phone,
     photo_library,
     places_review,
-    questions_page,
     reflect,
     relive,
     relive_cut,
@@ -412,6 +410,7 @@ BUSY = "Another command is writing to the record; nothing was written. Try again
 # the fields of the forms the owner types in, shown again in the busy answer's form; the rest kept hidden
 TYPED = {
     "text": "your reflection",
+    "answer": "your answer",
     "name": "the name",
     "names": "who was there",
     "reason": "the reason",
@@ -1914,6 +1913,8 @@ class Site:
         """The questions page's forms (`questions_page.write`): an answer, don't know or an undo, a 303 to
         the page. A question no longer of the day's round, or an answer that is none, is a 400, and
         nothing is written."""
+        from . import facts, questions_page  # the review engine's readers: loaded when a page asks
+
         if not questions_page.readable(self):
             return self._error(404, f"no page at {QUESTIONS_PATH}")
         self.current()
@@ -2521,8 +2522,11 @@ class Site:
             return self.page_cut(params)
         if path == "/people":
             return self.page_people(params)
-        if path == QUESTIONS_PATH and questions_page.readable(self):  # never on an exported site
-            return questions_page.page(self, params)
+        if path == QUESTIONS_PATH:
+            from . import questions_page
+
+            if questions_page.readable(self):  # never on an exported site
+                return questions_page.page(self, params)
         if (m := PERSON_PATH.match(path)) is not None:
             return self.page_person(unquote(m.group(1)), params)
         if (m := PERSON_JOURNEYS_PATH.match(path)) is not None:
@@ -4865,6 +4869,8 @@ class Site:
         found = people.directory(self.lb)
         if self.static:
             return found
+        from . import facts, questions_page
+
         return facts.with_birthdays(found, facts.birthdays(questions_page.everyone(self), self.tiers))
 
     def page_people(self, params: Mapping[str, str] | None = None) -> str:
