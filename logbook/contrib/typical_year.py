@@ -11,9 +11,11 @@ gathered within `SPOT_KM` of the busiest one; a spot is called by the owner's ow
 `places.json`, else `near` the city of the nearest large airport within `NEAR_KM`, else its country.
 
 **Years** are the unit, never days: photos come in bursts, so forty pictures of one weekend are one
-year's worth of evidence. A year counts when it has `YEAR_DAYS` days in `YEAR_MONTHS` months; findings
-need `MIN_YEARS` of them. A year's home is the spot with the most days in it (and the owner's home
-places), so a life with a move in it has two homes and neither is a trip.
+year's worth of evidence. A year counts when it has `YEAR_DAYS` days in `YEAR_MONTHS` months, and is not
+`THIN` beside the others: a year that is hardly there would say what is missing from it. Findings need
+`MIN_YEARS` of them. A month needs `MONTH_DAYS` days, and so does a stay that is to stand for it. A
+year's home is the spot with the most days in it (and the owner's home places), so a life with a move in
+it has two homes and neither is a trip.
 
 **A finding** is a rule of its own below: a plain function of the table of days, which returns nothing
 unless what it saw also passes a second look (`RULES`, docs/year.md). A sentence says how many years it
@@ -50,9 +52,12 @@ PATH, LINK = door_life.TYPICAL_PATH, door_life.TYPICAL_LINK
 TYPICAL = "typical"  # `logbook show year typical`
 
 SPOT_KM = 25.0  # points this close to a spot's centre are at it
+AT_KM = 5.0  # a spot is called by the owner's place this close to its centre, and `at` it only within this
 NEAR_KM = 60.0  # a spot is `near` a city whose large airport is this close
 CELL = 0.05  # degrees: points in one cell are placed together
 YEAR_DAYS, YEAR_MONTHS = 20, 7  # a year counts with days in it on this many days, in this many months
+THIN = 1 / 3  # and not with less than this share of the days its median year has
+MONTH_DAYS = 3  # a month says something about a year with this many days in it, and so does a stay in it
 MIN_YEARS = 4  # a finding rests on at least this many years
 USUAL = 0.6  # a habit holds in this share of the years that could show it
 WEEK_REACH = 7  # days either side of a date that still are `around` it
@@ -201,6 +206,9 @@ def table(
         t.homes[year] = {most} | fixed
         if len(those) >= YEAR_DAYS and len({d.day[5:7] for d in those}) >= YEAR_MONTHS:
             t.years.append(year)
+    if t.years:
+        usual = median(len(by_year[y]) for y in t.years)
+        t.years = [y for y in t.years if len(by_year[y]) >= THIN * usual]
     if t.years and t.years[-1] == days[-1].day[:4] and days[-1].day[5:] < YEAR_OVER:
         t.years.pop()
     return t
@@ -219,7 +227,7 @@ def _name(
     names: Mapping[str, str],
 ) -> str:
     own = min(((distance_km(lat, lon, p.lat, p.lon), p.name) for p in places), default=None)
-    if own is not None and own[0] <= SPOT_KM / 5:
+    if own is not None and own[0] <= AT_KM:
         return own[1]
     airport = airports.nearest(lat, lon, NEAR_KM)
     if airport is not None and airport.city:
@@ -249,20 +257,24 @@ def every_year(t: Table) -> list[Finding]:
 
 
 def month_abroad(t: Table) -> list[Finding]:
-    """A month that belongs to one country away from home. Second look: the country is at least twice as
-    likely in that month as in the other months."""
+    """A month that belongs to one country away from home: several days in it, and more than in any other
+    country abroad. Second look: that is at least twice as likely as any day there in the other months."""
     could: dict[int, set[str]] = defaultdict(set)
     there: dict[tuple[str, int], set[str]] = defaultdict(set)
+    seen: dict[tuple[str, int], set[str]] = defaultdict(set)  # with a single day too
     home = {y: t.home_country(y) for y in t.years}
-    for d in _counted(t):
-        year, month = d.day[:4], int(d.day[5:7])
+    for (year, month), those in _by_month(t).items():
         could[month].add(year)
-        if d.country and d.country not in home[year]:
-            there[(d.country, month)].add(year)
+        abroad = [d.country for d in those if d.country and d.country not in home[year]]
+        for one in set(abroad):
+            seen[(one, month)].add(year)
+        code = _most(abroad)
+        if code is not None:
+            there[(code, month)].add(year)
     found = []
     for (code, month), years in there.items():
         share = _share(years, could[month])
-        others = [_share(there.get((code, m), set()), could[m]) for m in could if m != month]
+        others = [_share(seen.get((code, m), set()), could[m]) for m in could if m != month]
         if len(years) >= MIN_YEARS and share >= USUAL and share >= 2 * mean(others or [0.0]):
             found.append((share, len(years), code, month, len(could[month])))
     out = []
@@ -312,7 +324,7 @@ def same_days(t: Table) -> list[Finding]:
     for _s, n, of, middle, spot in sorted(found, key=lambda f: (-f[0], -f[1], f[3])):
         on = date(2024, 1, 1) + timedelta(days=middle - 1)
         code = next(d.country for d in t.days if d.spot == spot)
-        text = f"Around {on.day} {MONTHS[on.month - 1]} you are {_at(t.names[spot])}: {_of(n, of)}."
+        text = f"Around {on.day} {MONTHS[on.month - 1]} you are {_at(t, spot)}: {_of(n, of)}."
         out.append(Finding("the same days", text, n, on.month, code))
     return out[:2]
 
@@ -321,8 +333,8 @@ def latitude(t: Table) -> list[Finding]:
     """The month spent furthest north and the one furthest south, on average. Second look: they are at
     least ten degrees apart, and in most years the one is north of the other."""
     per: dict[int, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for d in _counted(t):
-        per[int(d.day[5:7])][d.day[:4]].append(d.lat)
+    for (year, month), those in _by_month(t).items():
+        per[month][year] = [d.lat for d in those]
     yearly = {m: {y: mean(v) for y, v in years.items()} for m, years in per.items()}
     average = {m: mean(v.values()) for m, v in yearly.items() if len(v) >= MIN_YEARS}
     if len(average) < 6:
@@ -459,18 +471,20 @@ def findings(t: Table) -> list[Finding]:
 
 def months(t: Table) -> list[dict[str, Any]]:
     """The twelve months of the typical year: where away from home at least half the years with that month
-    have you, a country abroad or a spot in your own; else home; `None` when fewer than two years have the
-    month."""
+    have you for several days, and longer than anywhere else away, a country abroad or a spot in your own;
+    else home; `None` when fewer than two years have the month."""
     could: dict[int, set[str]] = defaultdict(set)
     there: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     home = {y: t.home_country(y) for y in t.years}
-    for d in _counted(t):
-        year, month = d.day[:4], int(d.day[5:7])
+    for (year, month), those in _by_month(t).items():
         could[month].add(year)
-        if d.country and d.country not in home[year]:
-            there[month][t.country(d.country)].add(year)
-        elif d.spot not in t.homes[year]:
-            there[month][t.names[d.spot]].add(year)
+        where = _most(
+            t.country(d.country) if d.country and d.country not in home[year] else t.names[d.spot]
+            for d in those
+            if (d.country and d.country not in home[year]) or d.spot not in t.homes[year]
+        )
+        if where is not None:
+            there[month][where].add(year)
     out = []
     for m in range(1, 13):
         n, where = max(((len(y), w) for w, y in there[m].items()), default=(0, ""))
@@ -523,6 +537,22 @@ def _counted(t: Table) -> list[Day]:
     return [d for d in t.days if d.day[:4] in counts]
 
 
+def _by_month(t: Table) -> dict[tuple[str, int], list[Day]]:
+    """The days of every month that has `MONTH_DAYS` of them, in the years that count."""
+    out: dict[tuple[str, int], list[Day]] = defaultdict(list)
+    for d in _counted(t):
+        out[(d.day[:4], int(d.day[5:7]))].append(d)
+    return {k: v for k, v in out.items() if len(v) >= MONTH_DAYS}
+
+
+def _most(names: Iterable[str]) -> str | None:
+    """The one named most, `MONTH_DAYS` times at least; None when two share the top."""
+    top = Counter(names).most_common(2)
+    if not top or top[0][1] < MONTH_DAYS or (len(top) > 1 and top[1][1] == top[0][1]):
+        return None
+    return top[0][0]
+
+
 def _known_countries(t: Table) -> set[str]:
     """The countries on two days or more: one wrong point in one photo is not a country."""
     return {c for c, n in Counter(d.country for d in t.days if d.country).items() if n >= 2}
@@ -541,8 +571,15 @@ def _of(n: int, of: int) -> str:
     return f"all {of} years" if n == of else f"{n} of {of} years"
 
 
-def _at(name: str) -> str:
-    return name if name.startswith("near ") else f"at {name}"
+def _at(t: Table, spot: int) -> str:
+    """`at` the owner's own place when every day of the spot is there; `near` it when some are further."""
+    name = t.names[spot]
+    if name.startswith("near "):
+        return name
+    those = [d for d in t.days if d.spot == spot]
+    lat, lon = mean(d.lat for d in those), mean(d.lon for d in those)
+    there = all(distance_km(d.lat, d.lon, lat, lon) <= AT_KM for d in those)
+    return f"at {name}" if there or name.startswith("one spot ") else f"near {name}"
 
 
 def _and(names: Sequence[str]) -> str:

@@ -22,11 +22,14 @@ read what the years have in common: "Around 23 June you are near Bergen: all 7 y
 track. Photos that know where they were taken are enough, so a folder of them is a first hour's
 worth: `logbook add ~/Pictures`, then `logbook show year typical`.
 
-A day is one point: the last fix of the day, else the last of your own photos with a point (never one
-somebody sent you, nor a screenshot). Points within 25 km are one spot, called by your own place in
-`places.json`, else by the city of the nearest large airport within 60 km, else by its country. A year
-counts with 20 days in 7 months, once it is over; a country counts with two days in it. Four such years
-are needed. A year's home is the spot with most of its days, so a move is two homes and not a trip.
+A day is one point: the last fix of the day, else the last of your own photos with a point (never
+one somebody sent you, nor a screenshot). Points within 25 km are one spot, called by your own place
+in `places.json` within 5 km of its centre ("near" it when some of those days were further off),
+else by the city of the nearest large airport within 60 km, else by its country. A year counts with
+20 days in 7 months, once it is over, and with at least a third of the days your usual year has, so
+a year that is hardly there does not speak for the others. Four such years are needed. A month
+counts with three days in it, a country with two. A year's home is the spot with most of its days,
+so a move is two homes and not a trip.
 
 Each finding is one rule, and says nothing unless a second look agrees:
 
@@ -34,8 +37,8 @@ Each finding is one rule, and says nothing unless a second look agrees:
 |---|---|---|
 | the same days | a spot you are at around one date, in 60 % of the years or more | two thirds of the spot's years are around that date, and luck would give it less than once in a hundred times |
 | every year | the countries in every year | at most a third of your countries |
-| latitude | your northernmost and southernmost month, on average | ten degrees apart, in most years |
-| a month abroad | a month that belongs to one country | twice as likely as in the other months |
+| latitude | your northernmost and southernmost month, on average, from years with three days or more in it | ten degrees apart, in most years |
+| a month abroad | a month that belongs to one country: three days there or more, and more than in any other country abroad | twice as likely as any day there in the other months |
 | the return | the spot away from home in most years | it stands alone at the top |
 | at home | the longest time with no day abroad | half as long again as the next, no silence over 30 days in it |
 | first times | the year with most new countries | three or more, more than any other year, the first two years left out |
