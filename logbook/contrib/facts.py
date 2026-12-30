@@ -271,9 +271,12 @@ class Person:
 
 
 def people(lb: Logbook, idx: Index) -> dict[str, Person]:
-    """Every person the record names, never the owner, with the facts that stand of them."""
+    """Every person the record names, never the owner, with the facts that stand of them. A person's tier is
+    the highest of every line that names them, an alias on the way included (`resolve.tiers_of`), not only
+    of the one the walk ends on: what is written of them is never below it (RFC 0053)."""
     marks = [*idx.retractions(), *idx.resolutions()]
     identities = resolve.identities_from(marks)
+    tiers = resolve.tiers_of(marks, (1, 2, 3))
     owner = present.owner_of(
         str(lb.meta["owner_id"]), lb.meta.get("owner_emails") or [], policy.owner_aliases(lb.root), identities
     )
@@ -283,7 +286,7 @@ def people(lb: Logbook, idx: Index) -> dict[str, Person]:
             continue
         person = found.setdefault(who.entity, Person(who.entity, who.label or who.entity))
         person.refs.append(ref)
-        person.tier = max(person.tier, who.tier or TIER)
+        person.tier = max(person.tier, tiers.get(ref, TIER))
     for entity, facts in facts_from([*idx.retractions(), *idx.by_kind(KIND)]).items():
         if entity in found:
             found[entity].facts = facts

@@ -93,7 +93,7 @@ def _get(site: serve.Site, path: str = stories_page.PATH) -> str:
 def _words(page: str) -> str:
     """The page's own words: no tags, no style, one space between them."""
     body = page.partition("<main")[2].partition("</main>")[0]
-    return " ".join(unescape(re.sub(r"<[^>]+>", " ", body)).split()).replace(" .", ".")
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", body)).split()).replace(" .", ".").replace(" ,", ",")
 
 
 def _section(page: str) -> str:
@@ -185,6 +185,25 @@ def test_a_first_name_or_part_of_a_word_puts_nobody_in_a_story(lb: Logbook) -> N
     site = _site(lb)
     assert "is in it" not in _words(_get(site))
     assert _section(_get(site, f"/people/{KARI_ID}")) == "", "no story, no section"
+
+
+def test_a_story_said_to_be_about_someone_is_on_their_page(lb: Logbook) -> None:
+    kari = {"ref": {"kind": "email", "value": KARI["email"]}, "name": "Kari Nordmann"}
+    words = "Kari rowed us home, Kari Nordmann of all people."
+    lb.append_many([_told(words, OLA["email"], INES, "2012", about_people=[kari])])
+    site = _site(lb)
+    said = _words(_get(site))
+    assert "It is about Kari Nordmann." in said and "is in it" not in said, "said once"
+    assert "Kari rowed us home" in _section(_get(site, f"/people/{KARI_ID}"))
+
+
+def test_a_story_may_be_about_its_teller_you_and_someone_with_no_name(lb: Logbook) -> None:
+    refs = [OLA["email"], INES, "unknown@example.org"]
+    about = [{"ref": {"kind": "email", "value": r}} for r in refs]
+    lb.append_many([_told(FERRY, OLA["email"], INES, "2012", about_people=about)])
+    page = _get(_site(lb))
+    assert "It is about Ola Nordmann, you and someone." in _words(page)
+    assert "unknown@example.org" not in page
 
 
 def test_two_people_of_one_name_are_neither(lb: Logbook) -> None:

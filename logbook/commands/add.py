@@ -647,6 +647,13 @@ def add_arguments(sub: Subparsers) -> None:
         " 'before the war'",
     )
     s.add_argument(
+        "--about-person",
+        metavar="REF",
+        action="append",
+        default=[],
+        help="story: someone it is about, the same way as --teller; give it once for each person",
+    )
+    s.add_argument(
         "--confidence",
         choices=story.CONFIDENCES,
         help="story: how sure the teller said they were (default unstated)",
@@ -727,9 +734,10 @@ def _add(a: argparse.Namespace) -> None:
     if a.what[0] == story.KIND:
         _add_story(lb, a)
         return
-    if a.teller or a.listener or a.refers_to or a.confidence:
+    if a.teller or a.listener or a.refers_to or a.about_person or a.confidence:
         print(
-            "add: --teller, --listener, --refers-to and --confidence go with `add story <file>`",
+            "add: --teller, --listener, --refers-to, --about-person and --confidence go with"
+            " `add story <file>`",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -930,8 +938,9 @@ def _add_flight(lb: Logbook, sentence: str, airports: flights.Airports) -> None:
 
 
 def _add_story(lb: Logbook, a: argparse.Namespace) -> None:
-    """`add story <file>... --teller <ref> --listener <ref> [--refers-to …] [--confidence …] [--at …]
-    [--tier 2|3]`: one story/v1 line per file (RFC 0028), a text or Markdown file whose front
+    """`add story <file>... --teller <ref> --listener <ref> [--refers-to …]
+    [--about-person <ref>]… [--confidence …] [--at …] [--tier 2|3]`: one story/v1
+    line per file (RFC 0028), a text or Markdown file whose front
     matter may carry the same fields, or a transcript/v1 JSON whose text becomes the story and whose
     bytes go to the attachment store. Every file is read and every flag checked before anything is
     written; a file already in the record (same bytes) is said so and skipped."""
@@ -960,6 +969,7 @@ def _add_story(lb: Logbook, a: argparse.Namespace) -> None:
                     teller=a.teller,
                     listener=a.listener,
                     refers_to=a.refers_to,
+                    about_people=a.about_person,
                     confidence=a.confidence,
                     at=a.at,
                     tier=a.tier,
