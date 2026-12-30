@@ -1578,9 +1578,10 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     near = near_of(site, found, entity)
     p = near.person
     t = thread(site, found, near, RECENT, words=True)
-    from . import together  # it reads this module: imported here, never at this one's import
+    from . import stories_page, together  # they read this module: imported here, never at its import
 
     shared = together.places_of(site, p.entity)  # no line read: the people are read already
+    told = stories_page.section(site, p.entity)
     at = params.get("at") or None
     out = [
         '<div class="door-people one">\n',
@@ -1591,6 +1592,7 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
         _pills(site, t),
         _book_link(site, p.entity),
         _facts(site, found, t),
+        told,
         _strip(site, p, _years(site, t)),
         together.sections(site, shared),
         '<div class="sides">\n<div>\n<section class="part"><h2>The thread</h2>\n',
@@ -1624,7 +1626,9 @@ def page_person(site: Site, entity: str, params: Mapping[str, str]) -> str:
     out.append(_known_by(p))
     out.append("</div>\n</div>\n")
     out.append("</div>\n")
-    return doors.page(site, doors.PEOPLE, p.name, "".join(out), style_=STYLE)
+    return doors.page(
+        site, doors.PEOPLE, p.name, "".join(out), style_=STYLE + (stories_page.PERSON_STYLE if told else "")
+    )
 
 
 def _strip(site: Site, p: people.Person, years: str = "") -> str:

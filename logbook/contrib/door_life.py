@@ -70,6 +70,7 @@ MARGIN_DAYS = journeys.MARGIN_DAYS  # a window early in January reads the year b
 CANVAS_PX = 960  # the Life and the Year are drawn this wide at least: a phone scrolls them in their box
 LABEL_PX, CHAR_PX = 20, 7.4  # a label's width, estimated, to keep two from overlapping
 TYPICAL_PATH, TYPICAL_LINK = "/life/typical-year", "Your typical year"  # `typical_year`
+STORIES_PATH, STORIES_LINK = "/life/stories", "Stories"  # `stories_page`
 CHAPTERS_PATH = "/life/chapters"  # the chapters the record suggests (`life_chapters`)
 CHAPTERS_LINK = "Chapters the record suggests"
 CHAPTER_COMMAND = 'logbook chapter open "NAME" --from YYYY-MM-DD'
@@ -835,6 +836,7 @@ def page(site: Site, params: Mapping[str, str]) -> str:
     parts = [
         '<div class="door-life">\n<h1>Life</h1>\n',
         typical_link(site),
+        stories_link(site),
         _signed_html(site),
         f'<p class="voyage">{_a(site, "The voyage", "/life/voyage", cls="pill")}'
         " your whole path as one line</p>\n",
@@ -857,6 +859,14 @@ def typical_link(site: Site) -> str:
         return ""
     link = _a(site, escape(TYPICAL_LINK), TYPICAL_PATH, cls="pill")
     return f'<p class="voyage">{link} what repeats, and what surprises</p>\n'
+
+
+def stories_link(site: Site) -> str:
+    """The link to what people told (`stories_page`), where the server answers it."""
+    if site.static:
+        return ""
+    link = _a(site, escape(STORIES_LINK), STORIES_PATH, cls="pill")
+    return f'<p class="voyage">{link} what people told, and who told it</p>\n'
 
 
 def _signed_html(site: Site) -> str:
