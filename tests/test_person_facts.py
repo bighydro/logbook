@@ -418,3 +418,37 @@ def test_a_fact_crosses_only_when_its_kind_is_named(lb: Logbook) -> None:
 
     assert str(line["id"]) not in crossed(None)
     assert str(line["id"]) in crossed(facts.KIND)
+
+
+# -- the tier ------------------------------------------------------------------------------------------------
+
+
+def test_a_fact_is_never_below_the_lines_that_name_the_person(
+    lb: Logbook, cards: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """RFC 0053: Kari's profile was joined on a line above tier 2, though the line her walk ends on is her
+    address book's. Every fact about her is at the higher tier, whoever says it; Ola's stay at 2."""
+    alias = {
+        "schema": "resolution/v1",
+        "ref": {"kind": "handle", "value": "linkedin:kari-nordmann"},
+        "alias_of": {"kind": "email", "value": KARI["email"]},
+        "label": KARI["name"],
+        "method": "owner",
+    }
+    lb.append(at="2026-06-20T08:00:00Z", source="manual", kind="resolution", tier=3, payload=alias)
+    assert person(lb, KARI).tier == 3 and person(lb, OLA).tier == 2
+    run(capsys, "facts", "--from-contacts", str(cards))
+    say(lb, KARI, "met", "at the regatta", facts.OWNER)
+    with lb.index() as idx:
+        tiers = {(line["payload"]["label"], line["tier"]) for line in idx.by_kind(facts.KIND)}
+    assert tiers == {("Kari Nordmann", 3), ("Ola Nordmann", 2)}
+
+
+def test_an_answer_keeps_the_tier_of_the_lines_that_name_the_person(lb: Logbook) -> None:
+    say(lb, KARI, "city", "Oslo", facts.CONTACTS)
+    say(lb, KARI, "city", "Bergen", facts.CALENDAR)
+    line = resolution(IOS, ("handle", "linkedin:kari-nordmann"), KARI["id"], KARI["name"])
+    lb.append_many([{**line, "tier": 3}])
+    (q,) = [q for q in facts.questions(lb) if q.person.entity == KARI["id"]]
+    _q, _batch, lines = facts.answer(lb, q.id)
+    assert {x["tier"] for x in lines} == {3}
