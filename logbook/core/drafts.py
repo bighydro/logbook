@@ -458,7 +458,8 @@ class Allowed:
         return f"{found}; `dream --catch-up` dreams the day again under it"
 
 
-PENCIL_SOURCES = ("description", "mcp")  # a model's description of a photo; an agent's line through the door
+# a model's description of a photo, or of a moment of them; an agent's line through the door
+PENCIL_SOURCES = ("description", "photo-moment", "mcp")
 
 
 def is_pencil(line: Line) -> bool:

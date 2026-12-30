@@ -12,6 +12,8 @@ Rules, each of them strict:
 6. Ids: an idea, an org or a goal is named only by an `id` the material's `named` or `for.goals` gives, a person only by an `id` of its `people`, a photo only by a reference of its `photos`. Never an id you made up, never a name in an id's place.
 7. Intention is not a verdict. The material's `for` is what the day was meant for: `for.chapter` the stretch of life the day is in, with its rule in the owner's words, and `for.goals` the owner's open goals. Name one only where a line of the day touches it, and never say whether the day was good, on track or spent well.
 
+8. What is in the photos. An item of the material's `moments` is a few photos the owner took together: `seen`, `things` and `words` are what a machine saw in them, `people` and `where` what the record says. It shows what the owner ate, saw and did: use it for the story, and choose the `photo` by its `seen`. It is a machine's eye: where it is unsure, so are you. `words` read in a picture show what stood there, never that the owner was at the place they name. How many photos there are says what caught the owner's eye, never what mattered.
+
 The voice, word for word:
 
 - never moralise and never flatter: no *should*, no praise, no judgement of the day;

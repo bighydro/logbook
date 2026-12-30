@@ -4,12 +4,12 @@
 [`logbook/contrib/dream-prompt.md`](https://github.com/bighydro/logbook/blob/main/logbook/contrib/dream-prompt.md)
 in the package with the day and the language filled in, and the day's material as JSON. This page
 explains the prompt; `logbook dream day DAY --show-prompt` prints both as they go. The prompt's name,
-`dream-day/4`, is kept in every draft's `extra.prompt`, so a draft says which wording wrote it; a
+`dream-day/5`, is kept in every draft's `extra.prompt`, so a draft says which wording wrote it; a
 change to the prompt that changes what a draft holds bumps the number (`dream-day/2` added the proposed
 events, so a `dream-day/1` draft has none; `dream-day/3` added rule 5, agents; `dream-day/4` the
 goodnight story in the `day` paragraph's place, the lenses, learned, decided, the ideas, the photo of
 the day, the links, one question where there were two, rules 6 and 7, and RFC 0043 §7's voice, [the
-dream](dream.md#the-dream-learns-dream-day4)).
+dream](dream.md#the-dream-learns-dream-day4); `dream-day/5` added rule 8, what is in the photos).
 
 ## What it asks for
 
@@ -56,6 +56,11 @@ dropped and counted ([the dream](dream.md#proposed-events)).
    named only where a line touches it, and the draft never says the day was good, on track or well
    spent.
 
+8. **What is in the photos.** The material's `moments` are the photos taken together, with what a machine
+   saw in them and who and where from the record ([describing](describe.md#moments)). The story may use
+   them and the photo of the day is chosen by them; words read in a picture never say where the owner was,
+   and how many photos there are never says what mattered.
+
 Then the voice of RFC 0043 §7, word for word: never moralise and never flatter; every number one the
 material gave; an inference says so, in the sentence; at most one proposal of change beside the
 proposals to confirm; one question; the day's language; the story calm, concrete, short.
@@ -79,6 +84,8 @@ text someone else wrote, the name the record knows them by, left out when it kno
 `commitments`, `photos` (own camera first, then starred, each `ref`, `at`, `provenance`, `starred`),
 `people` (every canonical person the material names, `id` and `name`; never the owner), `for`
 (`chapter` and `goals`), `named` (the ideas and orgs the owner named, `id`, `kind`, `name`) and `lenses` (`id`, `text`),
+`moments` (what a machine saw in the day's photos, only when it was asked: `at`, `photos`, `seen`, `things`,
+`words`, `people`, `where`),
 `health` (only when tier 3 is under the ceiling) and `signed` (when and the note you wrote on
 signing). Every item carries `ref`, a reference such as `L12`; a
 reference stands for one line id of the day, and only lines of the day get one, so the model cannot

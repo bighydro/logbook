@@ -275,7 +275,7 @@ def test_a_valid_answer_writes_one_draft_with_what_it_read(
     ]
     assert p["read_count"] == len(on_day)
     assert p["language"] == "en" and "supersedes" not in p
-    assert p["extra"]["prompt"] == "dream-day/4" and p["extra"]["parts"] == [
+    assert p["extra"]["prompt"] == "dream-day/5" and p["extra"]["parts"] == [
         "story",
         "story",
         "threads",
@@ -292,18 +292,19 @@ def test_a_valid_answer_writes_one_draft_with_what_it_read(
     assert seen["url"] == "http://127.0.0.1:8080/v1/chat/completions"
 
 
-def test_dream_day_4_is_the_prompt_with_the_story_the_lenses_and_one_question() -> None:
-    """dream-day/2 added the proposed events (#278), dream-day/3 rule 5, agents are not people, and
+def test_dream_day_5_is_the_prompt_with_the_story_the_lenses_one_question_and_the_photos() -> None:
+    """dream-day/2 added the proposed events (#278), dream-day/3 rule 5, agents are not people,
     dream-day/4 the story, the lenses, learned, decided, the ideas, the photo, the links and one
-    question (RFC 0043 slice B): each changes what a draft holds, so the prompt is dream-day/4, and the
-    pages that explain it name the same one."""
+    question (RFC 0043 slice B), and dream-day/5 rule 8, what is in the photos: each changes what a draft
+    holds, so the prompt is dream-day/5, and the pages that explain it name the same one."""
     prompt = dream.PROMPT_FILE.read_text(encoding="utf-8")
-    assert dream.PROMPT_NAME == "dream-day/4"
+    assert dream.PROMPT_NAME == "dream-day/5"
     assert "- `events`:" in prompt and "\n5. Agents are not people." in prompt
+    assert "\n8. What is in the photos." in prompt
     assert "- `story`:" in prompt and "- `links`:" in prompt and "exactly one question" in prompt
     for page in ("dream-prompt.md", "dream.md"):
         text = (Path(__file__).resolve().parents[1] / "docs" / page).read_text(encoding="utf-8")
-        assert "`dream-day/4`" in text, page
+        assert "`dream-day/5`" in text, page
 
 
 def test_the_prompt_says_the_language_of_the_day(lb: Logbook, monkeypatch: pytest.MonkeyPatch, no_network):

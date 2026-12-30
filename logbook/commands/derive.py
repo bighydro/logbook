@@ -379,18 +379,25 @@ def cmd_describe(a: argparse.Namespace) -> None:
     reachable — one factual sentence and the visible things, by a local vision model, never a
     person's name, never a place (`logbook.labs.describe`); a photo already described is skipped. No
     model runs unless asked; a dry run needs no engine. Without the engine or the model the command
-    prints the install and fetch lines and exits 2."""
-    from ..labs import describe
+    prints the install and fetch lines and exits 2.
 
-    if a.source != "keepers":
-        print(f"describe: keepers can be described, not {a.source!r}", file=sys.stderr)
+    `describe moments [--since DAY] [--until DAY] ...`: the same for every photo moment of the record, a
+    few photos of each looked at and one note for each (`logbook.labs.describe_moments`)."""
+    from ..labs import describe, describe_moments
+
+    if a.source not in ("keepers", "moments"):
+        print(f"describe: keepers or moments can be described, not {a.source!r}", file=sys.stderr)
         sys.exit(2)
-    if a.since is not None:
-        try:
-            parse_day(a.since)
-        except ValueError as e:
-            print(f"describe: {e}", file=sys.stderr)
-            sys.exit(2)
+    if a.source == "keepers" and a.until is not None:
+        print("describe: --until is for moments", file=sys.stderr)
+        sys.exit(2)
+    for day in (a.since, a.until):
+        if day is not None:
+            try:
+                parse_day(day)
+            except ValueError as e:
+                print(f"describe: {e}", file=sys.stderr)
+                sys.exit(2)
     lb = Logbook.find()
     roots = describe.Roots(Path(p) for p in (a.photos or []))
     engine: describe.Engine | None = None
@@ -401,25 +408,42 @@ def cmd_describe(a: argparse.Namespace) -> None:
             print(f"describe: {e}", file=sys.stderr)
             print(describe.how_to(a.model), file=sys.stderr)
             sys.exit(2)
+
+    def told(text: str) -> None:
+        print(text, file=sys.stderr)
+
+    said: dict[str, Any]
     try:
-        report = describe.run(
-            lb,
-            engine,
-            since=a.since,
-            limit=a.limit,
-            fetch_model=bool(a.fetch_model),
-            roots=roots,
-            dry_run=bool(a.dry_run),
-            progress=lambda text: print(text, file=sys.stderr),
-        )
+        if a.source == "moments":
+            moments = describe_moments.run(
+                lb,
+                engine,
+                since=a.since,
+                until=a.until,
+                limit=a.limit,
+                fetch_model=bool(a.fetch_model),
+                roots=roots,
+                dry_run=bool(a.dry_run),
+                progress=told,
+            )
+            said, closing = moments.to_json(), describe_moments.summary(moments)
+        else:
+            report = describe.run(
+                lb,
+                engine,
+                since=a.since,
+                limit=a.limit,
+                fetch_model=bool(a.fetch_model),
+                roots=roots,
+                dry_run=bool(a.dry_run),
+                progress=told,
+            )
+            said, closing = report.to_json(), describe.summary(report)
     except describe.ModelMissing as e:
         print(f"describe: {e}", file=sys.stderr)
         print(describe.how_to(a.model), file=sys.stderr)
         sys.exit(2)
-    if a.json:
-        print(json.dumps(report.to_json(), indent=2, ensure_ascii=False))
-        return
-    print(describe.summary(report))
+    print(json.dumps(said, indent=2, ensure_ascii=False) if a.json else closing)
 
 
 def _infer_keepers(a: argparse.Namespace) -> None:
@@ -548,12 +572,17 @@ def derive_arguments(sub: Subparsers) -> None:
 
     v = verbs.add_parser(
         "descriptions",
-        help="a derived note per keeper whose photo file is reachable — one sentence and the visible"
-        " things, by a local vision model (RFC 0024, RFC 0010); nothing leaves the machine",
+        help="a derived note per keeper, or per moment of all your photos, whose photo file is reachable —"
+        " what is in it, by a local vision model (RFC 0024, RFC 0010); nothing leaves the machine",
     )
-    v.add_argument("source", metavar="what", help="what to describe: keepers")
-    v.add_argument("--since", metavar="YYYY-MM-DD", help="only keepers from this local day on")
-    v.add_argument("--limit", type=int, metavar="N", help="describe at most N photos this run")
+    v.add_argument(
+        "source",
+        metavar="what",
+        help="what to describe: keepers, or moments (the photos taken together, every day there are any)",
+    )
+    v.add_argument("--since", metavar="YYYY-MM-DD", help="only from this local day on")
+    v.add_argument("--until", metavar="YYYY-MM-DD", help="moments: only up to this local day")
+    v.add_argument("--limit", type=int, metavar="N", help="describe at most N keepers or moments this run")
     v.add_argument(
         "--photos",
         action="append",
