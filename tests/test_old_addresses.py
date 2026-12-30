@@ -426,6 +426,7 @@ AFTER_THE_TABLE = (
     "/life/voyage",
     "/life/voyage.json",
     "/life/chapters",  # the chapters the record suggests: a page of Life, never an old address
+    "/life/stories",  # what people told: a page of Life, never an old address
     "/life/typical-year",  # what the years have in common: a page of Life, never an old address
     "/people/0a1b/book",  # the friendship book: a page of its own, never an old address
     "/journeys/2022-01-03/2022-03-31/sign",  # a journey's signing page: never an old address

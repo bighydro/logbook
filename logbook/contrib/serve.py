@@ -234,6 +234,7 @@ from . import (
     shelf_promises,
     sign_run,
     spend,
+    stories_page,
     timeline_page,
     together,
     trip_page,
@@ -293,6 +294,7 @@ RECORD_PAGES = frozenset(
     | {SHELVES}  # the shelves listed, the front page before Today
     | {"/life"}  # the Life door (`door_life`)
     | {voyage.PATH, voyage.TWIN, voyage.MAP_PATH}  # the voyage, on the Life door (`voyage`)
+    | {stories_page.PATH}  # what people told (`stories_page`)
     | {typical_year.PATH}  # what the years have in common (`typical_year`)
     | {life_chapters.PATH}  # the chapters the record suggests (`life_chapters`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
@@ -997,7 +999,8 @@ class Site:
         if path == "/":  # Today: its fonts and its memory's thumbnail from here, the Day's forms
             csp = DOOR_CSP if self._records() else doors.CSP
         if (
-            path in ("/life", life_chapters.PATH, typical_year.PATH) or path in door_gear.FRAMED
+            path in ("/life", life_chapters.PATH, stories_page.PATH, typical_year.PATH)
+            or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
         if path == voyage.PATH:  # the voyage: the doors' policy, its map, and its one script
@@ -2543,6 +2546,8 @@ class Site:
             return voyage.page(self, params, self._voyage(params))
         if path == "/life/chapters" and not self.static:  # `life_chapters.PATH`; never on an exported site
             return life_chapters.page(self)
+        if path == "/life/stories" and not self.static:  # `stories_page.PATH`; never on an exported site
+            return stories_page.page(self)
         if path == "/life/typical-year" and not self.static:  # `typical_year.PATH`; never on an exported site
             return typical_year.page(self)
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
