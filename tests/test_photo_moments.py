@@ -14,7 +14,7 @@ import pytest
 from persona import KARI, KARI_ID, dwell, note, photo, resolution, utc
 
 from logbook import cli
-from logbook.contrib import door_ask, dream, journey_photos, photo_moments
+from logbook.contrib import door_ask, dream, journey_photos, photo_moments, promises
 from logbook.core import attachments, drafts, policy, previews
 from logbook.core.day_start import of as day_start_of
 from logbook.core.store import Logbook
@@ -531,3 +531,15 @@ def test_a_week_a_journey_and_a_month_read_the_same_lines_as_before(
     before = lines()
     _run(lb)
     assert lines() == before
+
+
+def test_a_poster_s_words_are_nobody_s_promise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = "I will send you the boat plans tomorrow."
+
+    def found(source: str) -> int:
+        lb = Logbook.init(tmp_path / source, "Europe/Oslo")
+        lb.append(_at(DAY, "12:00"), source, "note", 2, {"schema": "note/v1", "text": said})
+        return len(promises.extract(lb).proposals)
+
+    assert promises.PHOTO_WORDS == photo_moments.SOURCE
+    assert found("manual") == 1 and found(photo_moments.SOURCE) == 0

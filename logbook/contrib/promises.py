@@ -53,6 +53,7 @@ from ..core.transcripts import NOT_CALLS, SPEAKER, Turn, turns_of
 
 TRANSCRIPT = "transcript"
 NOTE = "note"
+PHOTO_WORDS = "photo-moment"  # the `source` of a machine's note on photos (`photo_moments.SOURCE`)
 MAIL = "mail"
 MESSAGE = "message"
 SOURCES = (MAIL, MESSAGE, TRANSCRIPT, NOTE)  # the kinds read, in the order `--source` lists them
@@ -765,6 +766,8 @@ def _extract(
         counterpart: str | None = None
         with_names: tuple[str, ...] = ()
         by_a_person = False
+        if kind == NOTE and line.get("source") == PHOTO_WORDS:
+            continue  # what a machine saw in the photos, a poster's words among them: nobody's promise
         if kind == MESSAGE and machine.is_machine(payload):
             skipped[AGENT_MESSAGES] = skipped.get(AGENT_MESSAGES, 0) + 1  # an agent's words, never a promise
             continue
