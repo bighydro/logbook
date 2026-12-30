@@ -373,9 +373,13 @@ def test_the_command_writes_offline(
 # -- who reads it --------------------------------------------------------------------------------------------
 
 
-def _material(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> dream.Material:
+def _material(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, moments: bool | None = True, max_tier: int = 2
+) -> dream.Material:
     monkeypatch.setattr(policy, "today", lambda: date(2026, 6, 20))
-    entry = {"dream": {"max_tier": 2, "until": "2026-12-31"}, "mcp": {"max_tier": 1}}
+    entry: dict[str, Any] = {"dream": {"max_tier": max_tier, "until": "2026-12-31"}, "mcp": {"max_tier": 1}}
+    if moments is not None:
+        entry["dream"]["photo_moments"] = moments
     policy.policy_path(lb.root).write_text(json.dumps(entry), encoding="utf-8")
     return dream.material(lb, DAY, dream.ceiling(lb))
 
@@ -413,11 +417,38 @@ def test_the_moments_never_make_a_day_be_dreamed_again_nor_choose_its_language(
 
 def test_a_ceiling_below_the_notes_gives_no_moment(lb: Logbook, monkeypatch: pytest.MonkeyPatch) -> None:
     _run(lb)
-    _material(lb, monkeypatch)
-    entry = {"dream": {"max_tier": 1, "until": "2026-12-31"}, "mcp": {"max_tier": 1}}
-    policy.policy_path(lb.root).write_text(json.dumps(entry), encoding="utf-8")
-    made = dream.material(lb, DAY, dream.ceiling(lb))
+    made = _material(lb, monkeypatch, max_tier=1)
     assert "moments" not in made.data and not any("seen" in p for p in made.data["photos"])
+
+
+@pytest.mark.parametrize("moments", [None, False])
+def test_no_word_of_the_photos_goes_to_the_model_until_the_entry_says_so(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, moments: bool | None
+) -> None:
+    before = _material(lb, monkeypatch, moments)
+    lb.append_many([_shot(lb, _at(DAY, "20:30:00"), "lamp", "A street lamp.", "lamp")])  # where no stay is
+    _run(lb)
+    made = _material(lb, monkeypatch, moments)
+    told = json.dumps(made.data)
+    assert "moments" not in made.data and "machine" not in told and "lamp" not in told and "bun" not in told
+    assert made.read_count == before.read_count + 1  # the photo, and none of the notes
+    given = _material(lb, monkeypatch, True)
+    assert [m["seen"] for m in given.data["moments"]][-1] == "A street lamp."
+    assert "as a machine saw" not in json.dumps(given.data["unplaced"])
+
+
+def test_the_entry_s_switch_is_true_or_false_and_no_reason_to_dream_again(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(lb)
+    _material(lb, monkeypatch, False)
+    off = policy.version(dream.ceiling(lb))
+    _material(lb, monkeypatch, True)
+    assert policy.version(dream.ceiling(lb)) == off
+    entry = {"dream": {"max_tier": 2, "photo_moments": "yes"}}
+    policy.policy_path(lb.root).write_text(json.dumps(entry), encoding="utf-8")
+    with pytest.raises(dream.DreamError, match="photo_moments that is not true or false"):
+        dream.ceiling(lb)
 
 
 def test_search_finds_a_moment_and_ask_puts_the_owner_s_words_first(
@@ -443,3 +474,60 @@ def test_months_are_read_one_at_a_time_newest_first(lb: Logbook) -> None:
     days = [date.fromisoformat(a) for a, _z in found]
     assert days == sorted(days, reverse=True) and len(found) == 88
     assert all(date.fromisoformat(z) - date.fromisoformat(a) < timedelta(days=31) for a, z in found)
+
+
+def _dreamed(lb: Logbook, monkeypatch: pytest.MonkeyPatch, prompt: str, **left_out: Any) -> dict[str, Any]:
+    """A draft of `DAY` standing in the record as an earlier version wrote it: under `prompt`, without the
+    fields of `left_out`."""
+    made = _material(lb, monkeypatch)
+    extra: dict[str, Any] = {
+        "prompt": prompt,
+        "parts": ["story"],
+        "read_ids_sha256": made.read_ids_sha256,
+        "compared_count": len(made.compared),
+        "compared_ids_sha256": made.compared_sha256,
+    }
+    return {
+        "id": "01a0f6a2-068b-7572-94ea-f492e749c3d6",
+        "seq": lb.meta["seq"],
+        "tier": 2,
+        "payload": {
+            "schema": drafts.SCHEMA,
+            "unit": drafts.UNIT_DAY,
+            "subject": DAY,
+            "read_count": made.read_count,
+            "extra": {k: v for k, v in extra.items() if k not in left_out},
+        },
+    }
+
+
+@pytest.mark.parametrize("old", [{}, {"compared_count": 1, "compared_ids_sha256": 1}])
+def test_a_new_prompt_and_described_photos_leave_an_old_day_as_it_is(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch, old: dict[str, Any]
+) -> None:
+    """The 06:00 close dreams a day again for its lines or its entry, never for a newer prompt, nor for
+    what a machine saw in its photos, whichever version wrote the draft."""
+    draft = _dreamed(lb, monkeypatch, "dream-day/4", **old)
+    again = dream.why_again_day
+    assert again(draft, dream.ceiling(lb), _material(lb, monkeypatch), None) is None
+    _run(lb)
+    made = _material(lb, monkeypatch)
+    assert made.data["moments"] and again(draft, dream.ceiling(lb), made, None) is None
+    signed = {"seq": lb.meta["seq"] - 3}
+    assert again(draft, dream.ceiling(lb), made, signed) is None
+    lb.append(_at(DAY, "21:00"), "manual", "note", 2, {"schema": "note/v1", "text": "One more thing."})
+    assert again(draft, dream.ceiling(lb), _material(lb, monkeypatch), None) is not None
+
+
+def test_a_week_a_journey_and_a_month_read_the_same_lines_as_before(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from logbook.core import reading
+
+    def lines() -> list[str]:
+        rd = reading.read(lb, DAY, NEXT, None, (1, 2))
+        return [str(line["id"]) for line in dream.lines_of_days(rd, DAY, NEXT)]
+
+    before = lines()
+    _run(lb)
+    assert lines() == before

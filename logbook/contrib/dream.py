@@ -245,6 +245,7 @@ class Material:
     photos: set[str] = field(default_factory=set)  # the references of the day's photos the material gave
     named: dict[str, str] = field(default_factory=dict)  # the ideas and orgs the material named: id -> kind
     lenses: list[dict[str, str]] = field(default_factory=list)  # the lenses asked: {id, text}
+    described: set[str] = field(default_factory=set)  # the ids that are a machine's words on photos
     enriched: bool = False  # whether the named things, the chapter, the goals and the lenses were added
     _by_id: dict[str, str] = field(default_factory=dict)  # line id -> `L1`
 
@@ -392,6 +393,9 @@ def material(lb: Logbook, day: str, found: policy.Ceiling, airports: Airports | 
         known = names_for(lb, found, idx)
         names, identities = known.labels, known.identities
         dreamed = {str(line["id"]) for line in drafts.of_day(idx.by_kind(drafts.KIND), retracted, day)}
+    described = {str(line["id"]) for line in on_day if photo_moments.is_moment(line)}
+    if not found.photo_moments:  # the entry does not give the model what a machine saw in the photos
+        on_day = [line for line in on_day if str(line["id"]) not in described]
     on_day.sort(key=lambda line: (str(line["at"]), int(line["seq"])))
     ids = {str(line["id"]) for line in on_day}
     tier = max((int(line.get("tier", 1)) for line in on_day), default=1)
@@ -415,6 +419,7 @@ def material(lb: Logbook, day: str, found: policy.Ceiling, airports: Airports | 
             for line in on_day
             if not kept(line, dreamed) and not photo_moments.is_moment(line)
         },
+        described=described,
     )
     made.data = _data(data, on_day, names, made, found.max_tier)
     made.tier = max(made.tier, known.tier_in(made.data))
@@ -603,7 +608,9 @@ def language_of(texts: Iterable[str]) -> str:
 def _data(
     data: Mapping[str, Any], on_day: Sequence[Line], names: Mapping[Ref, str], made: Material, max_tier: int
 ) -> dict[str, Any]:
-    unplaced, unplaced_drive = _few_drive(data["unplaced"])
+    # a moment no stay holds is listed there too, in its own words: `moments` has it, or the entry says no
+    placeless = [u for u in data["unplaced"] if u["line"] not in made.described]
+    unplaced, unplaced_drive = _few_drive(placeless)
     out: dict[str, Any] = {
         "day": data["day"],
         "weekday": data["weekday"],
@@ -917,7 +924,8 @@ def _moments(
     """What a machine saw in the day's photos, a moment each (`photo_moments`), with what the record says
     of it now: the clock, how many photos, where the owner was (the stay or move it lies in) and which
     canonical people the library's faces are, the ones the entry's tiers name. In time order; of more than
-    `MOMENTS_GIVEN`, the ones of most photos. Empty for a day nobody described."""
+    `MOMENTS_GIVEN`, the ones of most photos. Empty for a day nobody described, and without the entry's
+    `photo_moments`."""
     found = photo_moments.standing(on_day)
     if len(found) > MOMENTS_GIVEN:
         most = sorted(found, key=lambda x: (-photo_moments.count_of(x), str(x["at"])))[:MOMENTS_GIVEN]
@@ -1021,11 +1029,15 @@ def tiers_of(found: policy.Ceiling) -> tuple[int, ...]:
 def lines_of_days(rd: Reading, first: str, last: str) -> list[Line]:
     """The lines a reading holds on the local days `first` to `last`, the kinds about the record
     rather than the days left out (`EXCLUDED_KINDS`), in `at` then `seq` order. A gated reading's:
-    nothing above its gate is among them, and nothing retracted."""
+    nothing above its gate is among them, and nothing retracted. What a machine saw in the photos
+    (`photo_moments`) is left out: no span reads it, so describing years of photos never makes a week, a
+    journey or a month be dreamed again."""
     found = [
         line
         for line in rd.lines
-        if first <= rd.day_of(line) <= last and line.get("kind") not in EXCLUDED_KINDS
+        if first <= rd.day_of(line) <= last
+        and line.get("kind") not in EXCLUDED_KINDS
+        and not photo_moments.is_moment(line)
     ]
     return sorted(found, key=lambda line: (str(line["at"]), int(line["seq"])))
 
@@ -1703,7 +1715,8 @@ def why_again_day(latest: Line, found: policy.Ceiling, made: Material, signature
         if kept_digest != made.compared_sha256:
             return "the day's lines are not the ones last dreamed"
         return None
-    return why_again(latest, found, made.read_count, made.read_ids_sha256)
+    before = made.ids - made.described  # an older draft never read what a machine saw since
+    return why_again(latest, found, len(before), digest(before))
 
 
 def catch_up(

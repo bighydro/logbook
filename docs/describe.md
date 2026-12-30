@@ -164,6 +164,11 @@ favourite always among them.
   reader joins them from the record when it reads: the faces your library knows now, the stay the moment
   lies in. A face you name next year is on a moment described today. [The dream](dream.md) reads the moments
   so.
+- **Your dream's model is told nothing of this until you say so.** The pixels never leave the machine, and
+  the words about them go to the model that writes your day only with `"photo_moments": true` in the `dream`
+  entry of `policy/crossing.json`: what was seen, the words read, who the library's faces are and where you
+  were. With a model of your own as the dream's, they stay at home too. Every other reader treats the notes
+  as it treats any note of tier 2, the `mcp` door for your agents included.
 - **Words are only words.** What a sign says is kept as read, never as a claim of where you were. Anything
   that looks like an account, a card, a phone number, a mail or a web address is dropped, and so is a phrase
   with the name of a face on the photos.

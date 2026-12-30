@@ -13,7 +13,9 @@ SHA-256 of the three things that decide what crosses, `max_tier`, `until` and `m
 derived through the crossing records (`draft/v1` `extra.policy_version`), so a reader can tell the
 material was made under another entry: derived material follows the policy, not the head. The `notion`
 entry (`logbook export notion`) may say `"include_unsigned": true`, which lets `--include-unsigned`
-lift the signed-day gate for it; without it only signed days leave, flag or no flag.
+lift the signed-day gate for it; without it only signed days leave, flag or no flag. The `dream` entry
+may say `"photo_moments": true`, which gives the dream what a machine on this computer saw in the day's
+photos (`logbook derive descriptions moments`); without it no word of them goes to the dream's model.
 
 `import.json` lists the sources the owner has switched off: `{"disabled": [{"source", "reason"}]}`.
 `add`, `sync` and `import-backup` skip a disabled source and say so; `logbook sources` lists every
@@ -74,6 +76,7 @@ FETCH = "fetch"  # the `heard` entry's switch: true lets `sync heard` fetch a fe
 PROMISE_JUDGE_DESTINATION = "promise_judge"  # `promises --judge --engine endpoint`: the owner's model
 NOTION_DESTINATION = "notion"  # `logbook export notion`: the record's facts for the owner's Notion
 INCLUDE_UNSIGNED = "include_unsigned"  # an entry's optional key: `--include-unsigned` may lift the gate
+PHOTO_MOMENTS = "photo_moments"  # the `dream` entry's optional key: what a machine saw in the photos goes too
 MODEL = "model"  # an entry's optional key: the one model the destination is
 DEFAULT_POLICY: dict[str, Any] = {MCP_DESTINATION: {"max_tier": MCP_DEFAULT_TIER}}
 # The names the policy keeps for its own readers and doors: never a person's or a package's destination,
@@ -187,6 +190,7 @@ class Ceiling:
     window_days: int = WRITE_WINDOW_DAYS
     model: str | None = None  # the `model` the entry names, when it names one (`dream`)
     include_unsigned: bool = False  # whether `--include-unsigned` may lift the signed-day gate for it
+    photo_moments: bool = False  # whether the dream's model is told what a machine saw in the photos
 
     @property
     def max_tier(self) -> int:
@@ -255,6 +259,9 @@ def _entry(path: Path, destination: str, entry: Any, on: date) -> Ceiling:
     unsigned = entry.get(INCLUDE_UNSIGNED, False)
     if not isinstance(unsigned, bool):
         raise PolicyError(f"{path}: {destination!r} has an {INCLUDE_UNSIGNED} that is not true or false")
+    seen = entry.get(PHOTO_MOMENTS, False)
+    if not isinstance(seen, bool):
+        raise PolicyError(f"{path}: {destination!r} has a {PHOTO_MOMENTS} that is not true or false")
     return Ceiling(
         destination,
         int(entry["max_tier"]),
@@ -264,6 +271,7 @@ def _entry(path: Path, destination: str, entry: Any, on: date) -> Ceiling:
         _window(path, destination, entry),
         model,
         unsigned,
+        seen,
     )
 
 

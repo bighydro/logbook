@@ -149,7 +149,7 @@ Each stay carries its `place`, the id a proposed event names it by, and the mate
 `people`: the canonical people the day names, by `id` and `name`, the only people a proposed event
 may hold. dream-day/4 adds `photos` (the day's photos, the owner's own camera first, then the starred,
 then by time, each its reference, clock, `provenance` and `starred`, twelve at most). dream-day/5 adds
-`moments`, on a day whose photos a machine has described ([describing moments](describe.md#moments)): the
+`moments`, when the entry says `"photo_moments": true` and a machine has described the day's photos ([describing moments](describe.md#moments)): the
 photos taken together, forty moments at most, each its reference, clock, how many photos, what was `seen`,
 the `things` and the `words`, the canonical `people` the library's faces are and `where` you were, both read
 from the record at that moment; one photo of each then comes first in `photos`, with its `seen`, so the photo
@@ -314,7 +314,8 @@ A draft names the head it read (`read_head`) and how many lines of the day it re
   leaves out the lines the close writes: a line whose `extra.from` names a draft of the day (an event
   accepted with `--accept`, a sentence or a link kept), and the reflection and its delegations. A star
   is the day's like any line (it changes which photos the material lists first). What a machine saw in the
-  photos (`moments`) is left out too: describing years of photos never makes years be dreamed again. A day
+  photos (`moments`) is left out too, of weeks, journeys and months as well, and a newer prompt is no
+  reason either: describing years of photos never makes years be dreamed again. A day
   dreamed after its photos were described reads them; `dream day DAY` dreams an earlier one again.
   A dream-day/4 draft keeps the count and the digest of what it compared (`extra.compared_count`,
   `extra.compared_ids_sha256`); an older draft is compared by what it read, as before, until it is
