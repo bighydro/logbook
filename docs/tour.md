@@ -1053,6 +1053,7 @@ A **story** someone told — "in 1961 we moved to the house by the lake" — is 
 day it is about (`add story <file> --teller <ref> --listener <ref> --refers-to 1961`, RFC 0028, a draft). `show` prints
 it on its told day as `📖 refers to 1961 — told by Ola Nordmann to Kari Nordmann`; `day 1961-05-04` lists it under
 *Stories about this day*, apart from the timeline, because a told year is a claim and the timeline is what was observed.
+`--about-person NAME`, once for each person, says who the story is about and puts it on their page.
 
 ## In a browser
 

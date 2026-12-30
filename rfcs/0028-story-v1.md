@@ -22,6 +22,7 @@ The one instant anyone observed is the telling. The story's `at` is `told_at`, a
 | `refers_to` | object | SHOULD | the time the story is about, as told and as a span: `{ text, from, to, precision }` (below). Absent when the story names no time at all |
 | `teller` | object | MUST | who told it: `{ ref: { kind, value }, name? }`, an RFC 0006 ref as the raw lines carry it (`email`, `phone`, `handle`, `provider_id`, …) and the label known when the line was written, so the line reads without any registry |
 | `listener` | object | MUST | who it was told to, the same shape; the owner, in most records, by one of their own refs |
+| `about_people` | array | MAY | who the story is about, each `{ ref: { kind, value }, name? }` as `teller` is, in the order given, at least one. Said by whoever saves the story, never read out of its words by a rule. Absent means nobody said (added 30 December 2026, additive under RFC 0031) |
 | `confidence` | string | SHOULD | how sure the teller said they were: `sure`, `fuzzy` or `disputed`. Absent means the teller did not say. This is the **teller's** statement, never a reader's estimate (see Notes) |
 | `source` | string | SHOULD | where the words came from: `conversation`, `voice-memo`, `interview`, `letter`, `written`, or another word; an open vocabulary. Distinct from the envelope's `source`, which names the producer |
 | `transcript` | object | MAY | the transcript the story was lifted from, as a SPEC §1.1 attachment reference `{ sha256, path, bytes, media_type }` |
@@ -112,9 +113,9 @@ The same, lifted from a voice memo's transcript already in the record:
 
 ## The reference producer
 
-`logbook add story <file>... --teller <ref> --listener <ref> [--refers-to <when>] [--confidence sure|fuzzy|disputed] [--at <RFC3339>] [--tier 2|3]` writes one line per file:
+`logbook add story <file>... --teller <ref> --listener <ref> [--refers-to <when>] [--about-person <ref>]... [--confidence sure|fuzzy|disputed] [--at <RFC3339>] [--tier 2|3]` writes one line per file:
 
-- A **text or Markdown file**: the body is `text`; a leading `# heading` is `title` and is dropped from the text; a leading front-matter block (`---` … `---`, one `key: value` per line) MAY carry `title`, `teller`, `listener`, `refers_to`, `told_at`, `confidence` and `source`. A flag wins over the front matter. `told_at` is `--at`, else the front matter's, else now.
+- A **text or Markdown file**: the body is `text`; a leading `# heading` is `title` and is dropped from the text; a leading front-matter block (`---` … `---`, one `key: value` per line) MAY carry `title`, `teller`, `listener`, `refers_to`, `about_people` (separated by commas), `told_at`, `confidence` and `source`. A flag wins over the front matter. `told_at` is `--at`, else the front matter's, else now.
 - A **transcript/v1 JSON** (the shape the transcript adapter reads, RFC 0004): `text` is the transcript's text when the file holds it inline, else its summary, else its title; `told_at` is the transcript's `at`; `title` its title; `source` `voice-memo`; the transcript's bytes go to the attachment store and `transcript` references them; `transcript_line` is set when the record holds the transcript/v1 line with the same `(source, raw_id)`.
 - A ref is `kind:value` (an RFC 0006 kind), an address, a `+` number, or a **name** the record's resolution lines make one person, in which case one of that person's refs stands for them (an address before a number) and `name` is the record's label.
 - Every file is read and every flag checked before anything is written; a mistake exits 2 with nothing appended.
@@ -144,6 +145,7 @@ The same, lifted from a voice memo's transcript already in the record:
     "precision":{"type":"string","enum":["day","month","year","decade","phrase"]}}},
   "teller":{"$ref":"#/$defs/person"},
   "listener":{"$ref":"#/$defs/person"},
+  "about_people":{"type":"array","items":{"$ref":"#/$defs/person"},"minItems":1},
   "confidence":{"type":"string","enum":["sure","fuzzy","disputed"]},
   "source":{"type":"string","minLength":1},
   "transcript":{"$ref":"#/$defs/attachment"},
@@ -169,7 +171,7 @@ This draft was written by a coding agent to get the shape and the reference prod
 2. **What `source` should mean, and its words.** The draft offers `conversation`, `voice-memo`, `interview`, `letter`, `written` and leaves the list open. Are those the right words, and should the field be called `source` at all, given the envelope has a `source` too? `medium` and `heard_in` were considered.
 3. **How fuzzy a time may be, and how it is written.** The four shapes the reference reads (a year, a month, a day, a decade) cover "1961" and "the fifties". They do not cover "between the wars", "the year Kari was born", "every summer until I was ten", or a span given with two ends. Should the profile define a written span (`1961..1963`) and relative anchors (another person's birth year, a named event) in this version, or leave them as phrases for a later one? A phrase is on no Day; a family's stories are often phrases.
 4. **When two people disagree.** Ola says 1961, Kari says 1962. Two stories, each with its own `confidence`? One story with `confidence` `disputed` and the other version in the text? Or a second story that `supersedes` nothing and carries `extra.disputes` pointing at the first? The draft allows all three and recommends none.
-5. **Whether a story may be about a person or a place, not a time.** "Grandmother kept bees behind the schoolhouse" names no year. Should `refers_to` have siblings — `about_people`, `about_place` — so a person page or a place page can list the stories about them, or is that a resolution-style line of its own, written later, that points at the story?
+5. **Whether a story may be about a person or a place, not a time.** "Grandmother kept bees behind the schoolhouse" names no year. Should `refers_to` have siblings — `about_people`, `about_place` — so a person page or a place page can list the stories about them, or is that a resolution-style line of its own, written later, that points at the story? **Answered for people, 30 December 2026:** `about_people` in the line itself, said when the story is saved. A place is still open.
 6. **The told day.** Is listing a story on its told day in `show`, as a line of that day, right? Or is the telling only the record's bookkeeping, and the story should appear nowhere but under *Stories about* headings? The draft argues the telling is an event of its day and keeps it; the author may know otherwise.
 7. **Whose tier.** A story told by a living person about a dead one: tier 2 as written, or 3, as with health and money, because the teller cannot be asked again and the subject cannot answer? Should `--tier 3` be the default when `confidence` is `disputed`?
 8. **The listener's own words.** When the listener writes the story down from memory the same evening, `text` is the listener's paraphrase, not the teller's words. Should the profile mark that (`verbatim: false`, or `source` `written`), so a reader knows whose sentences it is reading?

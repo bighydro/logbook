@@ -1419,8 +1419,9 @@ so a page linked or bookmarked opens where it was.
   `story/v1` lines `logbook add story` writes ([RFC 0028](../rfcs/0028-story-v1.md)). Each is the words under the
   time they are about, never sharper than it was said (*1961*, *May 1961*, *Before the war*), and one
   sentence: *Ola Nordmann told you this*. The earliest time comes first, a time no calendar holds last. The
-  same story is on the page of each person in it: who told it, who heard it, and anyone it calls by a whole
-  name the record gives to one person; a first name puts nobody in a story. It is never counted as a day
+  same story is on the page of each person in it: who told it, who heard it, who you said it is about
+  when you saved it (`logbook add story FILE --about-person NAME`), and anyone it calls by a whole name the
+  record gives to one person; a first name in the words puts nobody in a story. It is never counted as a day
   together, and someone known from stories alone is named without a page. Never on an exported site.
 - **Chapters the record suggests** (`/life/chapters`, linked from *This chapter* and from an empty
   *What I did*): the record cut where you moved home, where a long trip began and where the track went

@@ -5,14 +5,15 @@ moved to the house by the lake". The line is on the day it was **told** (`at` is
 one instant anyone observed); what it is **about** is `refers_to`, a claim at the precision the
 teller gave it (a year, a month, a day, a decade, or a phrase such as "before the war" that no
 reader places on a calendar). `teller` and `listener` are RFC 0006 refs with the label known at
-write time, so the line reads without any registry and resolves through the record's resolution
-lines like any other ref. Tier 2 by default: it carries someone else's words.
+write time, and so is each of `about_people`, who the story is about when whoever saved it said so
+(nobody is read out of the words); the line reads without any registry and resolves through the
+record's resolution lines like any other ref. Tier 2 by default: it carries someone else's words.
 
-`logbook add story <file> --teller <ref> --listener <ref> [--refers-to …] [--confidence …]` reads
-a text or Markdown file (a leading `---` front-matter block may carry the same fields; a flag
-wins over it) or a transcript/v1 JSON (the text is the transcript's, the transcript's bytes go to
-the SPEC §1.1 store and the line points at them), one story per file. `raw_id` is `story:<sha256
-of the file's bytes>`, so the same file added twice is one line.
+`logbook add story <file> --teller <ref> --listener <ref> [--refers-to …] [--about-person <ref>]…
+[--confidence …]` reads a text or Markdown file (a leading `---` front-matter block may carry the
+same fields; a flag wins over it) or a transcript/v1 JSON (the text is the transcript's, the
+transcript's bytes go to the SPEC §1.1 store and the line points at them), one story per file.
+`raw_id` is `story:<sha256 of the file's bytes>`, so the same file added twice is one line.
 
 Readers: `show` prints a story on its told day as `📖 refers to <when> — told by <name> to
 <name>`; `day <date>` lists the standing stories whose `refers_to` covers the date under their own
@@ -59,6 +60,7 @@ FRONT_KEYS = {
     "teller": ("teller", "told_by", "told-by"),
     "listener": ("listener", "told_to", "told-to"),
     "refers_to": ("refers_to", "refers-to", "about", "when"),
+    "about_people": ("about_people", "about-people", "about_person", "about-person"),
     "told_at": ("told_at", "told-at", "at", "recorded_at"),
     "confidence": ("confidence",),
     "source": ("source", "medium"),
@@ -161,6 +163,17 @@ def parse_person(text: str, identities: Mapping[Ref, Identity]) -> dict[str, Any
     if who is not None and who.label:
         out["name"] = who.label
     return out
+
+
+def _people(given: Iterable[str], identities: Mapping[Ref, Identity]) -> list[dict[str, Any]]:
+    """Each of `given` as `parse_person` reads one, in the order given, nobody twice."""
+    found: dict[object, dict[str, Any]] = {}
+    for text_ in given:
+        person = parse_person(text_, identities)
+        ref = (person["ref"]["kind"], person["ref"]["value"])
+        who = identities.get(ref)
+        found.setdefault(who.entity if who is not None and who.entity else ref, person)
+    return list(found.values())
 
 
 def _by_name(name: str, identities: Mapping[Ref, Identity]) -> tuple[str, str | None, list[Ref]]:
@@ -343,6 +356,7 @@ def draft(
     teller: str | None = None,
     listener: str | None = None,
     refers_to: str | None = None,
+    about_people: Iterable[str] = (),
     confidence: str | None = None,
     at: str | None = None,
     tier: int | None = None,
@@ -386,6 +400,9 @@ def draft(
         payload["refers_to"] = refers
     payload["teller"] = parse_person(teller_text, identities)
     payload["listener"] = parse_person(listener_text, identities)
+    about = list(about_people) or [p for p in fields.get("about_people", "").split(",") if p.strip()]
+    if about:
+        payload["about_people"] = _people(about, identities)
     if sure is not None:
         payload["confidence"] = sure
     medium = fields.get("source") or parsed.source
