@@ -6,9 +6,10 @@ line (`logbook add story`): the words, who told it, who heard it, and the time i
 the teller said it. This page reads those lines back, the earliest time first, the ones that name no day
 last. Each is the words, large, under the time they are about, and one sentence: "Ola told you this".
 
-**Who is in a story** is what the line says and nothing more: who told it, who heard it, and anyone the
-words call by a whole name the record gives to one person. A first name puts nobody in a story, since it
-could be anyone's, and two people of one name are neither. A story is not a day together (RFC 0028): it is
+**Who is in a story** is what the line says and nothing more: who told it, who heard it, who it is about
+when whoever saved it said so (`about_people`), and anyone the words call by a whole
+name the record gives to one person. A first name in the words puts nobody in a story, since it could be
+anyone's, and two people of one name are neither. A story is not a day together (RFC 0028): it is
 beside a person's days, never counted among them, and does not make somebody heard. So someone known from
 stories alone is named here and has no page to link.
 
@@ -70,6 +71,7 @@ class Told:
     order: tuple[bool, str, str]
     teller: Person
     listener: Person
+    about: tuple[Person, ...]  # who it was said to be about, when it was saved
     named: tuple[Person, ...]  # called by a whole name in the words
     confidence: str | None
     day: str  # the local day it was told
@@ -79,7 +81,7 @@ class Told:
         return f"story-{self.line}"
 
     def holds(self, entity: str) -> bool:
-        return any(p.entity == entity for p in (self.teller, self.listener, *self.named))
+        return any(p.entity == entity for p in (self.teller, self.listener, *self.about, *self.named))
 
 
 # -- reading ---------------------------------------------------------------------------------------------
@@ -112,7 +114,9 @@ def _read(site: Site, tiers: tuple[int, ...] | None) -> list[Told]:
         title = " ".join(title.split()) if isinstance(title, str) and title.strip() else None
         teller = _person(payload.get("teller"), report, tiers)
         listener = _person(payload.get("listener"), report, tiers)
-        there = {teller.entity, listener.entity}
+        said = payload.get("about_people")
+        about_people = [_person(p, report, tiers) for p in said] if isinstance(said, list) else []
+        there = {p.entity for p in (teller, listener, *about_people)}
         words = " ".join(f"{title or ''} {text}".split())
         named = [p for name, p in names.items() if p.entity not in there and _called(name, words)]
         about = payload.get("refers_to")
@@ -126,6 +130,7 @@ def _read(site: Site, tiers: tuple[int, ...] | None) -> list[Told]:
                 order=(not isinstance(start, str), str(start or ""), str(line["at"])),
                 teller=teller,
                 listener=listener,
+                about=tuple(dict.fromkeys(about_people)),
                 named=tuple(sorted(named, key=lambda p: p.name.casefold())),
                 confidence=payload.get("confidence"),
                 day=days.day_of(str(line["at"])),
@@ -216,12 +221,16 @@ def told_words(site: Site, t: Told) -> str:
 
 
 def _named_words(site: Site, t: Told) -> str:
-    if not t.named:
-        return ""
-    names = [_name(site, p) for p in t.named]
-    if len(names) == 1:
-        return f" {names[0]} is in it."
-    return f" {', '.join(names[:-1])} and {names[-1]} are in it."
+    """Who else is in it: `It is about Ola Nordmann.`, `Kari Nordmann is in it.`"""
+    out = f" It is about {_list(site, t.about)}." if t.about else ""
+    if t.named:
+        out += f" {_list(site, t.named)} {'is' if len(t.named) == 1 else 'are'} in it."
+    return out
+
+
+def _list(site: Site, found: Sequence[Person]) -> str:
+    names = [_name(site, p) for p in found]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 # -- the page --------------------------------------------------------------------------------------------

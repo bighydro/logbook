@@ -296,6 +296,36 @@ def test_a_missing_file_and_story_flags_without_story_are_errors(
     assert "add story" in err and lb.meta["seq"] == 4
 
 
+def test_a_story_says_who_it_is_about(
+    lb: Logbook, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each person as a teller is given: a name, an address; the same person twice is one."""
+    people = ("--about-person", "Kari", "--about-person", OLA["email"], "--about-person", KARI["phone"])
+    _run(capsys, "add", "story", str(LAKE), *people)
+    (line,) = _stories(lb)
+    assert line["payload"]["about_people"] == [
+        {"ref": {"kind": "email", "value": KARI["email"]}, "name": "Kari Nordmann"},
+        {"ref": {"kind": "email", "value": OLA["email"]}, "name": "Ola Nordmann"},
+    ]
+    written = tmp_path / "bees.md"
+    front = "---\nteller: Ola\nlistener: Kari\nabout_people: Kari, ola@example.org\n---\nThe bees.\n"
+    written.write_text(front, encoding="utf-8")
+    _run(capsys, "add", "story", str(written))
+    about = _stories(lb)[-1]["payload"]["about_people"]
+    assert [p["name"] for p in about] == ["Kari Nordmann", "Ola Nordmann"]
+
+
+def test_a_story_that_says_nobody_is_as_it_was_and_a_stranger_is_refused(
+    lb: Logbook, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = _fails(capsys, "add", "story", str(LAKE), "--about-person", "Grandmother")
+    assert "Grandmother" in err and lb.meta["seq"] == 4
+    err = _fails(capsys, "add", "had", "lunch", "--about-person", "Ola")
+    assert "add story" in err and lb.meta["seq"] == 4
+    _run(capsys, "add", "story", str(LAKE))
+    assert "about_people" not in _stories(lb)[0]["payload"]
+
+
 def test_the_same_file_twice_is_one_line(lb: Logbook, capsys: pytest.CaptureFixture[str]) -> None:
     _run(capsys, "add", "story", str(LAKE))
     out = _run(capsys, "add", "story", str(LAKE), "--confidence", "fuzzy")
