@@ -459,7 +459,9 @@ def test_every_act_answers_a_busy_record_one_way_and_writes_nothing(
     assert day_acts == {"/day/D/reflect", "/day/D/sign"}
     # the labelling game's answer: no record walked here holds a video, so its form is on no page;
     # `test_label_game.py` holds it to the same busy answer
-    every = {*serve.WRITE_PATHS, *serve.LINE_ACTS, *day_acts, "/week/W/close"} - {serve.LABEL_ANSWER}
+    # and the questions page is live, on no page walked here: `test_questions_page.py` holds it to the same
+    elsewhere = {serve.LABEL_ANSWER, serve.QUESTIONS_ANSWER}
+    every = {*serve.WRITE_PATHS, *serve.LINE_ACTS, *day_acts, "/week/W/close"} - elsewhere
     assert {_path(a) for a in acts} == every, "every act's path"
     assert {_kind(a) for a in acts} >= {
         f"{serve.REVIEW_PATH} name",

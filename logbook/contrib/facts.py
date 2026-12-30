@@ -31,6 +31,9 @@ run carries the same `extra.batch`, and `undo` retracts a batch whole.
 
 **The questions** (`questions`): at most `ROUND` at a time, the people heard from last first, one per
 person. Each says what the record found (`why`) and what the answer opens (`opens`), and the round ends.
+The round is the day's (`round_today`): read once, by the 06:00 close or by whoever asks first, and kept
+beside the index like every kept reading, so an answered question stays answered and nothing new is asked
+until the next day. The Library's page of it is `/people/questions` (`questions_page`).
 There is no score and no streak (VISION.md): `don't know` is an answer as good as any, and is remembered
 beside the record (`state/person-questions.json`), so losing it only lets a question come back.
 
@@ -44,17 +47,18 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import date, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from ..core import policy, present, resolve
+from ..core import day_start, kept, policy, present, resolve
+from ..core import people as people_reader
 from ..core.chain import Line
 from ..core.index import HAS_FTS5, Index
 from ..core.resolve import Ref
 from ..core.store import RETRACTION, Logbook, now_utc, retractions, uuid7
-from . import people_review
+from . import people_review, people_tidy
 from .adapters import Unreadable, linkedin
 from .adapters.ios_contacts import DIAL_PREFIX_ENV
 from .adapters.takeout import contacts as vcards
@@ -75,7 +79,9 @@ SOURCES = {
 BIRTHDAY = re.compile(r"(?:\d{4}|-)-\d{2}-\d{2}")  # YYYY-MM-DD, or --MM-DD with no year
 JUNK = frozenset({"multiple companies"})  # what an old import wrote for a company it did not know
 STATE = Path("state") / "person-questions.json"
+ROUND_FILE, ROUND_VERSION = "people-round.json", 1  # the day's round, a kept reading: it names people
 ROUND = 5
+SAID_MAX = 200  # characters of an answer
 WISH_YEARS = 2  # a day the owner wished in this many years is worth a question
 WISH = re.compile(
     r"\b(happy (birthday|bday)|alles (alles )?gute zum geburtstag|gratulerer med dagen"
@@ -144,6 +150,7 @@ class Fact:
     seq: int
     line: str
     batch: str | None = None
+    tier: int = TIER
 
     def to_json(self) -> dict[str, Any]:
         return {"value": self.value, "basis": self.basis, "at": self.at, "line": self.line}
@@ -197,6 +204,7 @@ def facts_from(lines: Iterable[Line]) -> dict[str, list[Fact]]:
             int(line["seq"]),
             str(line["id"]),
             batch if isinstance(batch, str) else None,
+            int(line.get("tier") or TIER),
         )
         found.setdefault(fact.entity, []).append(fact)
     return found
@@ -359,6 +367,7 @@ def undo(lb: Logbook, batch: str, dry_run: bool = False) -> list[Fact]:
     if not dry_run:
         for f in found:
             lb.retract(f.seq, f"people facts --undo {batch}")
+        _reopen(lb, batch)
     return found
 
 
@@ -524,6 +533,59 @@ class Question:
             "suggestion": self.suggestion,
         }
 
+    def kept(self) -> dict[str, Any]:
+        """All of it, for the day's round: for the kept file, never for printing."""
+        return {**self.to_json(), "refuse": list(self.refuse), "evidence": list(self.evidence)}
+
+    @classmethod
+    def from_kept(cls, data: Mapping[str, Any]) -> Question:
+        """`KeyError` or `TypeError` for what is not one."""
+        who = data["person"]
+        return cls(
+            Person(str(who["id"]), str(who["name"])),
+            str(data["field"]),
+            str(data["ask"]),
+            str(data["why"]),
+            str(data["opens"]),
+            data["suggestion"],
+            tuple(str(v) for v in data["refuse"]),
+            tuple(str(v) for v in data["evidence"]),
+        )
+
+
+@dataclass
+class Asked:
+    """One question of the day's round, and what became of it."""
+
+    question: Question
+    said: str | None = None  # the answer, as it was written
+    batch: str | None = None  # what takes it back
+    left: bool = False  # don't know
+
+    @property
+    def open(self) -> bool:
+        return self.batch is None and not self.left
+
+
+@dataclass
+class Round:
+    """The day's questions, answered or not: at most `ROUND`, and no more until the next day."""
+
+    day: str
+    asked: list[Asked]
+
+    @property
+    def open(self) -> list[Question]:
+        return [a.question for a in self.asked if a.open]
+
+    def find(self, question_id: str) -> Asked:
+        for a in self.asked:
+            if a.question.id == question_id:
+                return a
+        raise FactError(
+            f"{question_id!r} is no question of this round; `logbook people questions` lists them"
+        )
+
 
 WORDS = {
     "given": "first name",
@@ -600,7 +662,8 @@ def _of(person: Person, wished: Mapping[str, list[tuple[str, str]]]) -> Iterable
             tuple(o.value for o in k.others),
             (k.fact.line, other.line),
         )
-    if known["family"].value is None and len(person.label.split()) == 1 and "@" not in person.label:
+    alone = len(person.label.split()) == 1 and "@" not in person.label
+    if known["family"].value is None and alone and people_tidy.looks(person.label) is None:
         yield Question(
             person,
             "family",
@@ -721,39 +784,118 @@ def _near(a: str, b: str) -> bool:
     return min(apart, timedelta(days=366) - apart) <= timedelta(days=1)
 
 
-def answer(lb: Logbook, question_id: str, value: str | None = None) -> tuple[Question, str, list[Line]]:
-    """The owner's answer to a question of the round standing now: `value`, or what it suggested when
-    None. Writes the answer and a `not` for each value it takes out of the running, one batch."""
-    q = _open(lb, question_id)
+def round_today(lb: Logbook, now: datetime | None = None) -> Round:
+    """The day's round: the kept one, or, asked for the first time that day, the questions of now."""
+    day = day_start.of(lb.meta).today(now or datetime.now(UTC)).isoformat()
+    held = kept.load(kept.path(lb, ROUND_FILE))
+    if held is not None and held.get("version") == ROUND_VERSION and held.get("day") == day:
+        try:
+            return Round(
+                day,
+                [
+                    Asked(Question.from_kept(a["question"]), a["said"], a["batch"], bool(a["left"]))
+                    for a in held["asked"]
+                ],
+            )
+        except (KeyError, TypeError):
+            pass  # not a round as this code writes one: read again
+    found = Round(day, [Asked(q) for q in questions(lb)])
+    _keep_round(lb, found)
+    return found
+
+
+def _keep_round(lb: Logbook, found: Round) -> None:
+    asked = [
+        {"question": a.question.kept(), "said": a.said, "batch": a.batch, "left": a.left} for a in found.asked
+    ]
+    kept.save(kept.path(lb, ROUND_FILE), {"version": ROUND_VERSION, "day": found.day, "asked": asked})
+
+
+def _reopen(lb: Logbook, batch: str) -> None:
+    """The question a batch answered, asked again when it is of the round being kept."""
+    held = kept.load(kept.path(lb, ROUND_FILE))
+    if held is None or not any(a.get("batch") == batch for a in held.get("asked") or []):
+        return
+    for a in held["asked"]:
+        if a.get("batch") == batch:
+            a["said"], a["batch"] = None, None
+    kept.save(kept.path(lb, ROUND_FILE), held)
+
+
+def answer(
+    lb: Logbook, question_id: str, value: str | None = None, now: datetime | None = None
+) -> tuple[Question, str, list[Line]]:
+    """The owner's answer to a question of the day's round: `value`, or what it suggested when None.
+    Writes the answer and a `not` for each value it takes out of the running, one batch. An answer given
+    again to the same question is the owner's last word: a line of its own, over the first."""
+    found = round_today(lb, now)
+    asked = found.find(question_id)
+    q = asked.question
     said = (value if value is not None else q.suggestion or "").strip()
     if not said:
         raise FactError(f"{q.ask} has nothing to say yes to; give the answer")
+    if len(said) > SAID_MAX:
+        raise FactError(f"an answer is at most {SAID_MAX} characters")
     if q.field == "birthday":
         said = parse_birthday(said)
+    with lb.index() as idx:
+        person = people(lb, idx).get(q.person.entity)
+    if person is None:
+        raise FactError(f"the record no longer names {q.person.label} by that id: merged with somebody since")
     batch = f"answer-{uuid7()}"
-    drafts = [Draft(q.person, q.field, said, OWNER, IS, q.evidence)]
-    wrong = [*q.refuse, *([q.suggestion] if q.suggestion else [])]
+    drafts = [Draft(person, q.field, said, OWNER, IS, q.evidence)]
+    wrong = [*q.refuse, *([q.suggestion] if q.suggestion else []), *([asked.said] if asked.said else [])]
     for text in dict.fromkeys(wrong):
         if not same(q.field, text, said):
-            drafts.append(Draft(q.person, q.field, text, OWNER, NOT, q.evidence))
-    return q, batch, write(lb, drafts, batch, str(lb.meta["head"]))
+            drafts.append(Draft(person, q.field, text, OWNER, NOT, q.evidence))
+    lines = write(lb, drafts, batch, str(lb.meta["head"]))
+    asked.said, asked.batch, asked.left = said, batch, False
+    _keep_round(lb, found)
+    return q, batch, lines
 
 
-def leave(lb: Logbook, question_id: str) -> Question:
+def leave(lb: Logbook, question_id: str, now: datetime | None = None) -> Question:
     """`don't know`: nothing is written to the record, and the question is not asked again."""
-    q = _open(lb, question_id)
+    found = round_today(lb, now)
+    asked = found.find(question_id)
+    if not asked.open:
+        raise FactError(
+            f"{asked.question.ask} is answered already; `people facts --undo` takes an answer back"
+        )
     path = lb.root / STATE
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = json.dumps({"left": sorted({*_left(lb.root), q.id})}, indent=2) + "\n"
+    body = json.dumps({"left": sorted({*_left(lb.root), asked.question.id})}, indent=2) + "\n"
     path.write_bytes(body.encode("utf-8"))
-    return q
+    asked.left = True
+    _keep_round(lb, found)
+    return asked.question
 
 
-def _open(lb: Logbook, question_id: str) -> Question:
-    for q in questions(lb, ROUND):
-        if q.id == question_id:
-            return q
-    raise FactError(f"{question_id!r} is no question of this round; `logbook people questions` lists them")
+def shown(name: str, value: str) -> str:
+    """A value in words: a birthday as `12 March`, anything else as it is."""
+    return spoken(value) if name == "birthday" and _is_birthday(value) else value
+
+
+def birthdays(everyone: Mapping[str, Person], tiers: Sequence[int] | None = None) -> dict[str, str]:
+    """The birthday each person's facts decide, for the readers that show one; through the gate `tiers`,
+    only a person every fact of whom it reads."""
+    found = {}
+    for entity, person in everyone.items():
+        said = [f for f in person.facts if f.field == "birthday"]
+        if said and (tiers is None or all(f.tier in {int(t) for t in tiers} for f in said)):
+            known = decide(person.facts, "birthday")
+            if known.value is not None:
+                found[entity] = known.value
+    return found
+
+
+def with_birthdays(report: people_reader.Report, found: Mapping[str, str]) -> people_reader.Report:
+    """`report` with the birthdays the facts decide in place of the ones its resolution lines carry; the
+    report itself, which other pages read, is left as it was."""
+    if not any(entity in found for entity in report.known):
+        return report
+    known = {e: replace(p, birthday=found.get(e, p.birthday)) for e, p in report.known.items()}
+    return replace(report, known=known, people=[known.get(p.entity, p) for p in report.people])
 
 
 def _left(root: Path) -> set[str]:

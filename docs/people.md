@@ -151,11 +151,17 @@ name is missing, and where you wished somebody a happy birthday around the same 
 and the record holds another day or none. Each says what the answer opens. Then it ends.
 
 ```bash
-logbook people questions                                # the round
+logbook people questions                                # what is left of today's round
 logbook people questions --yes 3f0c9a1d2b7e             # as it suggests
 logbook people questions --say 3f0c9a1d2b7e "12 March"  # in your words
 logbook people questions --dont-know 3f0c9a1d2b7e       # left open, and not asked again
 ```
+
+**In the Library** the same round is the page `/people/questions`, a link on People: one question at a time,
+with Yes, a field for your own words, Don't know, and Undo after an answer. The round is the day's: the 06:00
+close reads it ahead, and when it is answered nothing new is asked until the next day. What is known of a
+person stands on their own page, each with where it comes from, and a birthday you confirmed comes up in This
+week and on the Day as any other. None of it is on an exported site.
 
 An answer is your word. The values it rules out are written as your `not`, so the next import cannot bring
 them back. Every answer prints the batch that takes it back. There is no score. A fact crosses to nobody

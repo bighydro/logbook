@@ -419,6 +419,8 @@ def _routes() -> list[re.Pattern[str]]:
 # the addresses the server answers that §9's table does not list: the doors' own, the pages §9 gives a
 # home in its prose (the week, the timeline, search), the shelves listed and what reads nothing
 AFTER_THE_TABLE = (
+    "/people/questions",  # the day's questions about people (RFC 0053)
+    "/people/questions/answer",
     "/life",
     "/people/0a1b/journeys",
     "/people/0a1b/together.json",

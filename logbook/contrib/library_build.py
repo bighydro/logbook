@@ -128,7 +128,12 @@ HREF = re.compile(r"""href\s*=\s*["']([^"']*)["']""", re.I)
 # and a video's file; a cut, whose tiers are the asker's (`relive_cut.gate`)
 LIVE_PREFIXES = ("/photo/", "/videos/", "/relive/cut")
 LIVE_REVIEW = re.compile(r"^/journeys/[0-9-]{10}/[0-9-]{10}/photos(?:\.json)?(?:\?|$)")  # an answer moves it
-LIVE_PAGES = ("/today", "/gear", "/gear/build")  # a redirect to today's Day; the gear and its build, as now
+LIVE_PAGES = (
+    "/today",
+    "/gear",
+    "/gear/build",
+    "/people/questions",
+)  # a redirect to today's Day; the gear and its build, as now
 FOOTER = "</footer>"
 NOTE_START = ' · <span class="built">built '.encode()  # where `stamped`'s note begins
 REPLACE_TRIES = 40  # Windows: a file held open by a reader is replaced again for up to two seconds
@@ -748,6 +753,7 @@ FORM_PAGES = {
     "/journeys/sign": ("/journeys",),
     "/journeys/photos": ("/journeys",),
     "/people/review": ("/people",),
+    "/people/questions/answer": ("/people",),
     "/manifest/review": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),
     "/manifest/status": ("/manifest", "/org/", "/gear/manifest", "/gear/org/"),
     "/ideas/review": ("/ideas", "/idea/"),
