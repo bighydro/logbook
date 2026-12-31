@@ -102,6 +102,7 @@ ROUTES = frozenset(
         "/life/chapters",
         "/life/stories",
         "/life/typical-year",
+        "/life/typical-year/picture",
         "/manifest",
         "/manifest/people",
         "/org/ID",
@@ -633,6 +634,7 @@ def walked(
                     "/search?q=ola",  # a search with hits
                     "/search?q=ola&page=0",  # and one refused
                     "/life",  # the Life door, not in the navigation yet
+                    "/life/typical-year/picture",  # linked once the years have something to say
                     "/ask?q=ola",  # Ask: an answer of moments
                     "/ask?q=ola&page=0",  # and one refused
                 ],

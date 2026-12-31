@@ -31,7 +31,9 @@ a year that is hardly there does not speak for the others. Four such years are n
 counts with three days in it, a country with two. A year's home is the spot with most of its days,
 so a move is two homes and not a trip.
 
-Each finding is one rule, and says nothing unless a second look agrees:
+Each finding is one rule, and says nothing unless a second look agrees. There are 27; most years make
+some of them speak and leave the others silent. They stand under four headings: what comes back, how you
+move, what changed, what happened once.
 
 | Rule | Says | Second look |
 |---|---|---|
@@ -44,10 +46,43 @@ Each finding is one rule, and says nothing unless a second look agrees:
 | first times | the year with most new countries | three or more, more than any other year, the first two years left out |
 | furthest | the furthest from the nearest of that year's homes | two days there, so one wrong point says nothing; the homes of the years beside it give the same answer, so a move is not a journey |
 
+| a feast | Easter, Christmas Eve or New Year's Eve at the same spot away from home, four years in a row or more | up to the last one; a year without a word of that day ends the run |
+| a script | a month with two spots in it, always in the same order | five years, at most one the other way round |
+| the same places | the spots away from home in every year | two to five of them, at most a third of your spots |
+| the quiet month | the one month without a day abroad | you are abroad so often in the others that luck would give it less than once in a hundred times |
+| the first move | the date your year leaves home for the first time, within one week in the last four years | the days before it are known, and you do not leave so often that luck gives it |
+| easter | Easter somewhere else every time | six Easters known, no spot with more than two |
+| new year | 1 January in several countries | five of them known, half as many countries as years |
+| the camera day | the weekday most photographed, from years that rest on photos | 1.4 times the last weekday, first in most years, more than luck |
+| the way | the way travelled most, from one day to the next | twenty times, and twice as often as the next |
+| home stays | half of your stays at home end within so many days, a week at most | three years with 300 days, twenty stays, no silence in them |
+| fewest | the fewest countries in any year | five or more even then |
+| laps | the straight lines between your days, in laps of the Earth | two laps; a spot seen on one day alone is left out |
+| equator | how often you crossed it, at least | six times; the same |
+| weekends | weekends in two countries, more often than before | five years with thirty weekends known, each of the last two 1.6 times the ones before |
+| shorter stretches | the longest time in one country in a year, shrunk to less than half | six years with 300 days, each of the last shorter than each of the first |
+| a whole month | the last calendar month in one country, a year ago or more | every month since has two countries in the record |
+| all months | the first year with your home country in every month | the four years before each have a month without it |
+| the fullest month | the month with most countries, four or more | it stands alone at the top |
+| a winter skipped | a winter with one day in twenty north of Madrid at most | twenty days known in it, and most of your other winters are up there |
+
 It looks for no person and ranks nothing. A sentence does use your own place names, so a place you
 called after somebody ("Ola's cabin") shows that name. It never points out a place that stopped
 appearing: the reason may be a loss, and you did not ask. Countries are as coarse as `rollup
 countries` says they are. A rule read it; it may be wrong, and you decide.
+
+### A picture to share
+
+`/life/typical-year/picture` in `logbook serve` (linked from the page) makes one picture for a friend: up to
+five of the sentences in your own voice, "Around 23 June I am near Bergen", over the years as squares. It
+holds less than the page does. The names of your own places are taken out before the rules run, so it says
+countries and the large city nearby; home is only ever "home"; no point is in it; and the sentences about
+how long you stay at home and about a winter skipped are kept back. It does show about when you are usually
+away, which is for you to weigh. You see the picture as it will be, and can leave any sentence out.
+
+Nothing is sent by the Logbook. On a phone the button opens the phone's own share sheet; on a computer it
+saves a PNG. The share sheet needs a secure address (`https`, or the machine itself); elsewhere the picture
+is saved. The picture alone is `/life/typical-year.svg`, with its typefaces inside.
 
 ## What a Year is
 

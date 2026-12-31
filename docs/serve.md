@@ -1431,7 +1431,9 @@ so a page linked or bookmarked opens where it was.
   2026?*, an organisation you gave no word on asks for your role there. An org's status is tier 3: a page
   that reads tier 2 shows the organisation, says its word is tier 3, and asks nothing about it.
 - **Your typical year** (`/life/typical-year`, linked from the top of Life): what the years have in common, from
-  photos alone when there is no track ([the typical year](year.md#the-typical-year)). Never on an exported site.
+  photos alone when there is no track ([the typical year](year.md#the-typical-year)), and a picture of it to
+  share, without your own places or any exact spot ([a picture to share](year.md#a-picture-to-share)). Never on
+  an exported site.
 - **Stories** (`/life/stories`, linked from the top of Life): what people told, as they told it, from the
   `story/v1` lines `logbook add story` writes ([RFC 0028](../rfcs/0028-story-v1.md)). Each is the words under the
   time they are about, never sharper than it was said (*1961*, *May 1961*, *Before the war*), and one
