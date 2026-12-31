@@ -206,6 +206,7 @@ UNCHECKED_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("describe", ("mlx_vlm",)),
     ("judge", ("mlx_lm",)),
     ("mcp", ("mcp",)),
+    ("photos", ("pillow_heif",)),
     ("stream", ("ijson",)),
 )
 #: every extra the package has: what a pipx receipt's brackets name is read only when it is one of them

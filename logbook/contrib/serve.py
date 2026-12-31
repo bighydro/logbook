@@ -212,6 +212,7 @@ from . import (
     entity_status,
     friendship_book,
     gaps,
+    heic,
     held_mail,
     ideas,
     journey_photos,
@@ -2241,7 +2242,8 @@ class Site:
 
     def _photo(self, line_id: str, if_none_match: str | None) -> Response:
         """`/photo/ID`: the pixels of the photo line `ID` from the record's own attachment store
-        (`day_photos.stored`), as the Day page's thumbnail shows them: only for a photo line that
+        (`day_photos.opened`; an iPhone's HEIC as the JPEG made of it), as the Day page's thumbnail
+        shows them: only for a photo line that
         stands and that the gate lets through, in a media type every browser draws; a 404 for
         anything else, a line or not, so a reader learns nothing of a line above its gate. Its tag is
         the file's digest: the same bytes, kept."""
@@ -3364,6 +3366,9 @@ class Site:
         if len(drawn) < k:
             said += f"{DOT}{k - len(drawn)} starred not on this machine"
         out = [f'<p class="mute">{escape(said)}</p>\n']
+        undrawn = sum(day_photos.undrawn(self.lb, marks.lines[i]) for i in marks.photos if i in marks.lines)
+        if undrawn and not self.static:
+            out.append(f'<p class="mute">{escape(_undrawn_words(undrawn))}</p>\n')
         if drawn:
             out.append('<ul class="gallery">\n')
             out.extend(f'<li class="starred">{img}</li>\n' for _i, img in drawn)
@@ -3872,17 +3877,24 @@ class Site:
             ids = day_photos.starred_first([i for i in ids if i in marks.photos], marks.starred)
             if self.static or not ids:
                 return ""
-            items, missing = [], 0
+            items, missing, undrawn = [], 0, 0
             for id_ in ids:
                 image = self._thumbnail(id_, marks)
                 if image is None:
-                    missing += 1
+                    if day_photos.undrawn(self.lb, marks.lines[id_]):
+                        undrawn += 1
+                    else:
+                        missing += 1
                     if id_ not in marks.starred:
                         continue
                     image = f'<span class="name">{escape(marks.photos[id_])}</span>'
                 items.append(f'<li id="{_row_id(id_)}-strip">{image}{star([id_], False)}{raw([id_])}</li>')
             if missing:
                 items.append(f'<li class="mute">{_plural(missing, "photo")} not on this machine</li>')
+            if undrawn:
+                items.append(
+                    f'<li class="mute">{_plural(undrawn, "iPhone photo")} (HEIC) not drawn here</li>'
+                )
             return f'\n<ul class="strip" aria-label="the photos">{"".join(items)}</ul>'
 
         return strip
@@ -7002,6 +7014,20 @@ def _dt(term: str, text: str) -> str:
 
 def _num(n: int) -> Cell:
     return (f"{n:,}", "num")
+
+
+@functools.cache
+def _how_to_draw() -> str:
+    """How to add what draws an iPhone's photos to this Logbook as it is installed (`doctor`)."""
+    from . import doctor  # it reads the whole system, and most pages never need it
+
+    return doctor.how_to_add(heic.EXTRA).replace("pipx inject ", "pipx inject --force ", 1)
+
+
+def _undrawn_words(n: int) -> str:
+    """What the day's photos say of `n` iPhone photos the record keeps and this machine cannot draw."""
+    are, them = ("is", "it") if n == 1 else ("are", "them")
+    return f"{_plural(n, 'iPhone photo')} (HEIC) {are} in the record; to see {them} here: {_how_to_draw()}"
 
 
 def _plural(n: int, noun: str) -> str:

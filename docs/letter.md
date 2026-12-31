@@ -38,9 +38,9 @@ There is no image library among the record's tools, so the letter does not resiz
 the stored image with its metadata taken out, every pixel as it was. From a JPEG it drops the APP1 to
 APP15 segments (EXIF with the position and the camera, XMP, the maker's notes) and the comments; from a
 PNG every chunk but those that draw it (no text, no `eXIf`, no time). The browser scales it to the
-page. A photo over the cap once stripped, a GIF or a WebP (which it does not strip), one the store does
-not hold (a HEIC, a library's own path, an asset only Immich has) or a sealed one this machine cannot
-open is named instead. The stored file is never copied beside the letter.
+page. A photo over the cap once stripped, a GIF or a WebP (which it does not strip), an iPhone's
+HEIC, one the store does not hold (a library's own path, an asset only Immich has) or a sealed one this
+machine cannot open is named instead. The stored file is never copied beside the letter.
 
 ## The month card
 

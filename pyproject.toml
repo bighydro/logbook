@@ -46,6 +46,8 @@ describe = [
   "mlx-vlm>=0.1.20; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "pillow-heif>=0.18; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
+# `openlogbook[photos]`: the pages draw an iPhone's HEIC photos on Windows and Linux; a Mac draws them with its own `sips`
+photos = ["pillow-heif>=0.18"]
 mcp = ["mcp>=2"]  # `openlogbook[mcp]`: `logbook mcp` serves the record to an MCP host over stdio
 
 [project.urls]
@@ -153,7 +155,7 @@ dev = [
   "jsonschema>=4",
   # the extras whose tests run and whose modules mypy sees (an in-process MCP client, a faked socket):
   # named once, under [project.optional-dependencies], never repeated here
-  "openlogbook[crypto,sealed,ais,mcp,stream]",
+  "openlogbook[crypto,sealed,ais,mcp,stream,photos]",
 ]
 
 [build-system]

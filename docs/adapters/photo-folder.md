@@ -50,7 +50,8 @@ MP4, with nothing installed. Other types (GIF, CR3, AVI) are lines too, timed by
 
 A line points at its picture and does not hold it, so keep the folder. The Day page then counts the
 photos and draws none. With `--attachments` a copy of every file goes into the record's `attachments/`
-and the page draws the JPEG, PNG, GIF and WebP ones; a video, and a HEIC (what most iPhones take), are
-kept but only counted. Say it on the first import: added later, the copies are kept, but the lines already written
-do not change and the page still draws none. `add` calls the folder deletable only once the record
+and the page draws them: JPEG, PNG, GIF, WebP and HEIC, which is what most iPhones take
+([an iPhone's photos](../serve.md#an-iphones-photos): a Mac draws them as it is, Windows and Linux need
+one extra). A video is kept but only counted. Forgot it the first time? Add the same folder again with
+`--attachments`: no line is written twice, the copies are kept, and the page draws them. `add` calls the folder deletable only once the record
 holds every file in it.

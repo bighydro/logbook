@@ -441,7 +441,7 @@ def read(
         beside = previews.by_photo(idx.by_kind(previews.KIND, first, until), by_id, retracted)
         starred = stars.standing(idx.by_kind(keepers.KIND, first, until), retracted)
         written = idx.by_kind(notes.KIND, first, until)
-    pictured = {i for i, line in by_id.items() if i in beside or day_photos.refers(line)}
+    pictured = {i for i, line in by_id.items() if i in beside or day_photos.refers(lb, line)}
     every = shots(photos, days, pictured)
     passed = day_photos.passed(lb.root)
     told = _told(written, retracted)
