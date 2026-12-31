@@ -1102,13 +1102,19 @@ def month_text(m: Mapping[str, Any]) -> str:
 # -- the page --------------------------------------------------------------------------------------------
 
 
-def page(site: Site) -> str:
+def data(site: Site) -> dict[str, Any]:
+    """The typical year of the site's record through its gate, read once for the record as it stands."""
     tiers = None if site.tiers is None else tuple(sorted({int(t) for t in site.tiers}))
+    return site.shared(("typical year", tiers), lambda: read(site.lb, site.airports, tiers))
+
+
+def page(site: Site) -> str:
     try:
-        data = site.shared(("typical year", tiers), lambda: read(site.lb, site.airports, tiers))
-        body = _body(data)
+        body = _body(data(site))
     except registry_of_places.PlaceError as e:
         body = f'<p class="empty">{escape(str(e))}</p>\n'
+    if site.start is not None:  # `logbook start` runs this server, and can read more (`first_year`)
+        body += '<p><a class="pill" href="/start">Add more photos</a></p>\n'
     out = (
         '<div class="door-life typical">\n'
         f"<p>{door_life._a(site, '← Life', '/life')}</p>\n<h1>{escape(LINK)}</h1>\n{body}</div>\n"

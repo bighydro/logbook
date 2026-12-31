@@ -32,7 +32,11 @@ def tiff(
     gps_stamp: tuple[str, tuple[int, int, int]] | None = None,
     comment: bytes | None = None,
     order: str = ">",
+    at: tuple[float, float] | None = None,
 ) -> bytes:
+    def degrees(value: float) -> tuple[tuple[int, int], ...]:
+        return (round(abs(value) * 1_000_000), 1_000_000), (0, 1), (0, 1)
+
     def text(tag: int, value: str) -> tuple[int, int, int, bytes]:
         raw = value.encode() + b"\x00"
         return tag, 2, len(raw), raw
@@ -49,8 +53,9 @@ def tiff(
     if comment is not None:
         exif.append((0x9286, 7, len(comment), comment))
     if place:
-        gps += [text(1, "S" if south_west else "N"), fractions(2, LAT)]
-        gps += [text(3, "W" if south_west else "E"), fractions(4, LON)]
+        south, west = (south_west, south_west) if at is None else (at[0] < 0, at[1] < 0)
+        gps += [text(1, "S" if south else "N"), fractions(2, LAT if at is None else degrees(at[0]))]
+        gps += [text(3, "W" if west else "E"), fractions(4, LON if at is None else degrees(at[1]))]
     if gps_stamp is not None:
         gps += [fractions(7, tuple((n, 1) for n in gps_stamp[1])), text(29, gps_stamp[0])]
     main = [text(0x010F, camera[0]), text(0x0110, camera[1])] if camera else []

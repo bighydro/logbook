@@ -14,6 +14,15 @@
 
 [Why I built it](docs/letters/2026-10-12-why-i-built-it.md) · [The manifesto](MANIFESTO.md) · [First questions](docs/faq.md)
 
+## Your typical year, in five minutes
+
+```bash
+brew install bighydro/logbook/logbook
+logbook start
+```
+
+Your browser opens. Choose your photos, wait, and see what your years have in common. The photos stay where they are, and nothing leaves your computer.
+
 ## Try it
 
 A month of a person who does not exist, on your own machine. On a Mac with Homebrew it is three lines; on anything else, [the install page](docs/install.md) has yours.

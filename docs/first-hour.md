@@ -8,6 +8,19 @@ a folder on this computer.
 Every example here is the Oslo persona, Ines Nordmann, who does not exist; the addresses are at
 `example.org` and the numbers are in a reserved range. Put your own in their place.
 
+## Only your photos, first
+
+If all you want today is to see something of your own, type one line and leave the rest of this page for
+another evening:
+
+```
+$ logbook start
+```
+
+Your browser opens on a page that says which photos it found on this computer. Choose them, wait, and it
+shows [your typical year](year.md#the-typical-year): what your years have in common. It asks nothing else,
+and `logbook setup` carries on with the same record later.
+
 ## Before you start
 
 Open a terminal: on a Mac, *Terminal* in Applications → Utilities; on Windows, *Terminal* from the
@@ -363,7 +376,7 @@ a line's text. `verify` recomputes every hash and says *valid*; it will say so e
 changes.
 
 Then, at your pace: [Try it](try-it.md) runs every command on a demo record of a person who does not
-exist; [the 32 commands](commands.md) are one page, with the older names each still answers to; [the
+exist; [the 34 commands](commands.md) are one page, with the older names each still answers to; [the
 tour's *Sources*](tour.md#sources) lists the exports the adapters read, with the command for each; and
 `logbook doctor` is there whenever something feels off.
 

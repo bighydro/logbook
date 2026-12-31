@@ -1,6 +1,6 @@
 # The commands
 
-`logbook` has 32 commands, grouped here by what you are doing. `logbook --help` is this list on one
+`logbook` has 34 commands, grouped here by what you are doing. `logbook --help` is this list on one
 screen; `logbook <command> --help` has a command's arguments. Everything that was a command of its
 own before 0.6 still answers to its old name: it prints one line saying the new one and runs it (the
 table at the end, generated from the code by `scripts/command_aliases.py`).
@@ -17,6 +17,7 @@ writer reads `logbook.json` again before every batch and writes nothing when the
 
 | Command | What it does |
 |---|---|
+| `start` | the first five minutes: a page in your browser finds the photos on this computer (Apple Photos, a Google Photos export, your Pictures folder, or a folder you choose), reads them and shows your typical year; makes the record when there is none; run again, it opens the year ([your photos, first](year.md#from-your-photos-in-the-browser)) |
 | `init` | create a logbook (default `~/Logbook`) |
 | `setup` | the guided first run, one question at a time, resumable; and the record's settings: `setup places`, `setup assets`, `setup questions`, `setup day_start` ([where your day begins](settings.md)), `setup phone` (whether your own phone writes through the Library behind Tailscale Serve, off by default, [from your phone](serve.md#from-your-phone)), `setup agents list|add SENDER [--name NAME]|remove SENDER` (your own bots by the sender id Beeper gives them, whose lines `add beeper` and `sync beeper` mark machine text, [your own agents](adapters/agents.md#your-bots-through-beeper)), `setup speakers` (what separates voices on this machine and the voiceprints it keeps; `--fetch-model` downloads its models, the one network event; `--rebuild` makes the voiceprint registry again from the record, [speakers](speakers.md#voiceprints)); `setup map PATH` names the offline OpenStreetMap file maps are drawn from, its header read first, `--off` to remove it ([the map](map.md)); `setup places review` names the places you return to from what the record already knows, offline, and with `--ask-photos` from what your photo libraries say about the photos already in it ([places](places.md)) |
 | `doctor` | the check-up, one line per check, exit 1 on a fail, the crossing ceilings, the record's home (ADR 0022), the last scheduled run, the last restore test and the serve service among them, and lines dated outside their source's plausible range (`--implausible` lists them, [The doctor](doctor.md)); `--attachments` lists the lines whose attachment the store lacks, by source ([the attachment store](attachments.md#the-lines-whose-file-is-missing)); `--packet [--out FILE]` is a diagnostic to send a collaborator, with no line's content, no name, no home path and no value in it, and one probe of the dream endpoint when it is set ([Sending a diagnostic](doctor.md#sending-a-diagnostic)); `doctor sources` lists every adapter and, with `--gaps`, where each went quiet |

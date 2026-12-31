@@ -170,6 +170,7 @@ def _append_with(
     given: Mapping[str, Any] | None = None,
     dry_run: bool = False,
     recorded_as: Path | None = None,
+    watch: Callable[[Iterable[dict[str, Any]]], Iterable[dict[str, Any]]] | None = None,
 ) -> int:
     """Run one file adapter on `p`, append, print what was added and what it skipped; the count.
     A run that reaches its end is recorded in `state/imports.jsonl` (`inbox.finished`) under
@@ -191,7 +192,8 @@ def _append_with(
     (`logbook.contrib.inbox`), so an import that stopped resumes where the record holds the source up to,
     and `--restart` reads from the first byte again. With `dry_run` the adapter runs, the drafts
     are counted against the record and nothing is written: not a line, not an attachment, not the
-    manifest."""
+    manifest. `watch` is what every draft passes through on its way (`logbook start`'s page counts them,
+    and may end the run early); the lines counted on the terminal are then the page's to say."""
     from ..contrib import adapters
 
     if _say_disabled(lb, adapter.NAME):
@@ -275,6 +277,8 @@ def _append_with(
         options["airports"] = _airports(None)
     seq_before, produced = int(lb.meta["seq"]), [0]
     drafts = flights.reconcile(lb, run(p, **options), counts, options.get("airports"))
+    if watch is not None:
+        drafts = iter(watch(drafts))
     marked: list[tuple[dict[str, Any], list[str]]] | None = None
     if getattr(adapter, "KEEPERS", False):  # a photo library whose marks are keepers (RFC 0024)
         marked = []
@@ -297,7 +301,7 @@ def _append_with(
 
         n = lb.append_many(
             _counting_left(lb.root, _counted(drafts, produced), left),
-            progress=_progress,
+            progress=_progress if watch is None else None,
             committed=cursor.commit if cursor is not None else None,
             skipped=skipped,
         )
