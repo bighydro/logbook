@@ -14,7 +14,7 @@ logbook export crossing --to kari --since last --out ~/Handover/kari
 ```
 
 A member is a person, never a name the policy keeps for its own reader or door: `mcp`, `hermes`, `dream`,
-`site`, `vault`, `world`, `folder`, `heard`, `chat`, `phone`, `notion`, `letter` and `relationship`, in any
+`site`, `vault`, `world`, `folder`, `heard`, `chat`, `phone`, `notion`, `honcho`, `letter` and `relationship`, in any
 case, are refused in one sentence before anything is written, by `export crossing` and `export share day`
 alike, so a package never lands under a reader's entry, watermark or folder.
 
