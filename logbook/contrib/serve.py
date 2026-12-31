@@ -107,10 +107,11 @@ Three rules, each enforced here and tested in `tests/test_serve.py`:
   never by a fetch), the World page's canvas (`world.SCRIPT`, its data in two JSON blocks a browser
   never runs), the relive page's keys and swipe (`relive.SCRIPT`: it follows the page's own links
   to the day before and after) and the voyage's slider, play and click (`voyage.SCRIPT`, its points in
-  one JSON block a browser never runs, its map from `/life/voyage/map.svg`); every other page's policy
-  allows no script. The header tells the
-  browser what the markup already does, so nothing a payload carried could make a page fetch from
-  elsewhere even if the escaping here were wrong.
+  one JSON block a browser never runs, its map from `/life/voyage/map.svg`) and the typical year's
+  picture (`typical_picture.SCRIPT`: it draws the picture on the page as a PNG for the share
+  sheet); every other page's policy allows no script. The header tells the browser what the markup
+  already does, so nothing a payload carried could make a page fetch from elsewhere even if the escaping
+  here were wrong.
 - Read-only but for the POSTs above. The pages call the readers; the readers never write (not
   even `policy/stays.json`), and a GET writes nothing: a draft is offered, a proposal is a box, and
   nothing is taken until the owner clicks.
@@ -239,6 +240,7 @@ from . import (
     timeline_page,
     together,
     trip_page,
+    typical_picture,
     typical_year,
     voyage,
     week_close,
@@ -297,6 +299,7 @@ RECORD_PAGES = frozenset(
     | {voyage.PATH, voyage.TWIN, voyage.MAP_PATH}  # the voyage, on the Life door (`voyage`)
     | {stories_page.PATH}  # what people told (`stories_page`)
     | {typical_year.PATH}  # what the years have in common (`typical_year`)
+    | {typical_picture.PATH, typical_picture.SVG_PATH}  # and a picture of it (`typical_picture`)
     | {life_chapters.PATH}  # the chapters the record suggests (`life_chapters`)
     | {door_ask.PATH}  # Ask v1, the record's words as moments (`door_ask`)
     | door_gear.RECORD_PAGES  # the gear's parts the record and its settings make (`door_gear`)
@@ -515,6 +518,14 @@ VOYAGE_SCRIPT_HASH = (
 )
 # the voyage: the doors' policy (its fonts, its map from this machine) and its slider, play and click
 VOYAGE_CSP = doors.CSP.replace("style-src", f"script-src '{VOYAGE_SCRIPT_HASH}'; style-src")
+PICTURE_SCRIPT_HASH = (
+    "sha256-" + base64.b64encode(hashlib.sha256(typical_picture.SCRIPT.encode("utf-8")).digest()).decode()
+)
+# the picture of the typical year: the doors' policy (the picture from this machine) and its one script,
+# which draws that picture as a PNG and hands it to the device's share sheet
+PICTURE_CSP = doors.CSP.replace("style-src", f"script-src '{PICTURE_SCRIPT_HASH}'; style-src")
+# the picture itself: its two faces are inside it, and it may load nothing
+PICTURE_SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'none'"
 SVG_TYPE = "image/svg+xml"
 JSON_TYPE = "application/json"
 # the relive page's additions to the stylesheet: the Day's strip of photos, flush left, and the map
@@ -988,6 +999,8 @@ class Site:
             return self._together_file(path, etag)
         if path in (voyage.TWIN, voyage.MAP_PATH):
             return self._voyage_file(path, params, etag)
+        if path == typical_picture.SVG_PATH and not self.static:
+            return self._typical_picture(params, etag)
         csp = PLACES_CSP if path == "/places" else WORLD_CSP if path == "/world" else CSP
         if RELIVE_PATH.match(path) is not None:  # its keys, its photos and its map
             csp = RELIVE_CSP
@@ -1008,6 +1021,8 @@ class Site:
             or path in door_gear.FRAMED
         ):  # Life and the gear's own pages: fonts from here, no script
             csp = doors.CSP
+        if path == typical_picture.PATH:  # the picture to share: the doors' policy, and its one script
+            csp = doors.CSP if self.static else PICTURE_CSP
         if path == voyage.PATH:  # the voyage: the doors' policy, its map, and its one script
             csp = doors.CSP if self.static else VOYAGE_CSP
         if (
@@ -2580,6 +2595,8 @@ class Site:
             return stories_page.page(self)
         if path == "/life/typical-year" and not self.static:  # `typical_year.PATH`; never on an exported site
             return typical_year.page(self)
+        if path == "/life/typical-year/picture" and not self.static:  # `typical_picture.PATH`; never exported
+            return typical_picture.page(self, params)
         if path == door_gear.GEAR or path.startswith(f"{door_gear.GEAR}/"):
             return self.page_gear(path, params)
         raise NotFound(f"no page at {path}")
@@ -2619,6 +2636,20 @@ class Site:
         except (stays.SettingsError, day_start.DayStartError) as e:
             return self._error(500, str(e))
         response = Response(200, body, f"{kind}; charset=utf-8", etag=etag)
+        if etag is not None:
+            self._keep(etag, response)
+        return response
+
+    def _typical_picture(self, params: Mapping[str, str], etag: str | None) -> Response:
+        """The picture of the typical year alone (`typical_picture`), without what `?without=` names."""
+        try:
+            data = typical_picture.data_of(self)
+        except places.PlaceError as e:
+            return self._error(500, str(e))
+        if not data["sentences"]:
+            return self._error(404, "no picture yet: the typical year has nothing to say so far")
+        body = typical_picture.picture(data, typical_picture.left_out(params)).encode("utf-8")
+        response = Response(200, body, f"{SVG_TYPE}; charset=utf-8", etag=etag, csp=PICTURE_SVG_CSP)
         if etag is not None:
             self._keep(etag, response)
         return response

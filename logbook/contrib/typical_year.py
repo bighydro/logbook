@@ -30,12 +30,12 @@ from __future__ import annotations
 import csv
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from html import escape
 from importlib import resources
 from itertools import pairwise
-from math import comb
+from math import comb, exp
 from statistics import mean, median
 from typing import TYPE_CHECKING, Any
 
@@ -66,6 +66,11 @@ YEAR_OVER = (
     "12-15"  # the last year counts once its days reach this one: a running year has not had its autumn
 )
 ABROAD_NOT = 180  # the shortest stretch at home worth saying
+FULL_DAYS = 300  # a rule about how long a stay lasts reads only years with this many days in them
+FEAST_YEARS = 4  # a feast has a home after this many years in a row, up to the last one
+WHOLE_DAYS = 26  # a month spent in one country has this many days in the record, or nobody can say so
+LAP_KM = 40_075  # once around the Earth
+WINTER_NORTH = 40.0  # degrees: Madrid. Winters that reach no further north are a winter skipped
 HOME = "home"
 NOT_OWN = ("received", "screenshot")  # photos that do not say where the owner was
 MONTHS = [
@@ -82,6 +87,7 @@ MONTHS = [
     "November",
     "December",
 ]
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 # cities most people can place, for a latitude: name, degrees north
 LATITUDES = (
     ("Tromsø", 69.6), ("Reykjavik", 64.1), ("Oslo", 59.9), ("Copenhagen", 55.7), ("London", 51.5),
@@ -109,6 +115,7 @@ class Finding:
     years: int  # how many years it rests on
     month: int | None = None  # the month it is about, so two rules do not say one thing twice
     where: str | None = None  # the country it is about
+    group: str = ""  # the heading it stands under (`GROUPS`)
 
 
 @dataclass
@@ -120,6 +127,7 @@ class Table:
     countries: dict[str, str]  # code → English name
     homes: dict[str, set[int]] = field(default_factory=dict)  # year → its home spots
     years: list[str] = field(default_factory=list)  # the years that count
+    open_names: dict[int, str] = field(default_factory=dict)  # `names` without the owner's own places
 
     def country(self, code: str) -> str:
         return self.countries.get(code, code)
@@ -183,15 +191,16 @@ def table(
     for cell, inside in cells.items():
         if (code := country[cell]) is not None:
             spots_country[spot_of[cell]][code] += len(inside)
-    names = {}
+    names, open_names = {}, {}
     for n, (lat, lon) in enumerate(centres):
         code = next(iter(c for c, _ in spots_country[n].most_common(1)), None)
         names[n] = _name(lat, lon, code, places, airports, names_of)
+        open_names[n] = _name(lat, lon, code, (), airports, names_of)
     days = [
         Day(day, lat, lon, spot_of[_cell(lat, lon)], country[_cell(lat, lon)], source)
         for day, lat, lon, source in found
     ]
-    t = Table(days, names, names_of)
+    t = Table(days, names, names_of, open_names=open_names)
     fixed = {
         n
         for n, c in enumerate(centres)
@@ -233,6 +242,23 @@ def _name(
     if airport is not None and airport.city:
         return f"near {airport.city}"
     return f"one spot in {names.get(code, code)}" if code else "one spot far from any city"
+
+
+def _easter(year: int) -> str:
+    """Easter Sunday in the Gregorian calendar (Meeus, Jones and Butcher)."""
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * k) // 451
+    month, day = divmod(h + k - 7 * m + 114, 31)
+    return f"{year}-{month:02d}-{day + 1:02d}"
+
+
+FEASTS: tuple[tuple[str, Callable[[int], str]], ...] = (
+    ("Easter", _easter),
+    ("Christmas Eve", lambda year: f"{year}-12-24"),
+    ("New Year's Eve", lambda year: f"{year}-12-31"),
+)
 
 
 # -- the rules --------------------------------------------------------------------------------------------
@@ -441,16 +467,402 @@ def furthest(t: Table) -> list[Finding]:
     ]
 
 
-RULES: tuple[Callable[[Table], list[Finding]], ...] = (
-    same_days,
-    every_year,
-    latitude,
-    month_abroad,
-    most_returned,
-    at_home,
-    first_times,
-    furthest,
+def feasts(t: Table) -> list[Finding]:
+    """A feast that has a home: the same spot away from home on that day, `FEAST_YEARS` years in a row up
+    to the last one. Second look: a year without a word of that day ends the run."""
+    of = {d.day: d for d in t.days}
+    out = []
+    for name, on in FEASTS:
+        run: list[Day] = []
+        for year in range(int(t.days[-1].day[:4]), int(t.days[0].day[:4]) - 1, -1):
+            if on(year) > t.days[-1].day:
+                continue
+            d = of.get(on(year))
+            if d is None or d.spot in t.homes[d.day[:4]] or (run and d.spot != run[0].spot):
+                break
+            run.append(d)
+        if len(run) >= FEAST_YEARS:
+            text = f"{name} has found a home: {_at(t, run[0].spot)}, {len(run)} years in a row."
+            month = None if name == "Easter" else int(run[0].day[5:7])
+            out.append(Finding("a feast", text, len(run), month, run[0].country))
+    return out
+
+
+def easter(t: Table) -> list[Finding]:
+    """Easter somewhere else every time. Second look: six Easters known, no spot has more than two of
+    them, and the spots are at least two thirds of the years."""
+    of = {d.day: d.spot for d in t.days}
+    known = [
+        of[day]
+        for y in range(int(t.days[0].day[:4]), int(t.days[-1].day[:4]) + 1)
+        if (day := _easter(y)) in of
+    ]
+    spots = Counter(known)
+    if len(known) < 6 or len(spots) < len(known) * 2 / 3 or max(spots.values()) > 2:
+        return []
+    text = f"Easter never found a home: {len(spots)} different places in {len(known)} years."
+    return [Finding("easter", text, len(known))]
+
+
+def new_year(t: Table) -> list[Finding]:
+    """1 January in several countries. Second look: five of them known, in three countries at least, and
+    at least half as many countries as years."""
+    firsts = [str(d.country) for d in t.days if d.day[5:] == "01-01" and d.country in _known_countries(t)]
+    n = len(set(firsts))
+    if len(firsts) < 5 or n < 3 or n * 2 < len(firsts):
+        return []
+    text = f"In {len(firsts)} years you have spent 1 January in {n} different countries."
+    return [Finding("new year", text, len(firsts))]
+
+
+def month_script(t: Table) -> list[Finding]:
+    """A month with two spots in it, always in the same order. Second look: five years at least, and at
+    most one the other way round."""
+    first: dict[tuple[int, int], dict[str, str]] = defaultdict(dict)
+    could: dict[int, set[str]] = defaultdict(set)
+    for (year, month), those in _by_month(t).items():
+        could[month].add(year)
+        for d in those:
+            if d.spot not in t.homes[year]:
+                first[(month, d.spot)].setdefault(year, d.day)
+    found = []
+    often = [(key, years) for key, years in first.items() if len(years) >= 5]
+    for (month, a), at_a in often:
+        for (other, b), at_b in often:
+            if month != other or a == b:
+                continue
+            both = [y for y in at_a if y in at_b]
+            n, of = sum(at_a[y] < at_b[y] for y in both), len(could[month])
+            if n >= 5 and n / of >= USUAL and len(both) - n <= 1:
+                found.append((n / of, n, -month, of, a, b))
+    out = []
+    for _s, n, month, of, a, b in sorted(found, reverse=True)[:1]:
+        text = f"{MONTHS[-month - 1]} has a script: first {_at(t, a)}, then {_at(t, b)}, {_of(n, of)}."
+        out.append(Finding("a script", text, n))
+    return out
+
+
+def every_year_spots(t: Table) -> list[Finding]:
+    """The spots away from home in every year. Second look: there are two to five of them, in five years
+    at least, and they are the exception: at most a third of the spots away."""
+    seen: dict[int, set[str]] = defaultdict(set)
+    lived = {s for spots in t.homes.values() for s in spots}
+    for d in _counted(t):
+        if d.spot not in lived:
+            seen[d.spot].add(d.day[:4])
+    always = [s for s, years in seen.items() if len(years) == len(t.years)]
+    if len(t.years) < 5 or not 2 <= len(always) <= 5 or len(always) * 3 > len(seen):
+        return []
+    names = _and(sorted(t.names[s] for s in always))
+    text = f"Only {len(always)} places away from home are in every one of your {len(t.years)} years: {names}."
+    return [Finding("the same places", text, len(t.years))]
+
+
+def quiet_month(t: Table) -> list[Finding]:
+    """The month without a day abroad. Second look: it is one month alone, and luck would not give it:
+    the other months are abroad too often for that."""
+    could: dict[int, set[str]] = defaultdict(set)
+    abroad: dict[int, set[str]] = defaultdict(set)
+    home = {y: t.home_country(y) for y in t.years}
+    for (year, month), those in _by_month(t).items():
+        could[month].add(year)
+        if any(d.country and d.country not in home[year] for d in those):
+            abroad[month].add(year)
+    quiet = [m for m in could if len(could[m]) >= MIN_YEARS and not abroad[m]]
+    if len(quiet) != 1:
+        return []
+    (m,) = quiet
+    rest = sum(len(years) for k, years in could.items() if k != m)
+    p = sum(len(years) for years in abroad.values()) / rest if rest else 0.0
+    if (1 - p) ** len(could[m]) * 12 > CHANCE:
+        return []
+    n = len(could[m])
+    return [
+        Finding("the quiet month", f"In {MONTHS[m - 1]} you stay in your own country: {_of(n, n)}.", n, m)
+    ]
+
+
+def first_move(t: Table) -> list[Finding]:
+    """The day the year starts moving: the first day somewhere else than its first days, within one week
+    in the last four years. Second look: the record knows the days before it, and luck would not give it
+    to somebody who leaves as often as this owner does."""
+    if len(t.years) < 4:
+        return []
+    moves, trips = [], 0
+    for year in t.years[-4:]:
+        those = [d for d in t.days if d.day[:4] == year]
+        trips += sum(a.spot in t.homes[year] and b.spot not in t.homes[year] for a, b in pairwise(those))
+        if _day_of_year(those[0].day) > 5 or those[0].spot not in t.homes[year]:
+            return []
+        pair = next(((a, b) for a, b in pairwise(those) if b.spot != those[0].spot), None)
+        if pair is None or _between(pair[0].day, pair[1].day) > 4:
+            return []
+        moves.append(_day_of_year(pair[1].day))
+    reach = max(moves) - min(moves)
+    if reach > 7 or (1 - exp(-8 * trips / 4 / 365)) ** 3 > CHANCE:
+        return []
+    on = date(2024, 1, 1) + timedelta(days=round(median(moves)) - 1)
+    text = f"Your year starts moving around {on.day} {MONTHS[on.month - 1]}: four years in a row."
+    return [Finding("the first move", text, 4)]
+
+
+def camera_day(t: Table) -> list[Finding]:
+    """The weekday with a photo in most weeks, from the years that rest on photos. Second look: 1.4 times
+    the last weekday, first in most years, and luck would not give it to one of seven."""
+    per: dict[str, Counter[int]] = defaultdict(Counter)
+    from_photos = Counter(d.day[:4] for d in _counted(t) if d.source == "photo")
+    of_all = Counter(d.day[:4] for d in _counted(t))
+    for d in _counted(t):
+        if from_photos[d.day[:4]] >= 0.9 * of_all[d.day[:4]]:
+            per[d.day[:4]][date.fromisoformat(d.day).weekday()] += 1
+    if len(per) < MIN_YEARS:
+        return []
+    total = sum(per.values(), Counter())
+    top = max(range(7), key=lambda w: total[w])
+    first = sum(all(c[top] > c[w] for w in range(7) if w != top) for c in per.values())
+    if total[top] < 1.4 * min(total[w] for w in range(7)) or first / len(per) < USUAL:
+        return []
+    if _luck(first, len(per), 1 / 7) * 7 > CHANCE:
+        return []
+    text = f"{WEEKDAYS[top]} is your camera day: first of the week in {_of(first, len(per))}."
+    return [Finding("the camera day", text, first)]
+
+
+def corridor(t: Table) -> list[Finding]:
+    """The way travelled most, from one day to the next. Second look: twenty times at least, and twice as
+    often as the next one."""
+    ways: Counter[tuple[str, ...]] = Counter()
+    for a, b in pairwise(t.days):
+        if a.spot != b.spot and _between(a.day, b.day) == 1:
+            ends = [HOME if d.spot in t.homes[d.day[:4]] else _area(t.names[d.spot]) for d in (a, b)]
+            if ends[0] == ends[1]:  # two homes, or two spots with one name
+                ends = [_area(t.names[d.spot]) for d in (a, b)]
+            if ends[0] != ends[1]:
+                ways[tuple(sorted(ends, key=lambda e: (e != HOME, e)))] += 1
+    top = ways.most_common(2)
+    if not top or top[0][1] < 20 or (len(top) > 1 and top[1][1] * 2 > top[0][1]):
+        return []
+    (one, other), n = top[0]
+    return [Finding("the way", f"The way you travel most is between {one} and {other}: {n} times.", 1)]
+
+
+def laps(t: Table) -> list[Finding]:
+    """The straight lines between the days, in laps of the Earth: two at least. Second look: a spot seen
+    on one day alone is left out, so a wrong point adds nothing, and the number is never too high."""
+    km = sum(distance_km(a.lat, a.lon, b.lat, b.lon) for a, b in pairwise(_sure(t)))
+    n = int(km // LAP_KM)
+    if n < 2:
+        return []
+    return [Finding("laps", f"The straight lines between your days go around the Earth {n} times.", 1)]
+
+
+def equator(t: Table) -> list[Finding]:
+    """The times over the equator: six at least. Second look: as for the laps; a crossing and back between
+    two days of the record is not seen, so it says `at least`."""
+    n = sum((a.lat < 0) != (b.lat < 0) for a, b in pairwise(_sure(t)))
+    return [Finding("equator", f"You have crossed the equator at least {n} times.", 1)] if n >= 6 else []
+
+
+def fewest(t: Table) -> list[Finding]:
+    """The year with the fewest countries, when even that one has five."""
+    known = _known_countries(t)
+    per: dict[str, set[str | None]] = {y: set() for y in t.years}
+    for d in _counted(t):
+        if d.country in known:
+            per[d.day[:4]].add(d.country)
+    n = min(len(c) for c in per.values())
+    those = [y for y, c in per.items() if len(c) == n]
+    if n < 5:
+        return []
+    text = (
+        f"Even in {those[0]}, the year with the fewest, you were in {n} countries."
+        if len(those) == 1
+        else f"No year in your record has fewer than {n} countries."
+    )
+    return [Finding("fewest", text, len(t.years))]
+
+
+def home_stays(t: Table) -> list[Finding]:
+    """How long a stay at home lasts, in the last three full years: a week at most, for half of them.
+    Second look: twenty stays at least, none of them with a silence of more than two days in it."""
+    full = _full(t)[-3:]
+    if len(full) < 3:
+        return []
+    stays: list[int] = []
+    start: Day | None = None
+    before: Day | None = None
+    for d in t.days:
+        if d.day[:4] < full[0] or d.day[:4] > full[-1]:
+            continue
+        home = d.spot in t.homes[d.day[:4]]
+        if before is not None and _between(before.day, d.day) > 3:
+            start, before = None, None  # nobody knows how that stay went on
+        if home and before is not None and before.spot not in t.homes[before.day[:4]]:
+            start = d
+        elif not home and start is not None:
+            stays.append(_between(start.day, d.day))
+            start = None
+        before = d
+    if len(stays) < 20 or (n := round(median(stays))) > 7 or n < 1:
+        return []
+    return [Finding("home stays", f"Half of your stays at home end within {_days(n)}.", 3)]
+
+
+def weekend_borders(t: Table) -> list[Finding]:
+    """Weekends in two countries, more often than before. Second look: five years with thirty weekends
+    known; each of the last two is 1.6 times the years before them, and one weekend in twenty."""
+    known = _known_countries(t)
+    weekends: dict[str, dict[date, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for d in _counted(t):
+        on = date.fromisoformat(d.day)
+        if on.weekday() >= 4 and d.country in known:
+            weekends[d.day[:4]][on - timedelta(days=on.weekday())].append(str(d.country))
+    share = {}
+    for year, those in sorted(weekends.items()):
+        seen = [c for c in those.values() if len(c) >= 2]
+        if len(seen) >= 30:
+            share[year] = sum(len(set(c)) > 1 for c in seen) / len(seen)
+    if len(share) < 5:
+        return []
+    *early, one, two = share.values()
+    if min(one, two) < 0.05 or min(one, two) < 1.6 * mean(early):
+        return []
+    now, then = round(1 / mean([one, two])), mean(early)
+    some = f"One in {now} of your weekends crosses" if now > 1 else "Most of your weekends cross"
+    was = "hardly ever before" if then < 0.02 else f"one in {round(1 / then)} before"
+    return [Finding("weekends", f"{some} a border now, {was}.", len(share))]
+
+
+def shorter_stretches(t: Table) -> list[Finding]:
+    """The longest time in one country in each year, when it has shrunk to less than half. Second look: six
+    full years, and each of the last ones is shorter than each of the first."""
+    longest = []
+    for year in _full(t):
+        those = [d for d in t.days if d.day[:4] == year and d.country]
+        best, start = 0, those[0]
+        for a, b in pairwise(those):
+            if b.country != start.country:
+                best, start = max(best, _between(start.day, a.day) + 1), b
+        longest.append(max(best, _between(start.day, those[-1].day) + 1))
+    third = len(longest) // 3
+    if len(longest) < 6 or max(longest[-third:]) >= min(longest[:third]):
+        return []
+    was, now = mean(longest[:third]), mean(longest[-third:])
+    if now > 0.4 * was:
+        return []
+    text = f"Your longest time in one country has shrunk from {was:.0f} days a year to {now:.0f}."
+    return [Finding("shorter stretches", text, len(longest))]
+
+
+def whole_month(t: Table) -> list[Finding]:
+    """The last calendar month spent in one country, a year ago or more. Second look: every month since has
+    two countries in the record, so a silence never speaks."""
+    known = _known_countries(t)
+    per: dict[str, list[str]] = defaultdict(list)
+    for d in t.days:
+        if d.country in known:
+            per[d.day[:7]].append(str(d.country))
+    last = t.days[-1].day
+    since = 0
+    year, month = int(last[:4]), int(last[5:7])
+    if (date.fromisoformat(last) + timedelta(days=1)).day != 1:  # a month not over says nothing
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    while there := per.get(f"{year}-{month:02d}"):
+        if len(set(there)) == 1:
+            break
+        since += 1
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    if not there or since < 12 or len(there) < WHOLE_DAYS:
+        return []
+    text = f"Your last whole month in one country was {MONTHS[month - 1]} {year}."
+    return [Finding("a whole month", text, 1)]
+
+
+def all_months(t: Table) -> list[Finding]:
+    """The home country in every month of the last year, for the first time. Second look: four years before
+    it, and each has a month with days in it and none of them there."""
+    *before, last = t.years
+    code = Counter(d.country for d in t.days if d.day[:4] == last and d.spot in t.homes[last]).most_common(1)[
+        0
+    ][0]
+    if code is None or len(before) < MIN_YEARS:
+        return []
+    if len({d.day[5:7] for d in t.days if d.day[:4] == last and d.country == code}) < 12:
+        return []
+    without = {year for (year, _m), those in _by_month(t).items() if all(d.country != code for d in those)}
+    if not without.issuperset(before):
+        return []
+    return [Finding("all months", f"{last} is the first year with {t.country(code)} in every month.", 1)]
+
+
+def fullest_month(t: Table) -> list[Finding]:
+    """The month with the most countries: four at least. Second look: it stands alone at the top."""
+    known = _known_countries(t)
+    per: dict[str, set[str | None]] = defaultdict(set)
+    for d in t.days:
+        if d.country in known:
+            per[d.day[:7]].add(d.country)
+    top = sorted(((len(c), m) for m, c in per.items()), reverse=True)[:2]
+    if not top or top[0][0] < 4 or (len(top) > 1 and top[1][0] == top[0][0]):
+        return []
+    n, month = top[0]
+    text = f"In {_month(month)} you were in {n} countries, more than in any other month."
+    return [Finding("the fullest month", text, 1)]
+
+
+def skipped_winter(t: Table) -> list[Finding]:
+    """A winter spent in the south: December to February with one day in twenty north of Madrid at most.
+    Second look: twenty days known in it, some in each month; three other winters, and half of them have
+    a quarter of their days or more up there. The latest one, when there are two."""
+    winters: dict[int, list[Day]] = defaultdict(list)
+    for d in t.days:
+        month = int(d.day[5:7])
+        if month in (12, 1, 2):
+            winters[int(d.day[:4]) - (month < 3)].append(d)
+    share = {
+        y: sum(d.lat > WINTER_NORTH for d in those) / len(those)
+        for y, those in winters.items()
+        if len(those) >= 20
+        and min(Counter(d.day[5:7] for d in those).values()) >= 3
+        and len({d.day[5:7] for d in those}) == 3
+    }
+    skipped = [y for y, s in share.items() if s <= 0.05]
+    others = [s for y, s in share.items() if y not in skipped]
+    if not skipped or len(others) < 3 or len(skipped) > 2 or median(others) < 0.25:
+        return []
+    y = max(skipped)
+    n = sum(d.lat > WINTER_NORTH for d in winters[y])
+    few = "Not one" if n == 0 else f"Only {n}"
+    text = f"{few} of {len(winters[y])} days in the winter of {y} to {y + 1} was north of Madrid."
+    return [Finding("a winter skipped", text if n < 2 else text.replace(" was ", " were "), 1)]
+
+
+# the headings of the page, and the rules under each, in the order they are said
+GROUPS: tuple[tuple[str, tuple[Callable[[Table], list[Finding]], ...]], ...] = (
+    (
+        "What comes back",
+        (
+            same_days,
+            every_year,
+            month_abroad,
+            feasts,
+            month_script,
+            every_year_spots,
+            most_returned,
+            quiet_month,
+            first_move,
+            easter,
+            new_year,
+        ),
+    ),
+    (
+        "How you move",
+        (latitude, corridor, camera_day, home_stays, fewest, laps, equator),
+    ),
+    ("What changed", (weekend_borders, shorter_stretches, whole_month, all_months)),
+    ("What happened once", (at_home, first_times, fullest_month, skipped_winter, furthest)),
 )
+RULES = tuple(rule for _title, rules in GROUPS for rule in rules)
 
 
 def findings(t: Table) -> list[Finding]:
@@ -459,13 +871,13 @@ def findings(t: Table) -> list[Finding]:
     if len(t.years) < MIN_YEARS:
         return []
     out: list[Finding] = []
-    for rule in RULES:
+    for title, rule in ((title, rule) for title, rules in GROUPS for rule in rules):
         for f in rule(t):
             said = {(g.month, g.where) for g in out if g.month is not None}
             places = {g.where for g in out if g.rule in ("the same days", "a month abroad")}
             if (f.month, f.where) in said or (f.rule == "the return" and f.where in places):
                 continue
-            out.append(f)
+            out.append(replace(f, group=title))
     return out
 
 
@@ -523,7 +935,9 @@ def read(lb: Logbook, airports: Airports | None = None, tiers: Sequence[int] | N
         "until": t.days[-1].day if t.days else None,
         "years": t.years,
         "needs": MIN_YEARS,
-        "findings": [{"rule": f.rule, "text": f.text, "years": f.years} for f in findings(t)],
+        "findings": [
+            {"rule": f.rule, "group": f.group, "text": f.text, "years": f.years} for f in findings(t)
+        ],
         "months": months(t),
         "weeks": weeks(t),
     }
@@ -551,6 +965,26 @@ def _most(names: Iterable[str]) -> str | None:
     if not top or top[0][1] < MONTH_DAYS or (len(top) > 1 and top[1][1] == top[0][1]):
         return None
     return top[0][0]
+
+
+def _full(t: Table) -> list[str]:
+    """The years that count with `FULL_DAYS` days in them: how long a stay lasts needs every day."""
+    count = Counter(d.day[:4] for d in t.days)
+    return [y for y in t.years if count[y] >= FULL_DAYS]
+
+
+def _sure(t: Table) -> list[Day]:
+    """The days at a spot the record has twice: one wrong point in one photo is not a journey."""
+    count = Counter(d.spot for d in t.days)
+    return [d for d in t.days if count[d.spot] >= 2]
+
+
+def _area(name: str) -> str:
+    return f"the {name[5:]} area" if name.startswith("near ") else name
+
+
+def _days(n: int) -> str:
+    return "a day" if n == 1 else f"{n} days"
 
 
 def _known_countries(t: Table) -> set[str]:
@@ -672,7 +1106,7 @@ def page(site: Site) -> str:
     tiers = None if site.tiers is None else tuple(sorted({int(t) for t in site.tiers}))
     try:
         data = site.shared(("typical year", tiers), lambda: read(site.lb, site.airports, tiers))
-        body = _body(data)
+        body = _body(site, data)
     except registry_of_places.PlaceError as e:
         body = f'<p class="empty">{escape(str(e))}</p>\n'
     out = (
@@ -682,14 +1116,17 @@ def page(site: Site) -> str:
     return doors.page(site, doors.LIFE, LINK, out, style_=door_life.STYLE + STYLE)
 
 
-def _body(data: Mapping[str, Any]) -> str:
+def _body(site: Site, data: Mapping[str, Any]) -> str:
     out = []
     if said := missing(data):
         out.append(f'<p class="empty">{escape(said)}</p>\n')
     if data["findings"]:
-        out.append('<ol class="findings">\n')
-        out += [f"<li>{escape(f['text'])}</li>\n" for f in data["findings"]]
-        out.append("</ol>\n")
+        out.append(f"<p>{door_life._a(site, 'A picture to share', f'{PATH}/picture', cls='pill')}</p>\n")
+        for title, _rules in GROUPS:
+            if texts := [f["text"] for f in data["findings"] if f["group"] == title]:
+                out.append(f'<h2 class="group">{escape(title)}</h2>\n<ol class="findings">\n')
+                out += [f"<li>{escape(text)}</li>\n" for text in texts]
+                out.append("</ol>\n")
     if data["weeks"]:
         out.append(_weeks_svg(data["weeks"]))
     if len(data["years"]) >= data["needs"]:
@@ -735,6 +1172,8 @@ STYLE = """
 border-top:1px solid var(--line, #E3DED3)}
 .typical ol.findings li:first-child{border-top:0;padding-top:0}
 .typical h2{margin:0 0 12px}
+.typical h2.group{font:500 15px var(--sans, system-ui, sans-serif);letter-spacing:0;
+color:var(--pencil, #62666D);margin:28px 0 14px}
 .typical .grid{overflow-x:auto;margin:0 0 44px}
 .typical .wide{min-width:640px}
 .typical svg{display:block;width:100%;max-width:100%;height:auto}
