@@ -587,7 +587,10 @@ def _place_words(entry: Mapping[str, Any]) -> str | None:
 
 def _photo(lb: Logbook, line: Line, d: str, held: Counter[str]) -> Photo:
     name = stars.title(line)
-    found = day_photos.opened(lb, line)
+    held_here = day_photos.stored(lb, line)
+    if held_here is not None and held_here.media_type == day_photos.HEIC:
+        held_here = None  # what the letter embeds is the stored picture itself, never one made of it
+    found = None if held_here is None else day_photos.opened(lb, line)
     if found is None:
         held["photos_not_here"] += 1
         return Photo(d, name)

@@ -348,7 +348,8 @@ https://github.com/bighydro/logbook stable` which commit `stable` names.
 
 Some features need an extra library: reading an encrypted iPhone backup and sharing a signed page
 (both `crypto`), sealing tiers 2 and 3 at rest (`sealed`), reading a multi-gigabyte export such as
-Dawarich's or Spotify's (`stream`), serving the record to an AI assistant (`mcp`), listening to ships
+Dawarich's or Spotify's (`stream`), serving the record to an AI assistant (`mcp`), drawing an
+iPhone's photos on Windows and Linux (`photos`; a Mac needs nothing), listening to ships
 (`ais`), transcribing voice memos (`transcribe`), telling the voices of a recording apart (`speakers`,
 beside `transcribe`; it brings torch, with CUDA on Linux: the two took six and a half minutes and about
 10 GB of disk on one Linux machine), and the two local models on Apple silicon (`judge`, `describe`;

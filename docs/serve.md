@@ -1086,10 +1086,11 @@ nothing fetched:
   retraction is above it, and a model's draft the `dream` entry withholds (the Day shows its row,
   never its words) read as no line (`404`), the same words as an id the record does not have.
 - **Photos.** A row's photos are a strip under it, the starred ones first: a thumbnail for each
-  photo whose pixels the record's attachment store holds in a type every browser draws (JPEG, PNG,
-  GIF, WebP), from `/photo/ID`; a starred photo the store does not hold by name; the rest counted,
-  *3 photos not on this machine*. A photo only your library holds, a HEIC, a reference whose file is
-  not there: counted, never a broken image. The page never asks a photo library for a picture (an
+  photo whose pixels the record's attachment store holds as a JPEG, PNG, GIF, WebP or an iPhone's
+  HEIC, from `/photo/ID`; a starred photo the store does not hold by name; the rest counted,
+  *3 photos not on this machine*. A photo only your library holds, a reference whose file is
+  not there: counted, never a broken image. [An iPhone's photos](#an-iphones-photos) says how a HEIC
+  is drawn. The page never asks a photo library for a picture (an
   Immich line keeps the asset's id and the original's path, no URL). A sealed file is a thumbnail
   only when this machine's identity opens it. Photos no row holds have
   their strip under *Photos outside any stay*; on a day with no stay or move at all the timeline
@@ -1105,6 +1106,22 @@ nothing fetched:
   keeper" and RFC 0041 has no "not starred", so the no is the review's own bookkeeping,
   `state/photo-review.json`, and the photo stays on the Day. Both post to `/star`, so another command
   writing the record is the Library's one answer (`409`, the form kept) and nothing is written.
+
+### An iPhone's photos
+
+An iPhone keeps its photos as HEIC, which Safari draws and Chrome, Edge and Firefox do not. The page is
+given a JPEG made on this machine, at most 2048 pixels on its longer side. Your original stays as it is
+in the record, and no line is written.
+
+- **On a Mac** nothing needs installing: `sips`, which is part of macOS, makes it.
+- **On Windows and Linux** it takes the `photos` extra (`pillow-heif`, about 45 MB). Without it the page
+  counts them, *3 iPhone photos (HEIC) are in the record; to see them here:*, and prints the line that
+  adds it to your install.
+
+A JPEG made once is kept in the folder your index is in (`~/Library/Caches/logbook` on a Mac), readable
+by you alone and at most 1 GB together; delete it and it is made again. One made from a sealed photo is
+never kept. The same photos are drawn wherever the Library shows a photo: a trip, relive, a friendship.
+The [letter](letter.md) and the [printed page](print.md) still name a HEIC instead.
 
 A static site (`logbook export site`) draws none of the images and carries neither the review nor
 the links to `/line`: its rows name their photos.

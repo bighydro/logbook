@@ -88,7 +88,7 @@ OLDER = "skipped_older"
 LEFT_COUNTS = (UNREADABLE, NOT_MEDIA, OLDER)
 LEFT_HINT = (  # said after an import whose pictures the record does not hold
     "the pictures stay where they are and the Day page only counts them; `logbook add --attachments`"
-    " keeps a copy of each in the record, and the page draws the JPEG and PNG ones"
+    " keeps a copy of each in the record, and the page draws them"
 )
 COUNTS = (LIVE_PAIRS, NO_OFFSET, AT_FROM_NAME, AT_FROM_FILE, STORED, SAME_FILE, UNREADABLE, NOT_MEDIA, OLDER)
 

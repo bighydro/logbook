@@ -75,7 +75,7 @@ from urllib.parse import urlsplit
 from ..core import day_start, kept, sealing, stays, stopping, store
 from ..core import index as index_module
 from ..core.store import Logbook, _alive
-from . import close_log, day_photos, spend
+from . import close_log, day_photos, heic, spend
 
 if TYPE_CHECKING:
     from ..core.flights import Airports
@@ -862,20 +862,21 @@ def settled(lb: Logbook, site: Site) -> str:
     """What the pages read besides the lines and the clock: `logbook.json` without its head and seq,
     the settings beside the chain (`kept.stamp`), the code that renders them (logbook's version and
     the source of every module of the package, `_code`), the places the owner said no to and the
-    circle's pages (`Site.settings`), and the gate the site reads through (`gate`). What these say, not
-    when they were written: a file written again with the same words is the same stamp. A build under
-    another is a full one, and a page written under another is never reused as this one's
-    (`Page.settled`), so nothing a sync, a close or a build itself writes belongs here: a file one page
-    reads is that page's (`Beside`)."""
+    circle's pages (`Site.settings`), what draws an iPhone's photos (`heic.decoder`), and the gate
+    the site reads through (`gate`). What these say, not when they were written: a file written again
+    with the same words is the same stamp. A build under another is a full one, and a page written
+    under another is never reused as this one's (`Page.settled`), so nothing a sync, a close or
+    a build itself writes belongs here: a file one page reads is that page's (`Beside`)."""
     from .. import __version__
 
     tiers = json.dumps(gate(site.tiers))
-    key = (str(lb.root), __version__, _code(), tiers, *site.settings_stats(), *_stats(lb))
+    draws = f"heic {heic.decoder()}"
+    key = (str(lb.root), __version__, _code(), tiers, draws, *site.settings_stats(), *_stats(lb))
     with _STAMPS_LOCK:
         found = _STAMPS.get(key)
     if found is not None:
         return found
-    stamp = kept.stamp(lb, __version__, _code(), *site.settings(), tiers)
+    stamp = kept.stamp(lb, __version__, _code(), *site.settings(), tiers, draws)
     with _STAMPS_LOCK:
         if len(_STAMPS) >= STAMPS_KEPT:
             _STAMPS.clear()

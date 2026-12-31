@@ -127,11 +127,15 @@ def _hold(lb: Logbook) -> dict[str, object]:
 # -- 1. the photos ---------------------------------------------------------------------------------------
 
 
-def test_the_photos_are_a_strip_under_their_row_starred_first_and_never_a_broken_image(lb: Logbook) -> None:
+def test_the_photos_are_a_strip_under_their_row_starred_first_and_never_a_broken_image(
+    lb: Logbook, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """At the cafe: the library's favourite (a keeper, so starred) and two more, one whose pixels the
     store holds (a PNG), one whose reference names a file the store does not have, and a HEIC the
-    store holds, which no browser can be relied on to draw. One strip under the cafe's row: the
-    starred photo first, one thumbnail (the PNG, from the server's own path), the other three counted."""
+    store holds, on a machine with nothing to draw one. One strip under the cafe's row: the starred
+    photo first, one thumbnail (the PNG, from the server's own path), the other three counted, the HEIC
+    apart, with what to install."""
+    monkeypatch.setattr(day_photos.heic, "decoder", lambda: None)
     png = _stored_photo(lb, utc(WEDNESDAY, "12:40"), CAFE, _png((40, 90, 120)), "image/png")
     heic = _stored_photo(
         lb, utc(WEDNESDAY, "12:45"), CAFE, b"\x00\x00\x00\x18ftypheic" + b"\0" * 16, "image/heic"
@@ -149,7 +153,9 @@ def test_the_photos_are_a_strip_under_their_row_starred_first_and_never_a_broken
     shown_above = page[: page.find('<section class="review"')]
     assert re.findall(r'<img [^>]*src="([^"]+)"', shown_above) == [f"/photo/{png['id']}"], "one thumbnail"
     assert re.search(r"<img [^>]*alt=\"[^\"]+\"", strip) and "max-width" in page
-    assert "3 photos not on this machine" in strip, strip
+    assert "2 photos not on this machine" in strip, strip
+    assert "1 iPhone photo (HEIC) not drawn here" in strip, strip
+    assert re.search(r"1 iPhone photo \(HEIC\) is in the record; to see it here: [^<]*photos", page)
     for line in (heic, lost_line, favourite):
         assert f'src="/photo/{line["id"]}"' not in page
     shown = _site(lb).respond(f"/photo/{png['id']}", "")
