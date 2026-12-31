@@ -1106,7 +1106,7 @@ def page(site: Site) -> str:
     tiers = None if site.tiers is None else tuple(sorted({int(t) for t in site.tiers}))
     try:
         data = site.shared(("typical year", tiers), lambda: read(site.lb, site.airports, tiers))
-        body = _body(site, data)
+        body = _body(data)
     except registry_of_places.PlaceError as e:
         body = f'<p class="empty">{escape(str(e))}</p>\n'
     out = (
@@ -1116,12 +1116,12 @@ def page(site: Site) -> str:
     return doors.page(site, doors.LIFE, LINK, out, style_=door_life.STYLE + STYLE)
 
 
-def _body(site: Site, data: Mapping[str, Any]) -> str:
+def _body(data: Mapping[str, Any]) -> str:
     out = []
     if said := missing(data):
         out.append(f'<p class="empty">{escape(said)}</p>\n')
     if data["findings"]:
-        out.append(f"<p>{door_life._a(site, 'A picture to share', f'{PATH}/picture', cls='pill')}</p>\n")
+        out.append(f'<p><a class="pill" href="{PATH}/picture">A picture to share</a></p>\n')
         for title, _rules in GROUPS:
             if texts := [f["text"] for f in data["findings"] if f["group"] == title]:
                 out.append(f'<h2 class="group">{escape(title)}</h2>\n<ol class="findings">\n')
