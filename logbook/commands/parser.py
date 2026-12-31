@@ -1,5 +1,5 @@
 """The parser: every command's arguments, registered in the order `logbook --help` lists them, and
-that help itself: one screen, the 33 commands in seven groups by what a person is doing, one line
+that help itself: one screen, the 34 commands in seven groups by what a person is doing, one line
 each (the October 2026 audit, Decision 1).
 
 A command's arguments live next to the command, in its family's module (`<command>_arguments`
@@ -32,6 +32,7 @@ from . import (
     review,
     rollup,
     serve,
+    start,
     sync,
     transcript,
     videos,
@@ -40,7 +41,7 @@ from .common import Subparsers
 
 #: the groups of `logbook --help`, in order: a header, then the commands under it
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("start", ("init", "setup", "doctor")),
+    ("start", ("start", "init", "setup", "doctor")),
     (
         "write",
         ("add", "import", "sync", "goal", "chapter", "review", "status", "hold", "star", "unstar", "with"),
@@ -53,6 +54,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 ARGUMENTS: tuple[Callable[[Subparsers], None], ...] = (
+    start.start_arguments,
     record.init_arguments,
     record.setup_arguments,
     record.doctor_arguments,
@@ -89,7 +91,7 @@ ARGUMENTS: tuple[Callable[[Subparsers], None], ...] = (
 )
 
 DESCRIPTION = "A diary that writes itself. `logbook <command> --help` explains one command."
-NEW = "New? `logbook demo` to try a made-up record, then `logbook setup` for your own."  # 80 columns at most
+NEW = "New? `logbook start` reads your own photos; `logbook demo` is a made-up record."  # 80 columns at most
 USAGE = "logbook [--version] [--identity-file PATH] [--no-wait] <command> ..."  # one line, never wrapped
 WIDTH = 80  # one screen: no line of the root help is wider
 

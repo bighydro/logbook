@@ -251,8 +251,8 @@ from . import (
 from . import plan as plan_reader
 from .map import MapError
 
-if TYPE_CHECKING:  # the review reads the adapters' phone rules: loaded by the People page, never by `--help`
-    from . import people_review
+if TYPE_CHECKING:  # both read the adapters: loaded by the People page and `logbook start`, never by `--help`
+    from . import first_year, people_review
 
 T = TypeVar("T")
 HOST = "127.0.0.1"  # the one host the server binds; anything else is refused
@@ -813,6 +813,8 @@ class Site:
         self.on_stale = on_stale
         # told the stamp (`library_build.settled`) when it is not the build's: the rebuild, once a stamp
         self.on_restamp = on_restamp
+        # the first-run pages, on the server `logbook start` runs and on no other (`first_year`)
+        self.start: first_year.Start | None = None
         self._lock = threading.Lock()
         # the review queues are read (their tables built once) and acted on under it
         self._review_lock = threading.Lock()
@@ -1258,7 +1260,14 @@ class Site:
         time (`_write_lock`)."""
         day_act = DAY_ACT.match(path)
         week_act = WEEK_ACT.match(path)
-        if path not in WRITE_PATHS and path not in LINE_ACTS and day_act is None and week_act is None:
+        starting = self.start is not None and self.start.takes(path)
+        if (
+            path not in WRITE_PATHS
+            and path not in LINE_ACTS
+            and day_act is None
+            and week_act is None
+            and not starting
+        ):
             posts = ", ".join(WRITE_PATHS)
             return self._error(
                 404,
@@ -1274,7 +1283,7 @@ class Site:
         proxied = phone.proxied(asked)
         if (
             not _loopback(client)
-            or (proxied and not phone.allows(self.lb.meta, origin, asked))
+            or (proxied and (starting or not phone.allows(self.lb.meta, origin, asked)))
             or (not proxied and origin is not None and not _loopback_origin(origin))
             or (not proxied and phone.cross(asked))
         ):
@@ -1309,13 +1318,22 @@ class Site:
                 " `logbook review video`",
             }.get(
                 path,
-                "a week is closed from this machine only, through the server's own pages or `logbook goal"
-                " review` and `logbook day reflect --intention`"
+                "photos are chosen on this machine only, through the page `logbook start` opens"
+                if starting
+                else "a week is closed from this machine only, through the server's own pages or `logbook"
+                " goal review` and `logbook day reflect --intention`"
                 if week_act is not None
                 else "a day is reflected on and signed from this machine only, through the server's own"
                 " pages or `logbook day reflect`",
             )
             return self._error(403, f"refused {where}: {what}, {phone.FROM_PHONE}; nothing was written")
+        if self.start is not None:
+            if starting:
+                return self.start.post(path, form)
+            if self.start.running:  # it writes the record on a thread of its own, for minutes
+                return self._error(
+                    409, "Your photos are still being read; nothing was written. Try again when they are in."
+                )
         try:
             if day_act is not None:
                 day, act = day_act.group(1), day_act.group(2)
@@ -7205,6 +7223,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._taken(asked)
         path, _, query = self.path.partition("?")
+        if server.site.start is not None and server.site.start.answers(path):
+            if phone.here(asked, server.server_port):  # it lists this machine's folders: never a phone's
+                self._send(server.site.start.get(path, query), body)
+            else:
+                self._send(refused(403, "Photos are chosen on this machine only."), body)
+            return
         if (moved := server.site.moved(path, query)) is not None:  # an old address: its door (RFC 0047 §9)
             self._send(moved, body)
             return
@@ -7391,6 +7415,8 @@ class Handler(BaseHTTPRequestHandler):
         server = self._served()
         if server is None:
             super().log_message(format, *args)
+            return
+        if server.site.start is not None:  # someone's first Terminal: what they are told, and no more
             return
         with server.lock:
             if not server.closing.is_set():
@@ -7705,26 +7731,36 @@ def serve(
     voice: Voice | None = None,
     built: bool = False,
     limit_s: float = LIMIT_S,
+    start: Callable[[Site], first_year.Start] | None = None,
+    ready: Callable[[str], None] | None = None,
 ) -> None:
     """Serve the record until Ctrl-C, every page rendered as it is asked for, or with `built`
     (`--built`, labs) from the pages built ahead; a page read longer than `limit_s` stopped and said so
-    (`math.inf`: none). `HostError` and OSError as `make_server`."""
+    (`math.inf`: none). `start` gives the server its first-run pages (`logbook start`), and `ready` is
+    then told the address in place of `announce`. `HostError` and OSError as `make_server`."""
     server = make_server(lb, host, port, airports, voice, built=built, say=announce, limit_s=limit_s)
+    if start is not None:
+        server.site.start = start(server.site)
     if sys.platform != "win32":  # `kill -USR1 <pid>`: every stack to the log, the server running on
         with contextlib.suppress(AttributeError, ValueError, OSError):  # a stderr with no file under it
             faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
     watchdog = Watchdog(int(server.server_address[1])).start()
     try:
         bound = server.server_address[1]
-        announce(
-            f"serving {_shown(lb.root)} at http://{HOST}:{bound}/  (Ctrl-C to stop; nothing is written but"
-            " what you name, reflect or sign on a page)"
-        )
+        if ready is not None:
+            ready(f"http://{HOST}:{bound}")
+        else:
+            announce(
+                f"serving {_shown(lb.root)} at http://{HOST}:{bound}/  (Ctrl-C to stop; nothing is written"
+                " but what you name, reflect or sign on a page)"
+            )
         server.serve_forever()
     except KeyboardInterrupt:
         announce("stopped")
     finally:
         watchdog.stop()
+        if server.site.start is not None:
+            server.site.start.close()  # a reading under way ends on a whole line
         server.server_close()
 
 
