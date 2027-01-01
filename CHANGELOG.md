@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.9.0 — 2027-01-01
+
+### Added
+- The pages draw an iPhone's photos (HEIC) the record keeps, in every browser: a JPEG is made on this
+  machine when the page asks for one, and the original and the record stay as they are. A Mac needs
+  nothing installed; Windows and Linux take the new `photos` extra, and the Day page prints the line
+  that adds it.
+- `logbook start`: your typical year from the photos you already have, in the browser. It finds Apple Photos, a
+  Google Photos export and your Pictures folder, or takes a folder you choose, shows how far it is, and opens
+  the year. No other command and no question.
+- The typical year knows 19 more kinds of sentence, 27 in all: a feast that has found a home, a month with a
+  script, the month you stay in your own country, your camera day, the way you travel most, the month with
+  the most countries, and more ([the typical year](docs/year.md#the-typical-year)). Each still says nothing
+  unless a second look agrees, and the page sorts them under four headings.
+- A picture of your typical year to share: a few of its sentences over your years as squares, with countries and
+  large cities only, never your own places or an exact spot. You see it first, leave out what you like, and
+  save it or share it from your phone.
+
+### Fixed
+- A photo whose line was written before its file was kept is drawn once the file is in the record: an
+  iPhone backup's after `logbook import attachments import-backup`, and a folder's after `logbook add
+  <folder> --attachments` a second time.
+- A photo is drawn as what its bytes are, so a JPEG an export named `.HEIC`, or a HEIC named `.jpg`, shows.
+
 ## 1.8.0 — 2026-12-30
 
 ### Changed
